@@ -6,7 +6,10 @@
  * `tokens` 是 tokens.css 对应变量块的镜像（用于内省 / 校验，运行时不写内联样式，
  * 否则会盖掉暗色模式与主题包 CSS）。两份值由 src/theme/check-themes.mjs 校验一致。
  *
- * 选择优先级：URL `?theme=<id>` > localStorage['movo.theme'] > 'default'。
+ * 启动基础主题（resolveInitialTheme）：URL `?theme=<id>` > localStorage['movo.theme'] > 'default'。
+ * 带业务 Agent 的页面（embed / `?agentKey=`）会在其上叠加 Agent 绑定的主题包，
+ * 完整优先级见 src/embed/agentTheme.ts：
+ *   movo:init theme > URL `?theme=` > agent.themeId > localStorage['movo.theme'] > 'default'。
  * 未知 / 非法的 theme 值一律回退到 default。
  */
 

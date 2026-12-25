@@ -164,6 +164,7 @@ from app.api.endpoints import (
     resource_feedback,
     personal_knowledge,
     sso_connectors,
+    themes,
     token_usage,
 )
 from app.scheduled_tasks import scheduled_task_scheduler
@@ -171,6 +172,7 @@ from app.governance.suspensions import suspension_service
 
 app.include_router(dsh_chat.router, prefix="/api")
 app.include_router(events_v1.router, prefix="/api")
+app.include_router(themes.router, prefix="/api")
 app.include_router(chat_file_preview.router, prefix="/api")
 app.include_router(desktop_release.router, prefix="/api")
 app.include_router(user_questions.router, prefix="/api")

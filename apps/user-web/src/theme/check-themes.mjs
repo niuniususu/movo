@@ -9,6 +9,8 @@
  *  3. acme 覆盖了足够多的变量，且关键 token（底色 / 主色 / 侧栏 / 圆角）与 default 不同；
  *  4. registry.ts 中每个主题的 tokens 与 tokens.css 对应变量块逐项一致；
  *  5. apply.css 确实消费了变量，且不依赖 !important。
+ *  6. chat-api 的公开主题清单（endpoints/themes.py）与 registry.ts 的
+ *     id / name / description 完全一致（业务 Agent 绑定主题依赖这份清单）。
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const tokensCss = readFileSync(join(here, '../styles/theme/tokens.css'), 'utf8')
 const applyCss = readFileSync(join(here, '../styles/theme/apply.css'), 'utf8')
 const registryTs = readFileSync(join(here, 'registry.ts'), 'utf8')
+const themesPy = readFileSync(join(here, '../../../../services/chat-api/app/api/endpoints/themes.py'), 'utf8')
 
 const failures = []
 const check = (ok, message) => {
@@ -117,6 +120,26 @@ for (const id of registryIds) {
   }
   console.log(`registry ${id.padEnd(8)} → ${regTokens.size} 个 token，${mismatch === 0 ? '与 tokens.css 一致' : `${mismatch} 处不一致`}`)
 }
+
+// 6. 后端主题清单与 registry 一致（id / name / description）。
+const manifest = [...themesPy.matchAll(/\{\s*"id":\s*"([^"]+)",\s*"name":\s*"([^"]+)",\s*"description":\s*"([^"]+)",?\s*\}/g)]
+  .map((m) => ({ id: m[1], name: m[2], description: m[3] }))
+const manifestIds = manifest.map((entry) => entry.id)
+check(manifest.length > 0, 'chat-api themes.py 未解析到主题清单条目')
+check(
+  manifestIds.length === registryIds.length && registryIds.every((id, i) => manifestIds[i] === id),
+  `chat-api themes.py 的主题 id [${manifestIds.join(', ')}] 与 registry [${registryIds.join(', ')}] 不一致`,
+)
+for (const entry of manifest) {
+  const marker = new RegExp(`(^|\\n)\\s*['"]?${entry.id}['"]?\\s*:\\s*\\{`).exec(registryTs)
+  if (!marker) continue
+  const head = registryTs.slice(marker.index, marker.index + 800)
+  const name = /name:\s*'([^']*)'/.exec(head)?.[1]
+  const description = /description:\s*'([^']*)'/.exec(head)?.[1]
+  check(name === entry.name, `${entry.id}.name: themes.py='${entry.name}' vs registry='${name}'`)
+  check(description === entry.description, `${entry.id}.description: themes.py 与 registry 不一致`)
+}
+console.log(`chat-api themes.py       → ${manifest.length} 个主题条目（${manifestIds.join(', ')}）`)
 
 const applyCode = applyCss.replace(/\/\*[\s\S]*?\*\//g, '')
 const applyVarRefs = new Set([...applyCode.matchAll(/var\((--mv-[a-z0-9-]+)\)/g)].map((m) => m[1]))

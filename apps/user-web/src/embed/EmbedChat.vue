@@ -5,6 +5,7 @@ import type { PendingRuntimeDocument, useChatRuntimeStore } from '../composables
 import type { ChatMessageAuthor } from '../api/sessions'
 import type { KnowledgeReference } from '../api/knowledgeReferences'
 import { errorMessage, type EmbedToolAuth } from './embedProtocol'
+import { refreshAgentTheme } from './agentTheme'
 
 /**
  * Embed-mode chat surface. It renders the existing ChatWindow (message
@@ -71,6 +72,13 @@ watch(
 
 watch(sessionId, (id) => {
   if (id) emit('session', id)
+}, { immediate: true })
+
+// The agent theme lookup needs the end-user session token. EmbedChat only
+// mounts once logged in, so this also covers "login happened after the embed
+// page loaded": re-resolve the bound agent's themeId now that auth is ready.
+watch(() => props.authToken, (token) => {
+  if (token) void refreshAgentTheme()
 }, { immediate: true })
 
 function handleSend(payload: ChatSendPayload): void {

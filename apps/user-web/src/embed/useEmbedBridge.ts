@@ -7,36 +7,50 @@ import {
   sanitizeToolAuth,
   type EmbedToolAuth,
 } from './embedProtocol'
+import {
+  configureAgentTheme,
+  refreshAgentTheme,
+  setAgentKey,
+  setExplicitTheme,
+} from './agentTheme'
 
 /**
  * Embed-mode bridge for `?embed=1`.
  *
  * - Reads the initial agentKey/theme/conversationId from the URL.
  * - Accepts `movo:init` messages from the parent window only.
- * - Applies `theme` as `data-mv-theme` on <html> (dataset.mvTheme).
+ * - Applies the effective theme as `data-mv-theme` on <html> (dataset.mvTheme).
+ *   Precedence: `movo:init` theme > URL `?theme=` > published agent themeId
+ *   > localStorage['movo.theme'] > 'default' (see ./agentTheme.ts).
  * - Keeps `toolAuth` in memory only (shallowRef, never persisted or logged).
  * - Emits movo:ready / movo:session / movo:resize / movo:error to the host.
  *
- * Outside embed mode every method is inert so the regular app is unaffected.
+ * Outside embed mode the host protocol is inert; only a `?agentKey=` (or
+ * `?theme=`) on the regular page still resolves its theme pack.
  */
 export function useEmbedBridge() {
   const params = parseEmbedParams(typeof window === 'undefined' ? '' : window.location.search)
   const isEmbed = params.embed
   const agentKey = ref(params.agentKey)
-  const theme = ref(params.theme)
+  const theme = ref('')
   const conversationId = ref(params.conversationId)
   const toolAuth = shallowRef<EmbedToolAuth | null>(null)
   /** Bumped on every host init so the chat view can react to host-driven changes. */
   const initRevision = ref(0)
 
+  // Applies an explicit override (sticky for the session).
   function applyTheme(next: string): void {
     const value = next.trim()
     if (!value) return
-    theme.value = value
-    if (typeof document !== 'undefined') document.documentElement.dataset.mvTheme = value
+    theme.value = setExplicitTheme(value)
   }
 
-  if (isEmbed && params.theme) applyTheme(params.theme)
+  // Initial resolution: URL ?theme= > agent themeId > localStorage > default.
+  theme.value = configureAgentTheme({
+    agentKey: agentKey.value,
+    urlTheme: params.theme,
+    onApplied: (id) => { theme.value = id },
+  })
 
   function post(message: Record<string, unknown>): void {
     if (!isEmbed || typeof window === 'undefined') return
@@ -73,8 +87,16 @@ export function useEmbedBridge() {
     if (window.parent === window || event.source !== window.parent) return
     if (!isMovoInitMessage(event.data)) return
     const data = event.data
-    if (typeof data.agentKey === 'string' && data.agentKey.trim()) agentKey.value = data.agentKey.trim()
-    if (typeof data.theme === 'string' && data.theme.trim()) applyTheme(data.theme)
+    const nextAgentKey = typeof data.agentKey === 'string' && data.agentKey.trim() ? data.agentKey.trim() : agentKey.value
+    const themeChanged = typeof data.theme === 'string' && data.theme.trim().length > 0
+    agentKey.value = nextAgentKey
+    if (themeChanged) {
+      // Explicit host theme wins over URL ?theme= and stays sticky.
+      applyTheme(data.theme as string)
+    }
+    // Keep the resolver's agentKey in sync. Without an explicit override this
+    // re-resolves the (possibly new) agent's themeId; with one it is a no-op.
+    void setAgentKey(nextAgentKey)
     if (Object.prototype.hasOwnProperty.call(data, 'toolAuth')) toolAuth.value = sanitizeToolAuth(data.toolAuth)
     if (typeof data.conversationId === 'string' && data.conversationId.trim()) conversationId.value = data.conversationId.trim()
     initRevision.value += 1
@@ -135,6 +157,7 @@ export function useEmbedBridge() {
     toolAuth,
     initRevision,
     applyTheme,
+    refreshAgentTheme,
     notifyReady,
     notifySession,
     notifyResize,
