@@ -1,0 +1,343 @@
+"""Business sub-agents: configurable business-scoped agent profiles.
+
+A business agent is a published, versioned configuration layered on top of the
+shared enterprise chat runtime: its own instructions, skills, tool allowlist,
+knowledge scope, model default, message-card/theme hints and the list of other
+business agents it may delegate to (business chaining).
+"""
+from __future__ import annotations
+
+import datetime
+import re
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+
+from app.api.deps import get_current_admin_user
+from app.core.db import get_db
+
+router = APIRouter()
+
+AGENTS = "business_agents"
+VERSIONS = "business_agent_versions"
+
+KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
+MAX_INSTRUCTIONS = 20000
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+class SubAgentBinding(BaseModel):
+    key: str = Field(min_length=1, max_length=48)
+    description: str = Field(default="", max_length=500)
+
+
+class BusinessAgentPayload(BaseModel):
+    key: str = Field(min_length=2, max_length=48)
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    icon: str = Field(default="", max_length=200)
+    themeId: str = Field(default="", max_length=64)
+    instructions: str = Field(default="", max_length=MAX_INSTRUCTIONS)
+    skillIds: list[str] = Field(default_factory=list, max_length=50)
+    defaultSkillId: str = Field(default="", max_length=128)
+    knowledgeBaseIds: list[str] = Field(default_factory=list, max_length=100)
+    knowledgeQaEnabled: bool = False
+    modelInstanceId: str = Field(default="", max_length=128)
+    toolAllowlist: list[str] = Field(default_factory=list, max_length=200)
+    subAgents: list[SubAgentBinding] = Field(default_factory=list, max_length=20)
+    cards: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    entry: dict[str, Any] = Field(default_factory=dict)
+
+
+class BusinessAgentPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    icon: str | None = Field(default=None, max_length=200)
+    themeId: str | None = Field(default=None, max_length=64)
+    instructions: str | None = Field(default=None, max_length=MAX_INSTRUCTIONS)
+    skillIds: list[str] | None = Field(default=None, max_length=50)
+    defaultSkillId: str | None = Field(default=None, max_length=128)
+    knowledgeBaseIds: list[str] | None = Field(default=None, max_length=100)
+    knowledgeQaEnabled: bool | None = None
+    modelInstanceId: str | None = Field(default=None, max_length=128)
+    toolAllowlist: list[str] | None = Field(default=None, max_length=200)
+    subAgents: list[SubAgentBinding] | None = Field(default=None, max_length=20)
+    cards: list[dict[str, Any]] | None = Field(default=None, max_length=50)
+    entry: dict[str, Any] | None = None
+
+
+def _main_id(user: dict) -> str:
+    return str(user.get("main_id") or "default")
+
+
+def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(doc.get("_id")),
+        "key": doc.get("key", ""),
+        "name": doc.get("name", ""),
+        "description": doc.get("description", ""),
+        "icon": doc.get("icon", ""),
+        "themeId": doc.get("theme_id", ""),
+        "instructions": doc.get("instructions", ""),
+        "skillIds": list(doc.get("skill_ids") or []),
+        "defaultSkillId": doc.get("default_skill_id", ""),
+        "knowledgeBaseIds": list(doc.get("knowledge_base_ids") or []),
+        "knowledgeQaEnabled": bool(doc.get("knowledge_qa_enabled")),
+        "modelInstanceId": doc.get("model_instance_id", ""),
+        "toolAllowlist": list(doc.get("tool_allowlist") or []),
+        "subAgents": list(doc.get("sub_agents") or []),
+        "cards": list(doc.get("cards") or []),
+        "entry": dict(doc.get("entry") or {}),
+        "status": doc.get("status", "draft"),
+        "draftRevision": int(doc.get("draft_revision") or 1),
+        "publishedVersion": int(doc.get("published_version") or 0),
+        "publishedAt": doc.get("published_at").isoformat() if doc.get("published_at") else "",
+        "createdAt": doc.get("created_at").isoformat() if doc.get("created_at") else "",
+        "updatedAt": doc.get("updated_at").isoformat() if doc.get("updated_at") else "",
+        "createdBy": doc.get("created_by", ""),
+        "updatedBy": doc.get("updated_by", ""),
+    }
+
+
+def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
+    return {
+        "key": payload.key.strip(),
+        "name": payload.name.strip(),
+        "description": payload.description.strip(),
+        "icon": payload.icon.strip(),
+        "theme_id": payload.themeId.strip(),
+        "instructions": payload.instructions.strip(),
+        "skill_ids": list(dict.fromkeys(payload.skillIds)),
+        "default_skill_id": payload.defaultSkillId.strip(),
+        "knowledge_base_ids": list(dict.fromkeys(payload.knowledgeBaseIds)),
+        "knowledge_qa_enabled": bool(payload.knowledgeQaEnabled),
+        "model_instance_id": payload.modelInstanceId.strip(),
+        "tool_allowlist": list(dict.fromkeys(t.strip() for t in payload.toolAllowlist if t.strip())),
+        "sub_agents": [
+            {"key": item.key.strip(), "description": item.description.strip()}
+            for item in payload.subAgents
+        ],
+        "cards": list(payload.cards),
+        "entry": dict(payload.entry),
+    }
+
+
+async def _find_agent(main_id: str, agent_id: str) -> dict[str, Any] | None:
+    return await get_db()[AGENTS].find_one({"_id": agent_id, "main_id": main_id})
+
+
+async def _require_agent(main_id: str, agent_id: str) -> dict[str, Any]:
+    doc = await _find_agent(main_id, agent_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="business agent not found")
+    return doc
+
+
+async def _validate_graph(main_id: str, key: str, sub_keys: list[str]) -> None:
+    """Reject self-binding, unknown targets, unpublished targets and cycles."""
+    db = get_db()
+    for target in sub_keys:
+        if target == key:
+            raise HTTPException(status_code=400, detail="a business agent cannot bind itself")
+        other = await db[AGENTS].find_one({"main_id": main_id, "key": target})
+        if other is None:
+            raise HTTPException(status_code=400, detail=f"bound business agent not found: {target}")
+        if int(other.get("published_version") or 0) < 1 or other.get("status") != "active":
+            raise HTTPException(status_code=400, detail=f"bound business agent is not published: {target}")
+    # cycle check over the tenant graph, using the proposed edges for `key`
+    edges: dict[str, list[str]] = {}
+    cursor = db[AGENTS].find({"main_id": main_id}, {"key": 1, "sub_agents": 1})
+    async for row in cursor:
+        edges[str(row.get("key"))] = [str(x.get("key")) for x in (row.get("sub_agents") or []) if x.get("key")]
+    edges[key] = list(sub_keys)
+
+    def visit(node: str, stack: set[str]) -> bool:
+        if node in stack:
+            return True
+        stack.add(node)
+        for nxt in edges.get(node, []):
+            if visit(nxt, stack):
+                return True
+        stack.discard(node)
+        return False
+
+    if visit(key, set()):
+        raise HTTPException(status_code=400, detail="sub-agent binding would create a cycle")
+
+
+async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
+    if not KEY_RE.match(str(doc.get("key") or "")):
+        raise HTTPException(status_code=400, detail="key must match ^[a-z][a-z0-9_-]{1,47}$")
+    if not str(doc.get("name") or "").strip():
+        raise HTTPException(status_code=400, detail="name is required")
+    if len(str(doc.get("instructions") or "")) > MAX_INSTRUCTIONS:
+        raise HTTPException(status_code=400, detail="instructions are too long")
+    default_skill = str(doc.get("default_skill_id") or "").strip()
+    skill_ids = [str(x) for x in (doc.get("skill_ids") or [])]
+    if default_skill and default_skill not in skill_ids:
+        raise HTTPException(status_code=400, detail="defaultSkillId must be part of skillIds")
+    cards = doc.get("cards") or []
+    for card in cards:
+        if not isinstance(card, dict) or not str(card.get("type") or "").strip():
+            raise HTTPException(status_code=400, detail="each card needs a non-empty type")
+    await _validate_graph(main_id, str(doc["key"]), [str(x.get("key")) for x in (doc.get("sub_agents") or [])])
+
+
+@router.get("")
+async def list_agents(current_user: dict = Depends(get_current_admin_user)) -> list[dict[str, Any]]:
+    main_id = _main_id(current_user)
+    rows = await get_db()[AGENTS].find({"main_id": main_id}).sort("updated_at", -1).to_list(length=500)
+    return [_serialize(row) for row in rows]
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_agent(payload: BusinessAgentPayload, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    main_id = _main_id(current_user)
+    db = get_db()
+    key = payload.key.strip()
+    if not KEY_RE.match(key):
+        raise HTTPException(status_code=400, detail="key must match ^[a-z][a-z0-9_-]{1,47}$")
+    if await db[AGENTS].find_one({"main_id": main_id, "key": key}):
+        raise HTTPException(status_code=409, detail="business agent key already exists")
+    now = _now()
+    doc = {
+        "_id": uuid.uuid4().hex,
+        "main_id": main_id,
+        **_doc_fields(payload),
+        "status": "draft",
+        "draft_revision": 1,
+        "published_version": 0,
+        "published_at": None,
+        "created_at": now,
+        "updated_at": now,
+        "created_by": str(current_user.get("username") or ""),
+        "updated_by": str(current_user.get("username") or ""),
+    }
+    await db[AGENTS].insert_one(doc)
+    return _serialize(doc)
+
+
+@router.get("/{agent_id}")
+async def get_agent(agent_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    return _serialize(await _require_agent(_main_id(current_user), agent_id))
+
+
+@router.patch("/{agent_id}")
+async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    main_id = _main_id(current_user)
+    doc = await _require_agent(main_id, agent_id)
+    patch = payload.model_dump(exclude_unset=True)
+    mapping = {
+        "name": "name", "description": "description", "icon": "icon", "themeId": "theme_id",
+        "instructions": "instructions", "skillIds": "skill_ids", "defaultSkillId": "default_skill_id",
+        "knowledgeBaseIds": "knowledge_base_ids", "knowledgeQaEnabled": "knowledge_qa_enabled",
+        "modelInstanceId": "model_instance_id", "toolAllowlist": "tool_allowlist",
+        "subAgents": "sub_agents", "cards": "cards", "entry": "entry",
+    }
+    update: dict[str, Any] = {}
+    for field, column in mapping.items():
+        if field not in patch:
+            continue
+        value = patch[field]
+        if field == "subAgents":
+            value = [{"key": str(x.get("key") or "").strip(), "description": str(x.get("description") or "").strip()} for x in (value or [])]
+        elif field in {"skillIds", "knowledgeBaseIds"}:
+            value = list(dict.fromkeys(value or []))
+        elif field == "toolAllowlist":
+            value = list(dict.fromkeys(str(x).strip() for x in (value or []) if str(x).strip()))
+        elif field in {"name", "description", "icon", "themeId", "instructions", "defaultSkillId", "modelInstanceId"}:
+            value = str(value or "").strip()
+        update[column] = value
+    if not update:
+        return _serialize(doc)
+    update["updated_at"] = _now()
+    update["updated_by"] = str(current_user.get("username") or "")
+    update["draft_revision"] = int(doc.get("draft_revision") or 1) + 1
+    await get_db()[AGENTS].update_one({"_id": agent_id, "main_id": main_id}, {"$set": update})
+    return _serialize(await _require_agent(main_id, agent_id))
+
+
+@router.post("/{agent_id}/publish")
+async def publish_agent(agent_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    main_id = _main_id(current_user)
+    db = get_db()
+    doc = await _require_agent(main_id, agent_id)
+    await _validate_publish(main_id, doc)
+    version = int(doc.get("published_version") or 0) + 1
+    now = _now()
+    snapshot = {k: v for k, v in doc.items() if k not in {"_id", "main_id", "status", "published_version", "published_at", "created_at", "created_by", "updated_at", "updated_by", "draft_revision"}}
+    await db[VERSIONS].insert_one({
+        "_id": uuid.uuid4().hex,
+        "main_id": main_id,
+        "agent_id": agent_id,
+        "key": doc["key"],
+        "version": version,
+        "snapshot": snapshot,
+        "published_at": now,
+        "published_by": str(current_user.get("username") or ""),
+    })
+    await db[AGENTS].update_one(
+        {"_id": agent_id, "main_id": main_id},
+        {"$set": {"published_version": version, "published_at": now, "status": "active",
+                  "updated_at": now, "updated_by": str(current_user.get("username") or "")}},
+    )
+    return {"id": agent_id, "key": doc["key"], "publishedVersion": version}
+
+
+@router.get("/{agent_id}/versions")
+async def list_versions(agent_id: str, current_user: dict = Depends(get_current_admin_user)) -> list[dict[str, Any]]:
+    main_id = _main_id(current_user)
+    await _require_agent(main_id, agent_id)
+    rows = await get_db()[VERSIONS].find({"main_id": main_id, "agent_id": agent_id}).sort("version", -1).to_list(length=100)
+    return [{"version": int(r.get("version") or 0), "key": r.get("key", ""),
+             "publishedAt": r["published_at"].isoformat() if r.get("published_at") else "",
+             "publishedBy": r.get("published_by", ""),
+             "snapshot": r.get("snapshot") or {}} for r in rows]
+
+
+@router.post("/{agent_id}/activate/{version}")
+async def activate_version(agent_id: str, version: int, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    """Roll back / roll forward by pointing the agent at an existing published snapshot."""
+    main_id = _main_id(current_user)
+    db = get_db()
+    doc = await _require_agent(main_id, agent_id)
+    row = await db[VERSIONS].find_one({"main_id": main_id, "agent_id": agent_id, "version": version})
+    if row is None:
+        raise HTTPException(status_code=404, detail="version not found")
+    await _validate_graph(main_id, str(doc["key"]), [str(x.get("key")) for x in ((row.get("snapshot") or {}).get("sub_agents") or [])])
+    await db[AGENTS].update_one(
+        {"_id": agent_id, "main_id": main_id},
+        {"$set": {"published_version": version, "published_at": _now(), "status": "active",
+                  "updated_at": _now(), "updated_by": str(current_user.get("username") or "")}},
+    )
+    return {"id": agent_id, "key": doc["key"], "publishedVersion": version}
+
+
+@router.post("/{agent_id}/disable")
+async def disable_agent(agent_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    main_id = _main_id(current_user)
+    await _require_agent(main_id, agent_id)
+    await get_db()[AGENTS].update_one(
+        {"_id": agent_id, "main_id": main_id},
+        {"$set": {"status": "disabled", "updated_at": _now(), "updated_by": str(current_user.get("username") or "")}},
+    )
+    return _serialize(await _require_agent(main_id, agent_id))
+
+
+@router.delete("/{agent_id}")
+async def delete_agent(agent_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    main_id = _main_id(current_user)
+    db = get_db()
+    doc = await _require_agent(main_id, agent_id)
+    if int(doc.get("published_version") or 0) > 0:
+        # Published agents are never hard-deleted: disable instead.
+        await db[AGENTS].update_one({"_id": agent_id, "main_id": main_id},
+                                    {"$set": {"status": "disabled", "updated_at": _now()}})
+        return {"deleted": False, "disabled": True}
+    await db[AGENTS].delete_one({"_id": agent_id, "main_id": main_id})
+    return {"deleted": True, "disabled": False}

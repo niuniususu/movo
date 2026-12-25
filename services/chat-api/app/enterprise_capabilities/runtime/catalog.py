@@ -364,6 +364,25 @@ class InternalCapabilityCatalog:
                 approval_required=script_requires_approval(),
                 timeout_ms=210_000, idempotent=False,
             ),
+            _definition(
+                capability_ref="business_agent.invoke@v1",
+                tool_name="call_business_agent",
+                domain="agent",
+                display_name="调用业务子 Agent",
+                description=(
+                    "Delegate a sub-task to another business agent that is bound to the current business agent, "
+                    "and return that sub-agent's final answer. Pass the bound agent's exact key and a clear, "
+                    "self-contained task description. Use only the bound agents listed in the business instructions. "
+                    "The sub-agent runs with its own instructions, knowledge scope and tools in a separate conversation."
+                ),
+                input_schema=_object({
+                    "agent_key": {"type": "string", "minLength": 1, "maxLength": 48},
+                    "task": {"type": "string", "minLength": 1, "maxLength": 20000},
+                }, ("agent_key", "task")),
+                risk_level="write",
+                timeout_ms=300_000,
+                idempotent=False,
+            ),
         )
 
     async def list_enabled(self, tenant_id: str, user_id: str) -> list[CapabilityDefinition]:

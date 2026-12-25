@@ -48,6 +48,7 @@ class ConversationProfileSynchronizer:
         model_instance_id: str | None = None,
         selected_skill_id: str | None = None,
         selected_command_id: str | None = None,
+        agent_key: str | None = None,
     ) -> ProfileSyncResult:
         restored = binding
         missing_session = False
@@ -58,6 +59,7 @@ class ConversationProfileSynchronizer:
         async def compile_profile(model):
             return await self._profiles.compile_model_profile(
                 tenant_id=tenant_id, user_id=user_id, model_instance_id=model, conversation=True, **scope,
+                **({"agent_key": agent_key} if agent_key else {}),
             )
 
         try:

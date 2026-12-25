@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import httpx
@@ -55,6 +55,7 @@ from app.enterprise_capabilities.knowledge.wiki_reader import search_wiki
 
 from .contracts import CapabilityExecutionContext
 from .registry import CapabilityHandlerRegistry
+from .business_agent_adapter import call_business_agent
 
 
 def _node(arguments: dict[str, Any], capability_id: str) -> SimpleNamespace:
@@ -177,7 +178,7 @@ async def image_extract_facts(arguments: dict[str, Any], context: CapabilityExec
     try:
         result = await runtime_parse_service.extract_image_facts(
             node=_node(arguments, "vision.extract_facts"), output_spec=output_spec,
-            user_text=str(arguments.get("question") or "请提取图片中的可验证事实"),
+            user_text=str(arguments.get("question") or "璇锋彁鍙栧浘鐗囦腑鐨勫彲楠岃瘉浜嬪疄"),
         )
     finally:
         reset_configured_model_context(previous_model)
@@ -323,4 +324,5 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("document.transform@v1", document_transform)
     registry.register("document.fill_form@v1", document_fill)
     registry.register("data.run_script@v1", run_script)
+    registry.register("business_agent.invoke@v1", call_business_agent)
     return registry

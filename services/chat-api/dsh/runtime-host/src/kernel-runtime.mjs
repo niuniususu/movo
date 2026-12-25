@@ -87,6 +87,7 @@ export class KernelRuntime {
   #temporalContext = new RuntimeTemporalContext()
   #turnContext = new RuntimeTurnContext()
   #agentIdentityDispose
+  #businessInstructionsDispose
   #composition
   #sessionComposer
   #workspaces
@@ -151,6 +152,13 @@ export class KernelRuntime {
       order: 1,
       text: `Your public assistant name is ${JSON.stringify(this.modelProfile?.agentName || 'MOVO')}. Use this name when asked who you are.`,
     })
+    if (typeof this.modelProfile?.businessInstructions === 'string' && this.modelProfile.businessInstructions.trim()) {
+      this.#businessInstructionsDispose = ctx.systemPrompt.section({
+        name: 'deployment:business-instructions',
+        order: 2,
+        text: this.modelProfile.businessInstructions,
+      })
+    }
     const skillProviderRegistration = registerAskaiSkillProvider(
       ctx, this.modelProfile?.skillProfile, {
         storageRoot: this.storageRoot,
@@ -680,6 +688,8 @@ export class KernelRuntime {
     this.#turnContext.dispose()
     this.#agentIdentityDispose?.()
     this.#agentIdentityDispose = undefined
+    this.#businessInstructionsDispose?.()
+    this.#businessInstructionsDispose = undefined
     await this.#composition?.dispose()
     this.#ctx = undefined
   }

@@ -30,6 +30,7 @@ class RuntimeProfileSnapshot(BaseModel):
     model_name: str = Field(min_length=1, max_length=256)
     display_name: str = Field(min_length=1, max_length=256)
     agent_name: str = Field(default="", max_length=80)
+    business_instructions: str = Field(default="", max_length=20000)
     capabilities: tuple[str, ...]
     context_window: int = Field(default=0, ge=0)
     max_output_tokens: int = Field(default=0, ge=0)
@@ -102,6 +103,8 @@ class RuntimeProfileSnapshot(BaseModel):
         }
         if self.agent_name:
             payload["agentName"] = self.agent_name
+        if self.business_instructions:
+            payload["businessInstructions"] = self.business_instructions
         if self.tools:
             native_replacements = [
                 tool.name for tool in self.tools if tool.name == "external_search"

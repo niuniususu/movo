@@ -48,3 +48,6 @@ api_router.include_router(presentation_settings.router, prefix="/settings/presen
 api_router.include_router(shortcut_settings.router, prefix="/settings/shortcuts", tags=["shortcut-settings"])
 api_router.include_router(topic_admission.router, prefix="/settings/topic-admission", tags=["topic-admission"])
 api_router.include_router(sandbox_settings.router, prefix="/settings/sandbox", tags=["sandbox-settings"])
+
+from app.api.routes import business_agents
+api_router.include_router(business_agents.router, prefix="/business-agents", tags=["business-agents"])

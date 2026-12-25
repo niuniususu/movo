@@ -44,7 +44,14 @@ class ModelProfileCompiler:
         conversation: bool = False,
         local_workspace: bool = False,
         selected_plugin_id: str = "",
+        agent_key: str | None = None,
     ) -> RuntimeProfileSnapshot:
+        agent: dict[str, Any] | None = None
+        if agent_key:
+            from app.business_agents import load_published_agent
+            agent = await load_published_agent(tenant_id, agent_key)
+        if agent is not None and not model_instance_id:
+            model_instance_id = str(agent.get("model_instance_id") or "").strip() or None
         authorized_model_id = model_instance_id
         if self._model_access_policy is not None and user_id:
             authorized_model_id = await self._model_access_policy.resolve_model_id(
@@ -62,6 +69,7 @@ class ModelProfileCompiler:
 
         async def compile_tools_and_skills():
             tools = await self._tool_compiler.compile(tenant_id=tenant_id, user_id=user_id) if self._tool_compiler else ()
+            tools = self._apply_agent_tool_policy(tools, agent)
             skills = await self._skill_compiler.compile(
                 tenant_id=tenant_id, user_id=user_id, tools=tools,
             ) if self._skill_compiler else None
@@ -111,6 +119,7 @@ class ModelProfileCompiler:
             "workflow_versions": tuple(
                 item.version for item in (skill_profile.skills if skill_profile else ()) if item.kind == "workflow"
             ),
+            "business_instructions": self._agent_instructions(agent),
         }
         # Server placement policy must not restrict a desktop workspace session.
         if not plugins and on_demand and not local_workspace:
@@ -120,16 +129,68 @@ class ModelProfileCompiler:
         if plugins:
             payload["plugins"] = plugins
             payload["plugin_versions"] = plugin_versions(plugins)
-        if presentation:
+        agent_name = ""
+        if agent is not None:
+            agent_name = str(agent.get("name") or "").strip()
+        if not agent_name and presentation:
             agent_name = str(presentation.get("name") or "").strip()
-            if agent_name:
-                payload["agent_name"] = agent_name[:80]
+        if agent_name:
+            payload["agent_name"] = agent_name[:80]
         content_hash = self.content_hash(payload)
         return RuntimeProfileSnapshot(
             **payload,
             content_hash=content_hash,
             profile_version=f"rp-{content_hash[:24]}",
         )
+
+    #: The single built-in chaining tool exposed to business agents that bind sub-agents.
+    BUSINESS_AGENT_TOOL_NAME = "call_business_agent"
+
+    @classmethod
+    def _apply_agent_tool_policy(
+        cls,
+        tools: tuple[Any, ...],
+        agent: dict[str, Any] | None,
+    ) -> tuple[Any, ...]:
+        """Apply the business agent's tool policy on top of the user's tool profile.
+
+        * Non-agent chats never see the chaining tool.
+        * A non-empty ``tool_allowlist`` restricts the effective tool set to the
+          listed names (so an agent can be given only its own business tools,
+          or an explicit allowlist that includes base tools).
+        * An agent without bound sub-agents never sees the chaining tool.
+        """
+        if agent is None:
+            return tuple(item for item in tools if getattr(item, "name", "") != cls.BUSINESS_AGENT_TOOL_NAME)
+        allow = {str(name) for name in (agent.get("tool_allowlist") or []) if str(name).strip()}
+        selected = tuple(
+            item for item in tools
+            if (not allow or getattr(item, "name", "") in allow)
+        )
+        if not (agent.get("sub_agents") or []):
+            selected = tuple(item for item in selected if getattr(item, "name", "") != cls.BUSINESS_AGENT_TOOL_NAME)
+        return selected
+
+    @classmethod
+    def _agent_instructions(cls, agent: dict[str, Any] | None) -> str:
+        """Compose the business instructions, including the bound sub-agent roster."""
+        if agent is None:
+            return ""
+        text = str(agent.get("instructions") or "").strip()
+        subs = [item for item in (agent.get("sub_agents") or []) if isinstance(item, dict) and item.get("key")]
+        if subs:
+            roster = "\n".join(
+                f"- {item.get('key')}：{str(item.get('description') or '').strip()}"
+                for item in subs
+            )
+            block = (
+                "## 可调用的业务子 Agent\n"
+                "你可以使用 call_business_agent 工具把合适的子任务交给下列已绑定的业务 Agent，"
+                "传入 agent_key 与清晰的任务说明 task；子 Agent 会返回它的最终答复，你据此继续处理或汇总给用户。\n"
+                f"{roster}"
+            )
+            text = (text + "\n\n" + block).strip() if text else block
+        return text[:20000]
 
     @staticmethod
     def content_hash(payload: dict[str, Any]) -> str:

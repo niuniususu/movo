@@ -170,6 +170,7 @@ class DshChatService:
         selected_skill_id: str | None = None,
         selected_command_id: str | None = None,
         reasoning_level: str | None = None,
+        agent_key: str | None = None,
     ) -> PreparedTurn:
         if self._topic_admission is None:
             raise RuntimeError("topic admission is not configured")
@@ -254,6 +255,7 @@ class DshChatService:
                     model_instance_id=model_instance_id or recovery.get("model_instance_id"),
                     activate=False,
                     conversation=True,
+                    agent_key=agent_key,
                     **await selected_plugin_scope(tenant_id, user_id, selected_skill_id, selected_command_id),
                 )
                 try:
@@ -335,6 +337,7 @@ class DshChatService:
                     tenant_id=tenant_id,
                     user_id=user_id,
                     model_instance_id=None,
+                    agent_key=agent_key,
                 )
                 sync_model_id = speaker_default.model_instance_id
             try:
@@ -352,6 +355,7 @@ class DshChatService:
                     model_instance_id=sync_model_id,
                     selected_skill_id=selected_skill_id,
                     selected_command_id=selected_command_id,
+                    agent_key=agent_key,
                 )).binding
             except BindingReplacementConflict as exc:
                 raise ConversationBusyError(
@@ -364,6 +368,7 @@ class DshChatService:
                 user_id=user_id,
                 model_instance_id=model_instance_id,
                 conversation=True,
+                agent_key=agent_key,
                 **await selected_plugin_scope(tenant_id, user_id, selected_skill_id, selected_command_id),
                 # Conversation profiles include the user's visible Tool set;
                 # they are immutable execution snapshots, not tenant defaults.

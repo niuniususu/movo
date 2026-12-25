@@ -38,6 +38,7 @@ LOCAL_CAPABILITIES = frozenset({
     "document.extract_resources@v1", "document.pdf_retain_pages@v1",
     "research.collect_url@v1", "data.compute_metrics@v1", "artifact.table_generate@v1",
     "artifact.export@v1", "content.produce@v1", "document.transform@v1", "document.fill_form@v1",
+    "business_agent.invoke@v1",
 })
 
 

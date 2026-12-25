@@ -128,6 +128,13 @@ class ChatRequest(BaseModel):
     )
     knowledge_base_ids: list[str] | None = Field(default=None, alias="knowledgeBaseIds")
     timezone: str | None = Field(default=None, min_length=1, max_length=100)
+    agent_key: str | None = Field(
+        default=None,
+        alias="agentKey",
+        max_length=48,
+        description="Business sub-agent key. Applies the published agent profile defaults "
+        "(model, knowledge scope, default skill, tool allowlist, business instructions).",
+    )
 
 
 class CancelRequest(BaseModel):
@@ -268,7 +275,18 @@ async def _start_chat_completions(
     if not text:
         raise HTTPException(status_code=400, detail="A non-empty text message is required")
     output_spec = dict(request.output_spec or {})
+    agent: dict[str, Any] | None = None
+    if request.agent_key:
+        from app.business_agents import load_published_agent
+        agent = await load_published_agent(tenant_id, request.agent_key)
+        if agent is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "business_agent_not_found", "message": "业务 Agent 不存在、已停用或尚未发布"},
+            )
     selected_skill_id = str(output_spec.get("selected_skill_id") or output_spec.get("selectedSkillId") or "").strip()
+    if not selected_skill_id and agent:
+        selected_skill_id = str(agent.get("default_skill_id") or "").strip()
     try:
         skill_selection = await admit_skill_selection(
             tenant_id=tenant_id,
@@ -294,20 +312,24 @@ async def _start_chat_completions(
     # a different token and still fast-409s. The claim: prefix keeps the token
     # domain separate from raw ids. Absent id ⇒ None (fresh mint, as today).
     claim_token = f"claim:{user_message_id}" if user_message_id else None
+    agent_model = str((agent or {}).get("model_instance_id") or "").strip()
+    effective_model_id = str(request.model_id or output_spec.get("model_id") or "").strip() or agent_model or None
+    effective_knowledge_qa = bool(request.knowledge_qa_enabled or (agent or {}).get("knowledge_qa_enabled"))
+    effective_knowledge_bases = request.knowledge_base_ids or (agent or {}).get("knowledge_base_ids") or None
     try:
         turn = await dsh_runtime_application.require_chat().prepare_turn(
             tenant_id=tenant_id,
             user_id=user_id,
             conversation_id=conversation_id,
             text=text,
-            model_instance_id=str(request.model_id or output_spec.get("model_id") or "").strip() or None,
+            model_instance_id=effective_model_id,
             timezone_name=request.timezone,
             **({"reasoning_level": request.reasoning_level} if request.reasoning_level else {}),
             images=[item.model_dump(mode="json") for item in list(latest.images or [])],
             documents=[item.model_dump(mode="json") for item in list(latest.documents or [])],
             knowledge_references=[item.model_dump() for item in latest.knowledge_references],
-            knowledge_qa_enabled=request.knowledge_qa_enabled,
-            knowledge_base_ids=request.knowledge_base_ids,
+            knowledge_qa_enabled=effective_knowledge_qa,
+            knowledge_base_ids=effective_knowledge_bases,
             trusted_turn_context=trusted_turn_context,
             claim_token=claim_token,
             language_name=str(output_spec.get("language") or output_spec.get("locale") or "") or None,
@@ -315,6 +337,7 @@ async def _start_chat_completions(
             selected_skill_id=skill_selection.selected_skill_id,
             selected_command_id=skill_selection.selected_command_id,
             user_message_id=user_message_id,
+            agent_key=str(agent.get("key") or "") if agent else None,
         )
     except ConversationBusyError as exc:
         raise HTTPException(
@@ -347,6 +370,9 @@ async def _start_chat_completions(
             status_code=503,
             detail={"code": "dsh_runtime_unavailable", "message": str(exc), "retryable": True},
         ) from exc
+    if agent is not None:
+        from app.business_agents import bind_conversation_agent
+        await bind_conversation_agent(tenant_id, turn.conversation_id, agent)
     return StreamingResponse(
         dsh_runtime_application.require_chat().stream(turn, tenant_id=tenant_id, user_id=user_id),
         media_type="text/event-stream",

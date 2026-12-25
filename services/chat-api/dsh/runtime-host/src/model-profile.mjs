@@ -8,6 +8,7 @@ const ALLOWED_FIELDS = new Set([
   'modelName',
   'displayName',
   'agentName',
+  'businessInstructions',
   'visionEnabled',
   'contextWindow',
   'maxOutputTokens',
@@ -78,6 +79,10 @@ export function normalizeModelProfile(modelProfile, profileVersion) {
   if (modelProfile.agentName !== undefined &&
       (typeof modelProfile.agentName !== 'string' || !modelProfile.agentName.trim() || modelProfile.agentName.length > 80)) {
     throw new Error('agentName must contain 1 to 80 characters')
+  }
+  if (modelProfile.businessInstructions !== undefined &&
+      (typeof modelProfile.businessInstructions !== 'string' || modelProfile.businessInstructions.length > 20000)) {
+    throw new Error('businessInstructions must be a string of at most 20000 characters')
   }
   if (modelProfile.toolProfile !== undefined) {
     const toolProfile = modelProfile.toolProfile
