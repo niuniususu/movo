@@ -250,74 +250,102 @@ function Build-BackendOverlay {
 }
 
 function Resolve-NodeAndPnpm {
-    if (-not $NodePath -or -not (Test-Path $NodePath)) {
+    # NOTE: PowerShell functions get a copy of the parent scope variables, so
+    # the resolved paths must be written back to the script scope explicitly
+    # (Invoke-Pnpm / Build-Frontend read $script:NodePath / $script:PnpmPath).
+    if (-not $script:NodePath -or -not (Test-Path $script:NodePath)) {
         $cmd = Get-Command node -ErrorAction SilentlyContinue
-        if ($cmd) { $NodePath = $cmd.Source }
+        if ($cmd) { $script:NodePath = $cmd.Source }
     }
-    if (-not $NodePath -or -not (Test-Path $NodePath)) {
+    if (-not $script:NodePath -or -not (Test-Path $script:NodePath)) {
         $fallback = Join-Path $env:USERPROFILE '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
-        if (Test-Path $fallback) { $NodePath = $fallback }
+        if (Test-Path $fallback) { $script:NodePath = $fallback }
     }
-    if (-not $NodePath -or -not (Test-Path $NodePath)) {
+    if (-not $script:NodePath -or -not (Test-Path $script:NodePath)) {
         throw "node not found. Pass -NodePath <node.exe> or set MOVO_NODE_PATH."
     }
-    if (-not $PnpmPath -or -not (Test-Path $PnpmPath)) {
+    if (-not $script:PnpmPath -or -not (Test-Path $script:PnpmPath)) {
         $cmd = Get-Command pnpm -ErrorAction SilentlyContinue
-        if ($cmd) { $PnpmPath = $cmd.Source }
+        if ($cmd) { $script:PnpmPath = $cmd.Source }
     }
-    if (-not $PnpmPath -or -not (Test-Path $PnpmPath)) {
+    if (-not $script:PnpmPath -or -not (Test-Path $script:PnpmPath)) {
         # node\bin\node.exe -> node -> dependencies
-        $deps = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $NodePath))
+        $deps = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $script:NodePath))
         $fallback = Join-Path $deps 'pnpm\bin\pnpm.cjs'
-        if (Test-Path $fallback) { $PnpmPath = $fallback }
+        if (Test-Path $fallback) { $script:PnpmPath = $fallback }
     }
-    if (-not $PnpmPath -or -not (Test-Path $PnpmPath)) {
+    if (-not $script:PnpmPath -or -not (Test-Path $script:PnpmPath)) {
         throw "pnpm not found. Pass -PnpmPath <pnpm.cjs|pnpm> or set MOVO_PNPM_PATH."
     }
 }
 
 function Invoke-Pnpm {
-    param([string[]]$PnpmArgs)
-    if ($PnpmPath -match '\.(cjs|mjs|js)$') {
-        $code = Invoke-Streaming -FilePath $NodePath -Arguments (@($PnpmPath) + $PnpmArgs)
-    } else {
-        $code = Invoke-Streaming -FilePath $PnpmPath -Arguments $PnpmArgs
+    param([string[]]$PnpmArgs, [switch]$AllowFail)
+    # pnpm runs package.json scripts through a shell, which needs `node` on
+    # PATH. The bundled node is not on the system PATH, so prepend its folder.
+    $nodeDir = Split-Path -Parent $script:NodePath
+    $prevPath = $env:PATH
+    $env:PATH = "$nodeDir;$prevPath"
+    try {
+        if ($script:PnpmPath -match '\.(cjs|mjs|js)$') {
+            $code = Invoke-Streaming -FilePath $script:NodePath -Arguments (@($script:PnpmPath) + $PnpmArgs)
+        } else {
+            $code = Invoke-Streaming -FilePath $script:PnpmPath -Arguments $PnpmArgs
+        }
+    } finally {
+        $env:PATH = $prevPath
     }
-    if ($code -ne 0) { throw "pnpm $($PnpmArgs -join ' ') failed (exit $code)" }
+    if ($code -ne 0 -and -not $AllowFail) { throw "pnpm $($PnpmArgs -join ' ') failed (exit $code)" }
+    return $code
 }
 
 function Build-Frontend {
     Resolve-NodeAndPnpm
     Write-Host ""
-    Write-Host "== frontend: node=$NodePath" -ForegroundColor Cyan
-    Write-Host "== frontend: pnpm=$PnpmPath" -ForegroundColor Cyan
+    Write-Host "== frontend: node=$script:NodePath" -ForegroundColor Cyan
+    Write-Host "== frontend: pnpm=$script:PnpmPath" -ForegroundColor Cyan
 
     foreach ($app in @('user-web', 'admin-web')) {
         $appDir = Join-Path $script:RepoRoot "apps/$app"
         if (-not (Test-Path (Join-Path $appDir 'node_modules'))) {
             if ($SkipInstall) { throw "apps/$app has no node_modules and -SkipInstall was given." }
             Write-Host "== [apps/$app] pnpm install" -ForegroundColor Cyan
-            Invoke-Pnpm @('--dir', $appDir, 'install', '--no-frozen-lockfile')
+            # pnpm may exit 1 on "ignored build scripts" (esbuild/vue-demi)
+            # even though the dependencies are usable; only fail if the
+            # install really left no node_modules behind.
+            Invoke-Pnpm @('--dir', $appDir, 'install', '--no-frozen-lockfile') -AllowFail | Out-Null
+            if (-not (Test-Path (Join-Path $appDir 'node_modules'))) { throw "apps/$app pnpm install produced no node_modules" }
         }
         Write-Host "== [apps/$app] pnpm run build (dist)" -ForegroundColor Cyan
-        Invoke-Pnpm @('--dir', $appDir, 'run', 'build')
+        # verifyDepsBeforeRun: pnpm would otherwise re-run an install check
+        # before the script and fail on the same ignored-build-scripts exit.
+        Invoke-Pnpm @('--dir', $appDir, '--config.verifyDepsBeforeRun=false', 'run', 'build')
         if (-not (Test-Path (Join-Path $appDir 'dist'))) { throw "apps/$app build produced no dist/ directory" }
     }
 
     # Frontend overlay images: Dockerfile contract is
-    #   FROM <prefix>-movo-<app>:latest  +  COPY dist/ /usr/share/nginx/html/
-    # with the build context = apps/<app> (so dist/ is in the context).
+    #   FROM <prefix>-<app>:latest  +  COPY dist/ /usr/share/nginx/html/
+    # The build context is a staged copy of apps/<app>/dist
+    # (deploy/local-overlay/.build/frontend/<app>), NOT apps/<app> itself:
+    # apps/<app>/.dockerignore excludes dist/, which would silently build an
+    # image with the old bundle only.
     foreach ($app in @('user-web', 'admin-web')) {
         $dockerfile = Join-Path $PSScriptRoot "$app.Dockerfile"
         if (-not (Test-Path $dockerfile)) {
             Write-Warning "deploy/local-overlay/$app.Dockerfile not found - dist/ built, image not built (add it when the frontend overlay lands)."
             continue
         }
-        $latestTag = "$RegistryPrefix-movo-$app`:latest"
-        $tag = "$RegistryPrefix-movo-$app`:$LocalTag"
+        $stage = Join-Path $script:StageRoot "frontend\$app"
+        if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        Copy-Item -Recurse -Force (Join-Path $script:RepoRoot "apps/$app/dist") (Join-Path $stage 'dist')
+        # $RegistryPrefix already ends with the product name (…/movo), so the
+        # image is <prefix>-<app> (…/movo-user-web), same as the compose file.
+        $latestTag = "$RegistryPrefix-$app`:latest"
+        $tag = "$RegistryPrefix-$app`:$LocalTag"
         $baseImage = Resolve-BaseImage $latestTag
         Write-Host "== [apps/$app] docker build -> $tag" -ForegroundColor Cyan
-        $code = Invoke-Streaming -FilePath 'docker' -Arguments @('build', '-f', $dockerfile, '--build-arg', "BASE_IMAGE=$baseImage", '-t', $tag, (Join-Path $script:RepoRoot "apps/$app"))
+        $code = Invoke-Streaming -FilePath 'docker' -Arguments @('build', '-f', $dockerfile, '--build-arg', "BASE_IMAGE=$baseImage", '-t', $tag, $stage)
         if ($code -ne 0) { throw "[apps/$app] docker build failed (exit $code)" }
     }
 }
