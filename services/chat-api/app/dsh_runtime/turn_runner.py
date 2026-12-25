@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from time import monotonic
-from typing import Any
+from typing import Any, Mapping
 
 from app.memory.turn import prepare_memory
 from app.memory.jobs import finish_memory
@@ -51,6 +52,76 @@ _KERNEL_TURN_CONTEXT_KEYS = frozenset({
     "knowledge_qa_enabled", "knowledge_base_ids", "images", "documents", "browser_resume",
     "selected_writing_skill_id", "selected_skill_id", "product_execution",
 })
+
+# T-0095 REV-01: tool results may embed the job push token in browser-visible
+# fields (the raw JSON text kept in ``result_summary``, or a passthrough
+# ``pushToken`` key). The token is only ever stored server-side as a hash, so it
+# is stripped from every public tool payload field before live delivery and
+# durable persistence. Historical rows already on disk are not rewritten.
+_SECRET_PAYLOAD_KEYS = frozenset({"pushToken", "push_token", "pushTokenHash", "push_token_hash"})
+_SECRET_KEY_PATTERN = r'"(?:pushToken|push_token|pushTokenHash|push_token_hash)"'
+_SECRET_VALUE_PATTERN = r'"(?:[^"\\]|\\.)*"'
+_SECRET_MEMBER_BODY = _SECRET_KEY_PATTERN + r"\s*:\s*" + _SECRET_VALUE_PATTERN
+# A complete member preceded by a comma: `,"pushToken":"…"` -> ""
+_SECRET_MEMBER_LEADING_COMMA_RE = re.compile(r",\s*" + _SECRET_MEMBER_BODY)
+# A complete member followed by a comma (first member): `"pushToken":"…",` -> ""
+_SECRET_MEMBER_TRAILING_COMMA_RE = re.compile(_SECRET_MEMBER_BODY + r"\s*,\s*")
+# `result_summary` is cut at 1000 chars: the member may lack its closing quote.
+_SECRET_TAIL_LEADING_COMMA_RE = re.compile(r',\s*' + _SECRET_KEY_PATTERN + r'\s*:\s*"(?:[^"\\]|\\.)*$')
+_SECRET_TAIL_STANDALONE_RE = re.compile(_SECRET_KEY_PATTERN + r'\s*:\s*"(?:[^"\\]|\\.)*$')
+# A complete standalone member (only member of the JSON object).
+_SECRET_MEMBER_STANDALONE_RE = re.compile(_SECRET_MEMBER_BODY)
+
+
+def _redact_secret_text(text: str) -> str:
+    """Remove ``pushToken``-style JSON members (key and value) from a string."""
+    if (
+        "pushToken" not in text
+        and "push_token" not in text
+        and "pushTokenHash" not in text
+        and "push_token_hash" not in text
+    ):
+        return text
+    redacted = _SECRET_MEMBER_LEADING_COMMA_RE.sub("", text)
+    redacted = _SECRET_MEMBER_TRAILING_COMMA_RE.sub("", redacted)
+    redacted = _SECRET_TAIL_LEADING_COMMA_RE.sub("", redacted)
+    redacted = _SECRET_TAIL_STANDALONE_RE.sub("", redacted)
+    return _SECRET_MEMBER_STANDALONE_RE.sub("", redacted)
+
+
+def _redact_public_tool_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a browser-visible tool payload with push tokens removed.
+
+    Mapping keys in ``_SECRET_PAYLOAD_KEYS`` are dropped entirely; string values
+    (e.g. ``result_summary``) are redacted in place. Returns the same object when
+    nothing needed to change, so callers can cheaply detect a no-op.
+    """
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            cleaned: dict[str, Any] = {}
+            dirty = False
+            for key, inner in value.items():
+                if str(key) in _SECRET_PAYLOAD_KEYS:
+                    dirty = True
+                    continue
+                walked = walk(inner)
+                if walked is not inner:
+                    dirty = True
+                cleaned[str(key)] = walked
+            return cleaned if dirty else value
+        if isinstance(value, (list, tuple)):
+            items = [walk(item) for item in value]
+            if any(new is not old for new, old in zip(items, value)):
+                return items
+            return value
+        if isinstance(value, str):
+            redacted = _redact_secret_text(value)
+            return redacted if redacted != value else value
+        return value
+
+    result = walk(payload)
+    return result if isinstance(result, dict) else payload
 
 
 def kernel_turn_context(turn_context: dict[str, Any] | None) -> dict[str, Any]:
@@ -244,6 +315,18 @@ class DshTurnRunner:
                             **projected,
                             "payload": {**projected["payload"], "ui": ui_directive},
                         }
+                # T-0095 REV-01: every browser-visible tool payload field (at
+                # least result_summary) must be free of pushToken material
+                # before it is published live or persisted. The 1000-char
+                # result_summary truncation in the projector is left untouched.
+                if (
+                    projected is not None
+                    and projected.get("item_kind") == "tool"
+                    and isinstance(projected.get("payload"), dict)
+                ):
+                    sanitized_payload = _redact_public_tool_payload(projected["payload"])
+                    if sanitized_payload is not projected["payload"]:
+                        projected = {**projected, "payload": sanitized_payload}
                 if (
                     projected is not None
                     and projected.get("item_kind") == "tool"

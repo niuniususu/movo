@@ -83,7 +83,10 @@ $ServiceSpecs = [ordered]@{
         GuardDir         = 'services/chat-api'
         # dsh/ is handled by the runtime-host service (or reported separately).
         # tests/ is not part of the runtime image (Dockerfile copies app/ only).
-        ExcludeFromGuard = @('services/chat-api/dsh/', 'services/chat-api/tests/')
+        # requirements.txt is not copied by the overlay (app/ only): extra Python
+        # deps (e.g. redis==5.0.8) are installed by chat-api.Dockerfile at image
+        # build time, so it must not trip the outside-SourceDir guard.
+        ExcludeFromGuard = @('services/chat-api/dsh/', 'services/chat-api/tests/', 'services/chat-api/requirements.txt')
     }
     'admin-api' = @{
         ImageName        = 'admin-api'

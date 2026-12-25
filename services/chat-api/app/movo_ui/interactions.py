@@ -46,6 +46,7 @@ ERROR_CODES = {
     "submitted": "interaction_already_submitted",
     "expired": "interaction_expired",
     "cancelled": "interaction_cancelled",
+    "conflict": "interaction_conflict",
 }
 
 _PAYLOAD_REF_RE = re.compile(r"^uip_[0-9a-f]{16,64}$")
@@ -399,6 +400,10 @@ def _terminal_code(status: Any) -> str:
         return "expired"
     if status == "cancelled":
         return "cancelled"
+    if status == "pending":
+        # Only reachable if every CAS retry lost a race while the row stayed
+        # pending; never surface "pending" as a conflict code to the API layer.
+        return "conflict"
     return str(status or "unknown")
 
 
@@ -468,12 +473,19 @@ async def submit_interaction(
     Returns ``(code, doc, missing_fields)`` where code is one of ``ok``,
     ``not_found``, ``invalid``, ``already_submitted``, ``expired``,
     ``cancelled``.  A terminal interaction is never submitted twice.
+
+    The CAS filter is ``{_id, status: "pending", expires_at: {$gt: cas_now}}``
+    with ``cas_now`` read from the CURRENT clock right before the update, so a
+    deadline that passes between the read and the write makes the CAS miss.
+    After a miss the row is re-read with a fresh clock (``get_interaction``
+    persists expiry) and the real terminal state is returned.
     """
-    moment = now or _now()
+    fixed_clock = now is not None
     clean_labels = dict(labels or {})
     clean_option_keys = [str(item) for item in (option_keys or [])]
-    for _ in range(3):
-        doc = await get_interaction(interaction_id, now=moment)
+    for _ in range(5):
+        probe = now if fixed_clock else _now()
+        doc = await get_interaction(interaction_id, now=probe)
         if doc is None:
             return "not_found", None, []
         if doc.get("status") != "pending":
@@ -481,6 +493,7 @@ async def submit_interaction(
         missing = missing_required_fields(values, doc.get("schema"))
         if missing:
             return "invalid", doc, missing
+        cas_now = probe if fixed_clock else _now()
         submission = {
             "action": action,
             "values": values,
@@ -493,24 +506,25 @@ async def submit_interaction(
                 labels=clean_labels,
                 option_keys=clean_option_keys,
             ),
-            "submitted_at": moment,
+            "submitted_at": cas_now,
         }
         updated = await get_db()[INTERACTIONS].find_one_and_update(
-            {"_id": doc["_id"], "status": "pending"},
+            {"_id": doc["_id"], "status": "pending", "expires_at": {"$gt": cas_now}},
             {
                 "$set": {
                     "status": "submitted",
                     "submission": submission,
-                    "resolved_at": moment,
-                    "updated_at": moment,
+                    "resolved_at": cas_now,
+                    "updated_at": cas_now,
                 }
             },
             return_document=ReturnDocument.AFTER,
         )
         if updated is not None:
             return "ok", updated, []
-        # Lost a race (submitted/cancelled/expired concurrently): re-read.
-    doc = await get_interaction(interaction_id, now=moment)
+        # CAS missed: either the deadline passed or another transition won.
+        # Loop again and re-evaluate with a fresh clock.
+    doc = await get_interaction(interaction_id, now=now if fixed_clock else _now())
     if doc is None:
         return "not_found", None, []
     return _terminal_code(doc.get("status")), doc, []
@@ -519,22 +533,29 @@ async def submit_interaction(
 async def cancel_interaction(
     interaction_id: str, *, now: datetime | None = None
 ) -> tuple[str, dict[str, Any] | None]:
-    """Atomically move pending -> cancelled; terminal states stay terminal."""
-    moment = now or _now()
-    for _ in range(3):
-        doc = await get_interaction(interaction_id, now=moment)
+    """Atomically move pending -> cancelled; terminal states stay terminal.
+
+    Same CAS contract as ``submit_interaction``: ``expires_at > cas_now`` with
+    the current clock, so a cancel that lands after the deadline resolves as
+    ``expired`` (and is persisted) instead of cancelling an expired row.
+    """
+    fixed_clock = now is not None
+    for _ in range(5):
+        probe = now if fixed_clock else _now()
+        doc = await get_interaction(interaction_id, now=probe)
         if doc is None:
             return "not_found", None
         if doc.get("status") != "pending":
             return _terminal_code(doc.get("status")), doc
+        cas_now = probe if fixed_clock else _now()
         updated = await get_db()[INTERACTIONS].find_one_and_update(
-            {"_id": doc["_id"], "status": "pending"},
-            {"$set": {"status": "cancelled", "resolved_at": moment, "updated_at": moment}},
+            {"_id": doc["_id"], "status": "pending", "expires_at": {"$gt": cas_now}},
+            {"$set": {"status": "cancelled", "resolved_at": cas_now, "updated_at": cas_now}},
             return_document=ReturnDocument.AFTER,
         )
         if updated is not None:
             return "ok", updated
-    doc = await get_interaction(interaction_id, now=moment)
+    doc = await get_interaction(interaction_id, now=now if fixed_clock else _now())
     if doc is None:
         return "not_found", None
     return _terminal_code(doc.get("status")), doc
