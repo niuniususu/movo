@@ -15,7 +15,7 @@ from .catalog import ModelCatalog, UnavailableModel
 from .models import RuntimeProfileSnapshot
 from .tools import ToolProfileCompiler
 from .skills import SkillProfileCompiler
-from .plugins import MongoPluginCatalog, plugin_versions
+from .plugins import MongoPluginCatalog, filter_plugins_for_agent, plugin_versions
 
 
 class ModelProfileCompiler:
@@ -76,7 +76,10 @@ class ModelProfileCompiler:
             return tools, skills
 
         async def load_plugins():
-            return await self._plugin_catalog.list_enabled(tenant_id, user_id) if self._plugin_catalog else ()
+            if self._plugin_catalog is None:
+                return ()
+            enabled = await self._plugin_catalog.list_enabled(tenant_id, user_id)
+            return filter_plugins_for_agent(enabled, agent)
 
         (tools, skill_profile), plugins = await asyncio.gather(compile_tools_and_skills(), load_plugins())
         on_demand = bool(user_id) and await uses_on_demand_runtime()

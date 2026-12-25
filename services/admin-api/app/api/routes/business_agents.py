@@ -2,8 +2,13 @@
 
 A business agent is a published, versioned configuration layered on top of the
 shared enterprise chat runtime: its own instructions, skills, tool allowlist,
-knowledge scope, model default, message-card/theme hints and the list of other
-business agents it may delegate to (business chaining).
+knowledge scope, model default, message-card/theme hints, the installed DSH
+plugins it may load and the list of other business agents it may delegate to
+(business chaining).
+
+``pluginIds`` binds the agent to installed DSH plugins (installation ids from
+the tenant's ``dsh_plugin_installations``). An empty list keeps the previous
+behaviour: every enabled plugin is available to the agent's conversations.
 """
 from __future__ import annotations
 
@@ -14,6 +19,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
+from bson import ObjectId
 
 from app.api.deps import get_current_admin_user
 from app.core.db import get_db
@@ -22,6 +28,7 @@ router = APIRouter()
 
 AGENTS = "business_agents"
 VERSIONS = "business_agent_versions"
+PLUGINS = "dsh_plugin_installations"
 
 KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 MAX_INSTRUCTIONS = 20000
@@ -49,6 +56,7 @@ class BusinessAgentPayload(BaseModel):
     knowledgeQaEnabled: bool = False
     modelInstanceId: str = Field(default="", max_length=128)
     toolAllowlist: list[str] = Field(default_factory=list, max_length=200)
+    pluginIds: list[str] = Field(default_factory=list, max_length=50)
     subAgents: list[SubAgentBinding] = Field(default_factory=list, max_length=20)
     cards: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     entry: dict[str, Any] = Field(default_factory=dict)
@@ -67,6 +75,7 @@ class BusinessAgentPatch(BaseModel):
     knowledgeQaEnabled: bool | None = None
     modelInstanceId: str | None = Field(default=None, max_length=128)
     toolAllowlist: list[str] | None = Field(default=None, max_length=200)
+    pluginIds: list[str] | None = Field(default=None, max_length=50)
     subAgents: list[SubAgentBinding] | None = Field(default=None, max_length=20)
     cards: list[dict[str, Any]] | None = Field(default=None, max_length=50)
     entry: dict[str, Any] | None = None
@@ -92,6 +101,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "knowledgeQaEnabled": bool(doc.get("knowledge_qa_enabled")),
         "modelInstanceId": doc.get("model_instance_id", ""),
         "toolAllowlist": list(doc.get("tool_allowlist") or []),
+        "pluginIds": list(doc.get("plugin_ids") or []),
         "subAgents": list(doc.get("sub_agents") or []),
         "cards": list(doc.get("cards") or []),
         "entry": dict(doc.get("entry") or {}),
@@ -133,6 +143,33 @@ def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
 
 async def _find_agent(main_id: str, agent_id: str) -> dict[str, Any] | None:
     return await get_db()[AGENTS].find_one({"_id": agent_id, "main_id": main_id})
+
+
+async def _validate_plugin_ids(main_id: str, raw_ids: list[str]) -> list[str]:
+    """Normalize and tenant-validate bound DSH plugin installation ids.
+
+    Every id must exist in the tenant's ``dsh_plugin_installations`` (the same
+    rows the admin plugin list shows). Unknown ids — including ids that belong
+    to another tenant — are rejected with 400. Enabled / availability state is
+    deliberately not checked here: a bound plugin that is later disabled or
+    becomes unavailable is simply absent from the compiled runtime profile.
+    """
+    ids = list(dict.fromkeys(str(item).strip() for item in raw_ids if str(item).strip()))
+    if not ids:
+        return []
+    object_ids = [ObjectId(item) for item in ids if ObjectId.is_valid(item)]
+    found: set[str] = set()
+    if object_ids:
+        cursor = get_db()[PLUGINS].find(
+            {"_id": {"$in": object_ids}, "main_id": main_id, "engine": "dsh"},
+            {"_id": 1},
+        )
+        async for row in cursor:
+            found.add(str(row["_id"]))
+    unknown = [item for item in ids if item not in found]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"unknown plugin id: {', '.join(unknown)}")
+    return ids
 
 
 async def _require_agent(main_id: str, agent_id: str) -> dict[str, Any]:
@@ -237,6 +274,7 @@ async def create_agent(payload: BusinessAgentPayload, current_user: dict = Depen
         "_id": uuid.uuid4().hex,
         "main_id": main_id,
         **_doc_fields(payload),
+        "plugin_ids": await _validate_plugin_ids(main_id, payload.pluginIds),
         "status": "draft",
         "draft_revision": 1,
         "published_version": 0,
@@ -265,9 +303,11 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         "instructions": "instructions", "skillIds": "skill_ids", "defaultSkillId": "default_skill_id",
         "knowledgeBaseIds": "knowledge_base_ids", "knowledgeQaEnabled": "knowledge_qa_enabled",
         "modelInstanceId": "model_instance_id", "toolAllowlist": "tool_allowlist",
+        "pluginIds": "plugin_ids",
         "subAgents": "sub_agents", "cards": "cards", "entry": "entry",
         "reasoningLevel": "reasoning_level",
     }
+    plugin_ids = await _validate_plugin_ids(main_id, patch["pluginIds"] or []) if "pluginIds" in patch else None
     update: dict[str, Any] = {}
     for field, column in mapping.items():
         if field not in patch:
@@ -279,6 +319,8 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
             value = list(dict.fromkeys(value or []))
         elif field == "toolAllowlist":
             value = list(dict.fromkeys(str(x).strip() for x in (value or []) if str(x).strip()))
+        elif field == "pluginIds":
+            value = plugin_ids
         elif field in {"name", "description", "icon", "themeId", "instructions", "defaultSkillId", "modelInstanceId", "reasoningLevel"}:
             value = str(value or "").strip()
         update[column] = value

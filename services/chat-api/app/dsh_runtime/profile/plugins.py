@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from app.core.db import get_db
@@ -13,6 +14,9 @@ from app.dsh_runtime.plugin_management.tool_requirements import tool_requirement
 
 
 from .plugin_placement import deferred_tool_contracts
+
+
+logger = logging.getLogger(__name__)
 
 
 class MongoPluginCatalog:
@@ -103,6 +107,45 @@ class MongoPluginCatalog:
                    if row.get("archive_id") else {}),
             }
         return tuple(effective[name] for name in sorted(effective))
+
+
+def bound_plugin_ids(agent: dict[str, Any] | None) -> tuple[str, ...]:
+    """Installation ids a business agent binds; empty means no restriction."""
+    if not agent:
+        return ()
+    return tuple(dict.fromkeys(
+        str(item).strip() for item in (agent.get("plugin_ids") or []) if str(item).strip()
+    ))
+
+
+def filter_plugins_for_agent(
+    plugins: tuple[dict[str, Any], ...],
+    agent: dict[str, Any] | None,
+) -> tuple[dict[str, Any], ...]:
+    """Keep only the enabled DSH plugins a business agent is bound to.
+
+    * No agent, or an agent with empty ``plugin_ids`` -> the full enabled tuple
+      (backward compatible: an unbound agent sees every enabled plugin).
+    * Non-empty ``plugin_ids`` -> only installations whose id is bound. Bound
+      ids that are disabled, unavailable, removed, or hidden by a personal
+      override are simply absent. The surviving plugin dicts are untouched, so
+      ``plugins[].tool_names`` / deferred tool contracts still reach the host.
+    """
+    bound = bound_plugin_ids(agent)
+    if not bound:
+        return plugins
+    wanted = set(bound)
+    selected = tuple(
+        item for item in plugins if str(item.get("installation_id") or "") in wanted
+    )
+    present = {str(item.get("installation_id") or "") for item in selected}
+    missing = [item for item in bound if item not in present]
+    if missing:
+        logger.warning(
+            "business_agent_bound_plugins_absent agent_key=%s missing=%s",
+            str((agent or {}).get("key") or ""), ",".join(missing),
+        )
+    return selected
 
 
 def plugin_versions(plugins: tuple[dict[str, Any], ...]) -> tuple[str, ...]:
