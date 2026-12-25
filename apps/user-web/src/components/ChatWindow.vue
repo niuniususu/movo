@@ -113,6 +113,9 @@ const props = defineProps<{
   desktopToolTabs?: DesktopToolTab[]
   desktopActiveTool?: string | null
   desktopAvailableTools?: DesktopToolLauncherKind[]
+  /** Embed shell has no desktop preview tab strip: open document previews in the
+   *  built-in side panel instead of emitting `open-desktop-preview-tab`. */
+  inlinePreview?: boolean
   desktopCodeReviewPath?: string
   desktopCodeReviewChanges?: DshTaskChangeSet | null
   desktopCodeFilePath?: string
@@ -278,6 +281,10 @@ watch(() => activePreviewTab.value?.id, () => {
 }, { immediate: true })
 function openDocumentPreview(document: DocumentInfo) {
   if (!props.active) return
+  if (props.inlinePreview) {
+    filePreview.show(document)
+    return
+  }
   emit('open-desktop-preview-tab', document)
 }
 function closeDocumentPreview() {
@@ -682,7 +689,7 @@ useChatWindowLifecycle({
       @workspace-change="emit('code-workspace-change')"
     />
     <ChatFilePreviewPanel
-      :open="filePreview.open.value && (Boolean(filePreview.pending.value) || Boolean(activePreviewTab))"
+      :open="filePreview.open.value && (Boolean(filePreview.pending.value) || Boolean(activePreviewTab) || Boolean(props.inlinePreview))"
       :embedded="Boolean(activePreviewTab) && !filePreview.pending.value"
       :tabs="props.desktopToolTabs || []"
       :active-tool="props.desktopActiveTool"

@@ -119,6 +119,7 @@ function handleRefresh(): void {
       :busy-notice="pane?.busyNotice ?? null"
       :quota-notice="pane?.quotaNotice ?? null"
       :refreshing-session="Boolean(pane?.refreshingSession)"
+      :inline-preview="true"
       @send="handleSend"
       @stop="handleStop"
       @refresh-session="handleRefresh"
