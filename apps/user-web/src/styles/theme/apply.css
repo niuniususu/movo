@@ -1,0 +1,233 @@
+/* ============================================================================
+ * MOVO user-web theme application layer
+ * ----------------------------------------------------------------------------
+ * 用 tokens.css 的 --mv-* 变量覆盖现有界面的关键区域：
+ *   应用背景 / 侧栏 / 聊天区 / 用户气泡 / 助手消息 / 输入框 / 主按钮 /
+ *   工具卡（execution-v3）/ 产物卡 / 聊天头部 / 品牌色点缀。
+ *
+ * 约定：
+ *  - 每条规则都以 html[data-mv-theme]:not(.theme-dark) 开头：
+ *      · data-mv-theme 提升优先级，无需 !important 即可覆盖 Tailwind 工具类
+ *        与 Vue scoped 单类样式（scoped 形如 .x[data-v-xxx]，优先级 0,2,0）；
+ *      · :not(.theme-dark) 保证 html.theme-dark 下本文件完全不生效，
+ *        现有暗色模式保持原样。
+ *  - 只改颜色 / 圆角 / 阴影 / 内边距等外观，不改布局与消息解析。
+ *  - default 主题的 token 值与原界面一致，因此 default 观感接近现状。
+ * ========================================================================== */
+
+/* ---------- 页面底色 / 文字 ---------- */
+html[data-mv-theme]:not(.theme-dark),
+html[data-mv-theme]:not(.theme-dark) body,
+html[data-mv-theme]:not(.theme-dark) #app {
+  background-color: var(--mv-bg);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell {
+  background-color: var(--mv-bg);
+  color: var(--mv-text);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-main {
+  background-color: var(--mv-chat-bg);
+}
+
+/* ---------- 侧栏 ---------- */
+html[data-mv-theme]:not(.theme-dark) .app-sidebar {
+  background-color: var(--mv-sidebar-bg);
+  border-color: var(--mv-sidebar-border);
+  color: var(--mv-sidebar-text);
+  box-shadow: var(--mv-shadow);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-slate-800,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-slate-900,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-gray-900,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-gray-800,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-gray-700,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-gray-600,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-slate-700,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-slate-600 {
+  color: var(--mv-sidebar-text);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-slate-500,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-slate-400,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-gray-500,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-gray-400 {
+  color: var(--mv-sidebar-muted);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .text-red-600 {
+  color: var(--mv-sidebar-danger);
+}
+
+/* 新建对话按钮（AppSidebarLayout.vue 的 scoped 样式） */
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-new-chat-btn {
+  background: var(--mv-sidebar-btn-bg);
+  border-color: var(--mv-sidebar-btn-border);
+  color: var(--mv-sidebar-btn-text);
+  border-radius: var(--mv-radius-sm);
+  box-shadow: var(--mv-shadow);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-new-chat-btn:hover {
+  background: var(--mv-sidebar-btn-hover-bg);
+  border-color: var(--mv-sidebar-btn-border);
+  color: var(--mv-sidebar-btn-hover-text);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-quick-icon-btn {
+  color: var(--mv-sidebar-muted);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-quick-icon-btn:hover,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-quick-icon-btn.is-active {
+  background: var(--mv-sidebar-hover-bg);
+  color: var(--mv-sidebar-text-strong);
+}
+
+/* 会话列表行（SidebarSessionItem.vue 的 scoped 样式） */
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-session-row {
+  color: var(--mv-sidebar-item-text);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-session-row:hover,
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-session-row.is-menu-open {
+  background: var(--mv-sidebar-hover-bg);
+  color: var(--mv-sidebar-text-strong);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-session-row.is-active {
+  background: var(--mv-sidebar-active-bg);
+  border-color: var(--mv-sidebar-active-border);
+  color: var(--mv-sidebar-active-text);
+  box-shadow: var(--mv-shadow);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .sidebar-session-row.is-active::before {
+  background: var(--mv-sidebar-accent);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-sidebar .session-kind-tag {
+  background: var(--mv-sidebar-tag-bg);
+  color: var(--mv-sidebar-tag-text);
+}
+
+/* ---------- 聊天头部 ---------- */
+html[data-mv-theme]:not(.theme-dark) .app-main > header {
+  background-color: var(--mv-header-bg);
+  border-color: var(--mv-border);
+}
+
+/* ---------- 聊天消息区 ---------- */
+html[data-mv-theme]:not(.theme-dark) .chat-file-workspace,
+html[data-mv-theme]:not(.theme-dark) .chat-file-main {
+  background-color: var(--mv-chat-bg);
+}
+
+/* 用户气泡：.group/user-message 内 rounded-2xl + rounded-br-sm + bg-blue-50 */
+html[data-mv-theme]:not(.theme-dark) .group\/user-message .rounded-2xl.rounded-br-sm.bg-blue-50 {
+  background-color: var(--mv-user-bubble-bg);
+  color: var(--mv-user-bubble-text);
+  border: 1px solid var(--mv-user-bubble-border);
+  border-radius: var(--mv-bubble-radius) var(--mv-bubble-radius) var(--mv-bubble-tail-radius) var(--mv-bubble-radius);
+  box-shadow: var(--mv-shadow);
+}
+
+/* 助手消息正文（AssistantMarkdown 根节点 class="assistant-content"） */
+html[data-mv-theme]:not(.theme-dark) .assistant-content {
+  background-color: var(--mv-assistant-bg);
+  border: var(--mv-assistant-border-width) solid var(--mv-assistant-border);
+  border-radius: var(--mv-radius-lg);
+  padding: var(--mv-assistant-padding);
+  box-shadow: var(--mv-assistant-shadow);
+  color: var(--mv-text);
+}
+
+html[data-mv-theme]:not(.theme-dark) .assistant-content a {
+  color: var(--mv-link);
+}
+
+/* ---------- 输入框（ChatComposer 的 composer-card） ---------- */
+html[data-mv-theme]:not(.theme-dark) .composer-card {
+  background-color: var(--mv-input-bg);
+  border-color: var(--mv-input-border);
+  border-radius: var(--mv-radius-lg);
+  box-shadow: var(--mv-shadow-lg);
+}
+
+/* 保留 ChatComposer.vue 的既有拼接样式：上方有上下文插槽时不圆上角 */
+html[data-mv-theme]:not(.theme-dark) .composer-context-slot:not(:empty) + .composer-card {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+html[data-mv-theme]:not(.theme-dark) .composer-card:focus-within {
+  border-color: var(--mv-input-focus);
+  box-shadow: 0 0 0 3px var(--mv-focus-ring), var(--mv-shadow-lg);
+}
+
+html[data-mv-theme]:not(.theme-dark) .composer-card textarea {
+  color: var(--mv-text);
+}
+
+/* ---------- 按钮主色 / 品牌点缀 ---------- */
+html[data-mv-theme]:not(.theme-dark) .app-shell .bg-blue-600 {
+  background-color: var(--mv-brand);
+  color: var(--mv-brand-fg);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell .bg-blue-600:hover {
+  background-color: var(--mv-brand-hover);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell .bg-blue-50 {
+  background-color: var(--mv-brand-soft);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell .bg-blue-50:hover {
+  background-color: var(--mv-brand-soft-strong);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell .bg-blue-100 {
+  background-color: var(--mv-brand-soft-strong);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell .text-blue-600 {
+  color: var(--mv-link);
+}
+
+html[data-mv-theme]:not(.theme-dark) .app-shell .text-blue-700 {
+  color: var(--mv-link-strong);
+}
+
+/* 发送 / 停止按钮：.composer-action__button 上动态挂 bg-blue-600 */
+html[data-mv-theme]:not(.theme-dark) .composer-action__button.bg-blue-600 {
+  background-color: var(--mv-brand);
+  color: var(--mv-brand-fg);
+  box-shadow: 0 6px 16px var(--mv-brand-shadow);
+}
+
+html[data-mv-theme]:not(.theme-dark) .composer-action__button.bg-blue-600:hover {
+  background-color: var(--mv-brand-hover);
+}
+
+/* ---------- 工具卡（execution-v3） ---------- */
+html[data-mv-theme]:not(.theme-dark) .execution-v3 {
+  background-color: var(--mv-tool-bg);
+  border: var(--mv-tool-border-width) solid var(--mv-tool-border);
+  border-radius: var(--mv-tool-radius);
+  padding: var(--mv-tool-padding);
+}
+
+html[data-mv-theme]:not(.theme-dark) .execution-v3 .execution-v3-toggle {
+  color: var(--mv-tool-text);
+}
+
+/* ---------- 产物卡（ArtifactRow：rounded-2xl + border-slate-200 + bg-white） ---------- */
+html[data-mv-theme]:not(.theme-dark) .chat-file-main .rounded-2xl.border.border-slate-200.bg-white {
+  background-color: var(--mv-artifact-bg);
+  border-color: var(--mv-artifact-border);
+  border-radius: var(--mv-radius-lg);
+  box-shadow: var(--mv-artifact-shadow);
+}

@@ -1,0 +1,183 @@
+/* ============================================================================
+ * MOVO user-web theme tokens
+ * ----------------------------------------------------------------------------
+ * 主题包只声明 CSS 变量，不改任何消息解析 / 业务逻辑。
+ *
+ *   :root                       → default 主题（接近现有浅色观感）
+ *   [data-mv-theme='acme']      → acme 主题包（暖砂底 + 墨绿主色 + 深色侧栏）
+ *
+ * 主题选择由 src/theme/registry.ts 的 applyTheme() 写入
+ * document.documentElement.dataset.mvTheme（即 html[data-mv-theme]）。
+ *
+ * 暗色模式（html.theme-dark）继续沿用现有暗色样式：
+ * src/styles/theme/apply.css 的所有规则都带 :not(.theme-dark) 门禁，
+ * 因此这里的变量在暗色模式下不会被应用，不会破坏现有暗色观感。
+ *
+ * 新增主题：复制一份 [data-mv-theme='xxx'] 变量块并改值，
+ * 再到 src/theme/registry.ts 注册（见 src/theme/README.md）。
+ * 校验脚本：node src/theme/check-themes.mjs
+ * ========================================================================== */
+
+:root {
+  /* ---- 基础色 ---- */
+  --mv-bg: #ffffff;
+  --mv-surface: #ffffff;
+  --mv-surface-2: #f8fafc;
+  --mv-surface-3: #f1f5f9;
+  --mv-text: #1e293b;
+  --mv-text-strong: #0f172a;
+  --mv-text-muted: #64748b;
+  --mv-text-subtle: #94a3b8;
+  --mv-border: #e2e8f0;
+  --mv-border-strong: #cbd5e1;
+
+  /* ---- 品牌 / 状态色 ---- */
+  --mv-brand: #2563eb;
+  --mv-brand-hover: #1d4ed8;
+  --mv-brand-fg: #ffffff;
+  --mv-brand-soft: #eff6ff;
+  --mv-brand-soft-strong: #dbeafe;
+  --mv-brand-shadow: rgba(37, 99, 235, 0.25);
+  --mv-link: #2563eb;
+  --mv-link-strong: #1d4ed8;
+  --mv-accent: #2563eb;
+  --mv-success: #059669;
+  --mv-warning: #b45309;
+  --mv-danger: #dc2626;
+  --mv-focus-ring: rgba(15, 23, 42, 0.05);
+
+  /* ---- 圆角 / 阴影 ---- */
+  --mv-radius-sm: 8px;
+  --mv-radius: 12px;
+  --mv-radius-lg: 16px;
+  --mv-radius-pill: 999px;
+  --mv-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --mv-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.10);
+
+  /* ---- 侧栏 ---- */
+  --mv-sidebar-bg: #f8fafc;
+  --mv-sidebar-border: rgba(203, 213, 225, 0.85);
+  --mv-sidebar-text: #1e293b;
+  --mv-sidebar-text-strong: #0f172a;
+  --mv-sidebar-muted: #64748b;
+  --mv-sidebar-item-text: #475569;
+  --mv-sidebar-hover-bg: rgba(226, 232, 240, 0.56);
+  --mv-sidebar-active-bg: #ffffff;
+  --mv-sidebar-active-border: rgba(203, 213, 225, 0.85);
+  --mv-sidebar-active-text: #1d4ed8;
+  --mv-sidebar-accent: #2563eb;
+  --mv-sidebar-btn-bg: #ffffff;
+  --mv-sidebar-btn-border: rgba(203, 213, 225, 0.85);
+  --mv-sidebar-btn-text: #1e293b;
+  --mv-sidebar-btn-hover-bg: #f8fbff;
+  --mv-sidebar-btn-hover-text: #1d4ed8;
+  --mv-sidebar-tag-bg: #eff6ff;
+  --mv-sidebar-tag-text: #2563eb;
+  --mv-sidebar-danger: #dc2626;
+
+  /* ---- 聊天区 ---- */
+  --mv-chat-bg: #ffffff;
+  --mv-header-bg: #ffffff;
+  --mv-user-bubble-bg: #eff6ff;
+  --mv-user-bubble-text: #1e293b;
+  --mv-user-bubble-border: transparent;
+  --mv-bubble-radius: 16px;
+  --mv-bubble-tail-radius: 2px;
+  --mv-assistant-bg: transparent;
+  --mv-assistant-border: transparent;
+  --mv-assistant-border-width: 0px;
+  --mv-assistant-padding: 0px;
+  --mv-assistant-shadow: none;
+  --mv-input-bg: #ffffff;
+  --mv-input-border: #e5e7eb;
+  --mv-input-focus: #cbd5e1;
+  --mv-tool-bg: transparent;
+  --mv-tool-border: transparent;
+  --mv-tool-border-width: 0px;
+  --mv-tool-padding: 0px;
+  --mv-tool-radius: 12px;
+  --mv-tool-text: #64748b;
+  --mv-artifact-bg: #ffffff;
+  --mv-artifact-border: #e2e8f0;
+  --mv-artifact-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+/* acme：暖砂纸底 + 墨绿品牌色 + 深绿侧栏，圆角更大、阴影更暖。 */
+[data-mv-theme='acme'] {
+  --mv-bg: #f4eee2;
+  --mv-surface: #fffaf0;
+  --mv-surface-2: #ebe2d0;
+  --mv-surface-3: #e2d6bf;
+  --mv-text: #23302a;
+  --mv-text-strong: #14211b;
+  --mv-text-muted: #5f6f64;
+  --mv-text-subtle: #8a968d;
+  --mv-border: #d8ccb4;
+  --mv-border-strong: #c0ae8d;
+
+  --mv-brand: #0f6b4f;
+  --mv-brand-hover: #0b5540;
+  --mv-brand-fg: #fffaf0;
+  --mv-brand-soft: #e2f0e7;
+  --mv-brand-soft-strong: #c8e4d4;
+  --mv-brand-shadow: rgba(15, 107, 79, 0.30);
+  --mv-link: #0f6b4f;
+  --mv-link-strong: #0b5540;
+  --mv-accent: #c2770a;
+  --mv-success: #15803d;
+  --mv-warning: #b45309;
+  --mv-danger: #b91c1c;
+  --mv-focus-ring: rgba(15, 107, 79, 0.24);
+
+  --mv-radius-sm: 10px;
+  --mv-radius: 16px;
+  --mv-radius-lg: 22px;
+  --mv-radius-pill: 999px;
+  --mv-shadow: 0 1px 2px rgba(74, 52, 18, 0.10);
+  --mv-shadow-lg: 0 18px 40px rgba(74, 52, 18, 0.18);
+
+  --mv-sidebar-bg: #1d3a30;
+  --mv-sidebar-border: #2f5546;
+  --mv-sidebar-text: #eef6f0;
+  --mv-sidebar-text-strong: #ffffff;
+  --mv-sidebar-muted: #a9c4b5;
+  --mv-sidebar-item-text: #cfe2d6;
+  --mv-sidebar-hover-bg: rgba(255, 255, 255, 0.09);
+  --mv-sidebar-active-bg: rgba(255, 255, 255, 0.15);
+  --mv-sidebar-active-border: rgba(255, 255, 255, 0.24);
+  --mv-sidebar-active-text: #ffffff;
+  --mv-sidebar-accent: #f2b53c;
+  --mv-sidebar-btn-bg: rgba(255, 255, 255, 0.10);
+  --mv-sidebar-btn-border: rgba(255, 255, 255, 0.22);
+  --mv-sidebar-btn-text: #ffffff;
+  --mv-sidebar-btn-hover-bg: rgba(255, 255, 255, 0.20);
+  --mv-sidebar-btn-hover-text: #ffffff;
+  --mv-sidebar-tag-bg: #2b5042;
+  --mv-sidebar-tag-text: #d7e9dd;
+  --mv-sidebar-danger: #fca5a5;
+
+  --mv-chat-bg: #f4eee2;
+  --mv-header-bg: #fffaf0;
+  --mv-user-bubble-bg: #fbe7c3;
+  --mv-user-bubble-text: #2b2416;
+  --mv-user-bubble-border: #eed5a6;
+  --mv-bubble-radius: 20px;
+  --mv-bubble-tail-radius: 6px;
+  --mv-assistant-bg: #fffaf0;
+  --mv-assistant-border: #e3d7c0;
+  --mv-assistant-border-width: 1px;
+  --mv-assistant-padding: 16px 18px;
+  --mv-assistant-shadow: 0 2px 8px rgba(74, 52, 18, 0.08);
+  --mv-input-bg: #fffaf0;
+  --mv-input-border: #d8ccb4;
+  --mv-input-focus: #0f6b4f;
+  --mv-tool-bg: #efe7d6;
+  --mv-tool-border: #d8ccb4;
+  --mv-tool-border-width: 1px;
+  --mv-tool-padding: 8px 12px;
+  --mv-tool-radius: 14px;
+  --mv-tool-text: #45564c;
+  --mv-artifact-bg: #fffaf0;
+  --mv-artifact-border: #d8ccb4;
+  --mv-artifact-shadow: 0 2px 8px rgba(74, 52, 18, 0.10);
+}
