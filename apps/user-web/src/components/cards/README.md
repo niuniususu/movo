@@ -91,11 +91,23 @@ Register extension cards once at startup, before messages render. The
 
 ## Normalized events
 
-The same envelope is the contract for `card` on normalized chat events
-(events SDK): `{ cardType, title?, subtitle?, note?, ...payload }`.
-`parseCardBlock(JSON.stringify(card))` (or passing the object to
-`MovoCardBlock`) renders it with the same registry, so backend card
-definitions and fence cards cannot drift.
+API v1 has no dedicated card event: the normalized event types are
+`message.delta`, `message.done`, `tool.call`, `artifact.created`,
+`approval.required`, `question.asked` and `run.completed|cancelled|failed`.
+The card envelope `{ cardType, title?, subtitle?, note?, ...payload }` is a
+payload shape only. It may be carried verbatim in `artifact.created.artifact`
+(the v3 artifact object is passed through untouched), in which case the host
+passes that object to `parseCardBlock(JSON.stringify(card))` or to
+`MovoCardBlock`'s `card` prop and the same registry renders it.
+
+In chat messages user-web still reads cards from the ```movo-card``` fence in
+the message text. The `cards` list on the public business-agent info
+(`{ type, title }`) is an admin-facing configuration manifest and a different
+layer from the `cardType` registry; it is not rendered directly.
+
+Fence and artifact cards share the registry and parsers, so backend cards and
+model-emitted cards cannot drift. Adding a dedicated card event would be a
+contract change to align with the lead first.
 
 ## Theming
 
