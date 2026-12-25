@@ -127,6 +127,7 @@ from app.api.endpoints import (
     context_usage,
     image_edits,
     dsh_chat,
+    interaction_pages,
     events_v1,
     chat_file_preview,
     desktop_release,
@@ -171,6 +172,7 @@ from app.scheduled_tasks import scheduled_task_scheduler
 from app.governance.suspensions import suspension_service
 
 app.include_router(dsh_chat.router, prefix="/api")
+app.include_router(interaction_pages.router, prefix="/api")
 app.include_router(events_v1.router, prefix="/api")
 app.include_router(themes.router, prefix="/api")
 app.include_router(chat_file_preview.router, prefix="/api")

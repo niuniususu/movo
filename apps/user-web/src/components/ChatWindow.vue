@@ -15,6 +15,7 @@ import DocumentEditorDialog from './chat/DocumentEditorDialog.vue'
 import ChatFilePreviewPanel from './chat/ChatFilePreviewPanel.vue'
 import UserMessageContent from './chat/UserMessageContent.vue'
 import AssistantMessageBody from './chat/AssistantMessageBody.vue'
+import InteractionDrawerHost from './interaction/InteractionDrawerHost.vue'
 import ChatTurnInterruptions from './chat/ChatTurnInterruptions.vue'
 import CuaPermissionGuideCard from './settings/desktop-automation/CuaPermissionGuideCard.vue'
 import AssistantImagePreview from './chat/AssistantImagePreview.vue'
@@ -71,6 +72,8 @@ const props = defineProps<{
   userId?: string
   mainId?: string
   authToken?: string
+  /** Business agent key (embed/agent-scoped chat) used to list interaction pages. */
+  agentKey?: string
   active: boolean
   sideBranch?: boolean
   running?: boolean
@@ -415,6 +418,14 @@ useChatWindowLifecycle({
     <div 
       class="chat-file-main relative flex h-full min-w-0 flex-1 flex-col"
     >
+    <!-- Agent-bound interaction pages: persistent manual entry + auto-opened right-hand drawer -->
+    <InteractionDrawerHost
+      :messages="messages"
+      :session-id="props.sessionId"
+      :agent-key="props.agentKey"
+      :auth-token="props.authToken"
+      @send-interaction="text => emit('send', { text, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
+    />
     <!-- T8: transient concurrent-send notice, in-flow at the top of the
          conversation (never covering messages, never a thread row). The store
          owns the auto-dismiss timer; this is display-only. -->
@@ -486,6 +497,7 @@ useChatWindowLifecycle({
               v-if="msg.role === 'assistant'"
               :message="msg"
               :session-id="props.sessionId"
+              :auth-token="props.authToken"
               :live="isAssistantGenerating(idx, msg)"
               :connection-lost-at="msg._connectionLostAt"
               :code-session="props.codeSession"

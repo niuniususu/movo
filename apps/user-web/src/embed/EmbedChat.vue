@@ -121,6 +121,7 @@ function handleRefresh(): void {
       :user-id="userId"
       :main-id="mainId"
       :auth-token="authToken"
+      :agent-key="agentKey"
       :active="true"
       :running="Boolean(pane?.running)"
       :stopping="Boolean(pane?.stopping)"

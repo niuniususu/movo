@@ -8,6 +8,7 @@ import AssistantMessageActions from './AssistantMessageActions.vue'
 import ToolCallTrace from './trace/ToolCallTrace.vue'
 import A2uiBlock from '../a2ui/A2uiBlock.vue'
 import { extractA2uiPayloads } from '../a2ui/extract'
+import JobCards from '../interaction/JobCards.vue'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
 import { streamingAnswer } from '../../features/execution-v3/domain/streamingAnswer'
 import { ensureMessageExecutionV3 } from '../../features/execution-v3/stores/messageExecution'
@@ -23,6 +24,7 @@ import type { QuotaNotice } from '../../composables/useQuotaNotice'
 const props = defineProps<{
   message: ChatMessage
   sessionId?: string
+  authToken?: string
   live: boolean
   connectionLostAt?: number
   codeSession?: DshCodeSession | null
@@ -81,6 +83,7 @@ const artifactPaths = computed(() => {
     :locale="intlLocale"
     @action="prompt => emit('a2ui-action', prompt)"
   />
+  <JobCards :store="store" :auth-token="authToken" :session-id="sessionId" />
   <AssistantMarkdown
     v-if="answer.text"
     class="assistant-content"

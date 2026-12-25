@@ -61,6 +61,9 @@ class BusinessAgentPayload(BaseModel):
     subAgents: list[SubAgentBinding] = Field(default_factory=list, max_length=20)
     cards: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     entry: dict[str, Any] = Field(default_factory=dict)
+    # Agent-bound interaction pages: self-contained HTML surfaced in the chat
+    # right-hand drawer (placeholder form -> submit -> agent turn).
+    pages: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
     reasoningLevel: str = Field(default="", max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
@@ -81,6 +84,7 @@ class BusinessAgentPatch(BaseModel):
     subAgents: list[SubAgentBinding] | None = Field(default=None, max_length=20)
     cards: list[dict[str, Any]] | None = Field(default=None, max_length=50)
     entry: dict[str, Any] | None = None
+    pages: list[dict[str, Any]] | None = Field(default=None, max_length=20)
     reasoningLevel: str | None = Field(default=None, max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
@@ -108,6 +112,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "subAgents": list(doc.get("sub_agents") or []),
         "cards": list(doc.get("cards") or []),
         "entry": dict(doc.get("entry") or {}),
+        "pages": list(doc.get("pages") or []),
         "reasoningLevel": doc.get("reasoning_level", ""),
         "status": doc.get("status", "draft"),
         "draftRevision": int(doc.get("draft_revision") or 1),
@@ -141,6 +146,7 @@ def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
         ],
         "cards": list(payload.cards),
         "entry": dict(payload.entry),
+        "pages": [dict(page) for page in payload.pages],
         "reasoning_level": payload.reasoningLevel.strip(),
     }
 
@@ -254,6 +260,23 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
     for card in cards:
         if not isinstance(card, dict) or not str(card.get("type") or "").strip():
             raise HTTPException(status_code=400, detail="each card needs a non-empty type")
+    seen_pages: set[str] = set()
+    for page in doc.get("pages") or []:
+        if not isinstance(page, dict):
+            raise HTTPException(status_code=400, detail="each page must be an object")
+        pid = str(page.get("id") or "").strip()
+        if not re.match(r"^[a-z][a-z0-9_-]{1,47}$", pid):
+            raise HTTPException(status_code=400, detail="page id must match ^[a-z][a-z0-9_-]{1,47}$")
+        if pid in seen_pages:
+            raise HTTPException(status_code=400, detail=f"duplicate page id: {pid}")
+        seen_pages.add(pid)
+        if not str(page.get("title") or "").strip():
+            raise HTTPException(status_code=400, detail=f"page {pid} needs a title")
+        html = page.get("html")
+        if not isinstance(html, str) or not html.strip():
+            raise HTTPException(status_code=400, detail=f"page {pid} needs html")
+        if len(html) > 300_000:
+            raise HTTPException(status_code=400, detail=f"page {pid} html is too long (max 300000 chars)")
     await _validate_graph(main_id, str(doc["key"]), [str(x.get("key")) for x in (doc.get("sub_agents") or [])])
 
 
@@ -309,7 +332,7 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         "modelInstanceId": "model_instance_id", "toolAllowlist": "tool_allowlist",
         "toolApproval": "tool_approval",
         "pluginIds": "plugin_ids",
-        "subAgents": "sub_agents", "cards": "cards", "entry": "entry",
+        "subAgents": "sub_agents", "cards": "cards", "entry": "entry", "pages": "pages",
         "reasoningLevel": "reasoning_level",
     }
     plugin_ids = await _validate_plugin_ids(main_id, patch["pluginIds"] or []) if "pluginIds" in patch else None
