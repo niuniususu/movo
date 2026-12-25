@@ -28,9 +28,33 @@
               <n-input v-model:value="form.icon" maxlength="200" :placeholder="t('businessAgents.form.iconPlaceholder')" />
             </n-form-item>
             <n-form-item :label="t('businessAgents.form.themeId')">
-              <n-input v-model:value="form.themeId" maxlength="64" :placeholder="t('businessAgents.form.themeIdPlaceholder')" />
+              <n-select
+                v-model:value="form.themeId"
+                filterable
+                clearable
+                :options="themeOptions"
+                :placeholder="t('businessAgents.form.themeIdPlaceholder')"
+                :loading="optionsLoading"
+              />
             </n-form-item>
           </div>
+          <n-text v-if="themesError" type="error" class="field-hint">{{ t('businessAgents.form.themesLoadFailed') }}</n-text>
+          <n-text v-else depth="3" class="field-hint">{{ t('businessAgents.form.themeIdHint') }}</n-text>
+
+          <n-form-item :label="t('businessAgents.form.pluginIds')">
+            <n-select
+              v-model:value="form.pluginIds"
+              multiple
+              filterable
+              clearable
+              :options="pluginOptions"
+              :placeholder="t('businessAgents.form.pluginIdsPlaceholder')"
+              :loading="optionsLoading"
+            />
+          </n-form-item>
+          <n-text v-if="pluginsError" type="error" class="field-hint">{{ t('businessAgents.form.pluginsLoadFailed') }}</n-text>
+          <n-text v-else-if="!optionsLoading && !plugins.length" depth="3" class="field-hint">{{ t('businessAgents.form.pluginsEmpty') }}</n-text>
+          <n-text v-else depth="3" class="field-hint">{{ t('businessAgents.form.pluginIdsHint') }}</n-text>
 
           <n-form-item :label="t('businessAgents.form.instructions')">
             <n-input
@@ -209,10 +233,14 @@ import {
 } from 'naive-ui';
 import {
   createBusinessAgent,
+  fetchBusinessAgentPlugins,
+  fetchBusinessAgentThemes,
   updateBusinessAgent,
   type BusinessAgent,
   type BusinessAgentPayload,
+  type BusinessAgentPluginOption,
   type BusinessAgentSubAgent,
+  type BusinessAgentTheme,
 } from '@/api/business-agents';
 import { fetchSkills, type SkillItem } from '@/api/skills';
 import { fetchTools, type ExternalToolItem } from '@/api/tools';
@@ -240,6 +268,10 @@ const tools = ref<ExternalToolItem[]>([]);
 const models = ref<ModelInstanceItem[]>([]);
 const directories = ref<KnowledgeDirectoryNode[]>([]);
 const reasoningLevels = ref<string[]>([]);
+const themes = ref<BusinessAgentTheme[]>([]);
+const plugins = ref<BusinessAgentPluginOption[]>([]);
+const themesError = ref(false);
+const pluginsError = ref(false);
 
 const KEY_RE = /^[a-z][a-z0-9_-]{1,47}$/;
 
@@ -248,7 +280,8 @@ const form = reactive({
   name: '',
   description: '',
   icon: '',
-  themeId: '',
+  themeId: '' as string | null,
+  pluginIds: [] as string[],
   instructions: '',
   skillIds: [] as string[],
   defaultSkillId: null as string | null,
@@ -289,6 +322,7 @@ function fillForm(agent: BusinessAgent | null): void {
   form.description = agent?.description || '';
   form.icon = agent?.icon || '';
   form.themeId = agent?.themeId || '';
+  form.pluginIds = [...(agent?.pluginIds || [])];
   form.instructions = agent?.instructions || '';
   form.skillIds = [...(agent?.skillIds || [])];
   form.defaultSkillId = agent?.defaultSkillId || null;
@@ -307,12 +341,14 @@ function fillForm(agent: BusinessAgent | null): void {
 async function loadOptions(): Promise<void> {
   optionsLoading.value = true;
   try {
-    const [skillResult, toolResult, modelResult, directoryResult, presetResult] = await Promise.allSettled([
+    const [skillResult, toolResult, modelResult, directoryResult, presetResult, themeResult, pluginResult] = await Promise.allSettled([
       fetchSkills(),
       fetchTools(),
       fetchModelInstances(),
       fetchDirectoryTree(),
       fetchReasoningPresets(),
+      fetchBusinessAgentThemes(),
+      fetchBusinessAgentPlugins(),
     ]);
     if (skillResult.status === 'fulfilled') skills.value = skillResult.value || [];
     if (toolResult.status === 'fulfilled') tools.value = toolResult.value || [];
@@ -325,10 +361,46 @@ async function loadOptions(): Promise<void> {
       }
       reasoningLevels.value = [...levels];
     }
+    themes.value = themeResult.status === 'fulfilled' ? themeResult.value || [] : [];
+    themesError.value = themeResult.status === 'rejected';
+    plugins.value = pluginResult.status === 'fulfilled' ? pluginResult.value || [] : [];
+    pluginsError.value = pluginResult.status === 'rejected';
   } finally {
     optionsLoading.value = false;
   }
 }
+
+const themeOptions = computed<SelectOption[]>(() => {
+  const options: SelectOption[] = [
+    { label: t('businessAgents.form.themeDefault'), value: '' },
+    ...themes.value.map((theme) => ({
+      label: theme.name && theme.name !== theme.id ? `${theme.name} · ${theme.id}` : theme.id,
+      value: theme.id,
+    })),
+  ];
+  const current = form.themeId || '';
+  // Keep an unknown/legacy theme selectable so editing an agent never drops it silently.
+  if (current && !options.some((option) => option.value === current)) {
+    options.push({ label: `${current}${t('businessAgents.form.themeUnknown')}`, value: current });
+  }
+  return options;
+});
+
+const pluginOptions = computed<SelectOption[]>(() => {
+  const bound = new Set(form.pluginIds);
+  const options: SelectOption[] = plugins.value.map((plugin) => ({
+    label: `${plugin.name}${plugin.version ? ` · v${plugin.version}` : ''}${plugin.enabled ? '' : t('businessAgents.form.pluginDisabled')}`,
+    value: plugin.id,
+    // A disabled installation cannot be newly bound; an existing binding stays removable.
+    disabled: !plugin.enabled && !bound.has(plugin.id),
+  }));
+  for (const id of form.pluginIds) {
+    if (!options.some((option) => option.value === id)) {
+      options.push({ label: `${id}${t('businessAgents.form.pluginUnknown')}`, value: id });
+    }
+  }
+  return options;
+});
 
 const skillOptions = computed<SelectOption[]>(() => {
   const options: SelectOption[] = skills.value.map((skill) => ({
@@ -462,7 +534,8 @@ function buildPayload(): BusinessAgentPayload | null {
     name,
     description: form.description.trim(),
     icon: form.icon.trim(),
-    themeId: form.themeId.trim(),
+    themeId: (form.themeId || '').trim(),
+    pluginIds: [...new Set(form.pluginIds.filter(Boolean))],
     instructions: form.instructions.trim(),
     skillIds,
     defaultSkillId,

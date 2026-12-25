@@ -1,4 +1,6 @@
+import axios from 'axios';
 import { apiClient } from './client';
+import { listDshPlugins } from './dsh-plugins';
 
 export interface BusinessAgentSubAgent {
   key: string;
@@ -18,6 +20,8 @@ export interface BusinessAgent {
   description: string;
   icon: string;
   themeId: string;
+  /** Installation ids of the organization DSH plugins this agent may load. Empty = all enabled plugins. */
+  pluginIds?: string[];
   instructions: string;
   skillIds: string[];
   defaultSkillId: string;
@@ -44,6 +48,8 @@ export interface BusinessAgentPayload {
   description: string;
   icon: string;
   themeId: string;
+  /** Installation ids of organization DSH plugins; empty array = no restriction (all enabled plugins). */
+  pluginIds: string[];
   instructions: string;
   skillIds: string[];
   defaultSkillId: string;
@@ -72,6 +78,8 @@ export interface BusinessAgentVersionSnapshot {
   icon?: string;
   theme_id?: string;
   themeId?: string;
+  plugin_ids?: string[];
+  pluginIds?: string[];
   instructions?: string;
   skill_ids?: string[];
   skillIds?: string[];
@@ -112,6 +120,21 @@ export interface BusinessAgentDeleteResult {
   disabled: boolean;
 }
 
+/** A theme pack listed by the public theme catalog (`GET /askai-api/api/themes`). */
+export interface BusinessAgentTheme {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+/** The subset of an organization DSH plugin installation that the business-agent form binds. */
+export interface BusinessAgentPluginOption {
+  id: string;
+  name: string;
+  version: string;
+  enabled: boolean;
+}
+
 function agentPath(id: string): string {
   return `/api/business-agents/${encodeURIComponent(id)}`;
 }
@@ -119,6 +142,39 @@ function agentPath(id: string): string {
 export async function fetchBusinessAgents(): Promise<BusinessAgent[]> {
   const { data } = await apiClient.get<BusinessAgent[]>('/api/business-agents');
   return Array.isArray(data) ? data : [];
+}
+
+/**
+ * Public theme catalog served by chat-api. Admin-web talks to it through the
+ * gateway's `/askai-api` prefix (no admin bearer token is needed or sent).
+ */
+export async function fetchBusinessAgentThemes(): Promise<BusinessAgentTheme[]> {
+  const { data } = await axios.get<{ themes?: BusinessAgentTheme[] }>('/askai-api/api/themes', { timeout: 10000 });
+  const rows: any[] = Array.isArray(data?.themes) ? data.themes : Array.isArray(data as any) ? (data as any) : [];
+  return rows
+    .filter((row) => row && typeof row.id === 'string' && row.id)
+    .map((row) => ({
+      id: row.id,
+      name: typeof row.name === 'string' && row.name ? row.name : row.id,
+      description: typeof row.description === 'string' ? row.description : '',
+    }));
+}
+
+/**
+ * Organization DSH plugin installations (`GET /admin-api/api/dsh-plugins`).
+ * The admin API proxies chat-api's `{code, data}` envelope; `listDshPlugins`
+ * unwraps it. Only installation id / name / version / enabled are kept.
+ */
+export async function fetchBusinessAgentPlugins(): Promise<BusinessAgentPluginOption[]> {
+  const plugins = await listDshPlugins();
+  return (Array.isArray(plugins) ? plugins : [])
+    .filter((plugin) => plugin && plugin.id && plugin.scope !== 'personal')
+    .map((plugin) => ({
+      id: plugin.id,
+      name: plugin.name || plugin.id,
+      version: plugin.version || '',
+      enabled: !!plugin.enabled,
+    }));
 }
 
 export async function fetchBusinessAgent(id: string): Promise<BusinessAgent> {

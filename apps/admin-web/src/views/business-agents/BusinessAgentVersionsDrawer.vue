@@ -109,6 +109,21 @@
                 </span>
               </div>
             </div>
+
+            <div v-if="hasTheme(item)" class="version-section">
+              <div class="version-section-label">{{ t('businessAgents.versions.theme') }}</div>
+              <div class="chip-list">
+                <span class="chip mono">{{ themeText(item) }}</span>
+              </div>
+            </div>
+
+            <div v-if="hasPluginIds(item)" class="version-section">
+              <div class="version-section-label">{{ t('businessAgents.versions.pluginIds') }}</div>
+              <div v-if="pluginIds(item).length" class="chip-list">
+                <span v-for="id in pluginIds(item)" :key="id" class="chip mono" :title="id">{{ id }}</span>
+              </div>
+              <n-text v-else depth="3" class="empty-line">{{ t('businessAgents.versions.pluginIdsEmpty') }}</n-text>
+            </div>
           </div>
         </div>
       </n-spin>
@@ -181,6 +196,30 @@ function skillPins(item: BusinessAgentVersion): BusinessAgentSkillPin[] {
 
 function subAgents(item: BusinessAgentVersion): BusinessAgentSubAgent[] {
   return item.snapshot?.sub_agents || item.snapshot?.subAgents || [];
+}
+
+function hasSnapshotKey(item: BusinessAgentVersion, ...keys: string[]): boolean {
+  const snapshot = item.snapshot as Record<string, unknown> | undefined;
+  if (!snapshot) return false;
+  return keys.some((key) => Object.prototype.hasOwnProperty.call(snapshot, key));
+}
+
+function hasTheme(item: BusinessAgentVersion): boolean {
+  return hasSnapshotKey(item, 'theme_id', 'themeId');
+}
+
+function themeText(item: BusinessAgentVersion): string {
+  const value = item.snapshot?.theme_id ?? item.snapshot?.themeId ?? '';
+  return String(value).trim() || t('businessAgents.form.themeDefault');
+}
+
+function hasPluginIds(item: BusinessAgentVersion): boolean {
+  return hasSnapshotKey(item, 'plugin_ids', 'pluginIds');
+}
+
+function pluginIds(item: BusinessAgentVersion): string[] {
+  const value = item.snapshot?.plugin_ids ?? item.snapshot?.pluginIds;
+  return Array.isArray(value) ? value.map((id) => String(id)).filter(Boolean) : [];
 }
 
 function toggleExpanded(version: number): void {
