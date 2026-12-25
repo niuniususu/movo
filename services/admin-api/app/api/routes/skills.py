@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,11 +23,13 @@ from app.product.resource_lifecycle import notify_resource_created, notify_resou
 from app.services.skill_package_proxy import install_organization_skill_zip, organization_skill_dependency_status, retry_organization_skill_dependency
 from app.services.skill_readiness import attach_environment_status
 from app.services.skill_lifecycle import OrganizationSkillLifecycle
+from app.services.skill_md import NAME_MAX_LENGTH, SkillMdError, parse_skill_md, serialize_skill_md
 from app.services.workflow_validation import validate_workflow_config
 
 router = APIRouter()
 
 SKILL_TYPES = {"writing_style", "workflow", "ordinary", "expert_package"}
+SKILL_MD_MAX_BYTES = 1024 * 1024
 
 
 def _now() -> datetime.datetime:
@@ -259,8 +262,6 @@ async def list_skills(current_user: dict = Depends(get_current_admin_user)) -> l
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_skill(payload: SkillPayload, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     main_id = str(current_user.get("main_id") or "default")
-    db = get_db()
-    now = _now()
     normalized_payload = _normalize_payload(payload.model_dump())
     if str(normalized_payload.get("type") or "") == "writing_style":
         normalized_payload["config"] = _normalize_writing_style_config(
@@ -270,10 +271,23 @@ async def create_skill(payload: SkillPayload, current_user: dict = Depends(get_c
             scenario=str(normalized_payload.get("scenario") or ""),
             config=_safe_dict(normalized_payload.get("config")),
         )
+    return await _insert_skill_document(db=get_db(), main_id=main_id, normalized_payload=normalized_payload)
+
+
+async def _insert_skill_document(
+    db: Any,
+    *,
+    main_id: str,
+    normalized_payload: dict[str, Any],
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Insert one Skill draft, initialize its lifecycle and notify listeners."""
+    now = _now()
     doc = {
         "_id": uuid.uuid4().hex,
         "main_id": main_id,
         **normalized_payload,
+        **(extra or {}),
         "created_at": now,
         "updated_at": now,
     }
@@ -459,6 +473,87 @@ async def install_skill_zip(
     return result
 
 
+async def _skill_md_from_request(request: Request) -> str:
+    """Read SKILL.md text from JSON ``{content}``, multipart ``file`` or raw text."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type in {"multipart/form-data", "application/x-www-form-urlencoded"}:
+        try:
+            form = await request.form()
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="无法解析表单内容") from exc
+        upload = form.get("file")
+        if upload is not None and not isinstance(upload, str):
+            data = await upload.read(SKILL_MD_MAX_BYTES + 1)
+            if len(data) > SKILL_MD_MAX_BYTES:
+                raise HTTPException(status_code=413, detail="SKILL.md 不能超过 1 MiB")
+            try:
+                return data.decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SKILL.md 必须是 UTF-8 编码的文本") from exc
+        raw = form.get("content")
+        if isinstance(raw, str):
+            return raw
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="请通过 file 上传 SKILL.md 或通过 content 字段提供内容")
+    raw_body = await request.body()
+    if len(raw_body) > SKILL_MD_MAX_BYTES * 2:
+        raise HTTPException(status_code=413, detail="SKILL.md 请求体过大")
+    if content_type in {"text/markdown", "text/x-markdown", "text/plain"}:
+        try:
+            return raw_body.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="SKILL.md 必须是 UTF-8 编码的文本") from exc
+    try:
+        payload = json.loads(raw_body.decode("utf-8-sig") or "{}")
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='请求体必须是 JSON 对象 {"content": "..."} 或 multipart 文件',
+        ) from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="缺少 content 字段（SKILL.md 全文）")
+    return payload["content"]
+
+
+@router.post("/import-skill-md", status_code=status.HTTP_201_CREATED)
+async def import_skill_md(request: Request, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    """Import an Agent Skills ``SKILL.md`` as an ordinary Skill draft."""
+    main_id = str(current_user.get("main_id") or "default")
+    content = await _skill_md_from_request(request)
+    if len(content.encode("utf-8")) > SKILL_MD_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="SKILL.md 不能超过 1 MiB")
+    try:
+        parsed = parse_skill_md(content)
+    except SkillMdError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    description = parsed["description"]
+    frontmatter: dict[str, Any] = {"name": parsed["name"]}
+    for key in ("license", "compatibility", "metadata", "allowedTools"):
+        if key in parsed:
+            frontmatter[key] = parsed[key]
+    normalized_payload = _normalize_payload(SkillPayload(
+        name=parsed["name"],
+        description=description,
+        # The frontmatter description doubles as the scenario so the compiled
+        # when_to_use carries the full Agent Skills description (ADR-0045).
+        scenario=description,
+        type="ordinary",
+        config={"skillMarkdown": parsed["body"], "skillMd": frontmatter},
+        enabled=False,
+    ).model_dump())
+    return await _insert_skill_document(
+        db=get_db(),
+        main_id=main_id,
+        normalized_payload=normalized_payload,
+        extra={
+            "package_slug": parsed["name"],
+            "notes": description,
+            # chat-api adapts organization ordinary Skills from top-level
+            # skill_markdown; config.skillMarkdown stays the editable source.
+            "skill_markdown": parsed["body"],
+        },
+    )
+
+
 @router.get("/{skill_id}/dependency-status")
 def skill_dependency_status(skill_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     return organization_skill_dependency_status(
@@ -471,6 +566,35 @@ def retry_skill_dependency(skill_id: str, current_user: dict = Depends(get_curre
     return retry_organization_skill_dependency(
         main_id=str(current_user.get("main_id") or "default"), skill_id=skill_id,
     )
+
+
+@router.get("/{skill_id}/export-skill-md")
+async def export_skill_md(skill_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    """Render a Skill back to an Agent Skills ``SKILL.md`` that can be re-imported."""
+    main_id = str(current_user.get("main_id") or "default")
+    db = get_db()
+    doc = await db.skills.find_one({"_id": str(skill_id), "main_id": main_id})
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
+    display = OrganizationSkillLifecycle().display(doc)
+    config = _safe_dict(display.get("config"))
+    stored = _safe_dict(config.get("skillMd"))
+    body = str(config.get("skillMarkdown") or display.get("skill_markdown") or "").strip()
+    name = str(stored.get("name") or display.get("package_slug") or "").strip()
+    if not name:
+        name = re.sub(r"[^a-z0-9]+", "-", str(display.get("name") or "").lower()).strip("-")[:NAME_MAX_LENGTH].strip("-")
+    metadata: dict[str, Any] = {
+        "name": name or "skill",
+        "description": str(display.get("description") or "").strip(),
+    }
+    for key in ("license", "compatibility", "metadata", "allowedTools"):
+        if stored.get(key) not in (None, "", [], {}):
+            metadata[key] = stored[key]
+    try:
+        content = serialize_skill_md(metadata, body)
+    except SkillMdError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"无法导出为合规 SKILL.md：{exc}") from exc
+    return {"content": content}
 
 
 @router.get("/{skill_id}")
