@@ -1,17 +1,19 @@
 <script setup lang="ts">
 /**
- * Live progress cards for target-application jobs.
+ * Live progress cards for target-application jobs (T-0095: pure SSE).
  *
- * A tool result carries `__movo_ui: { type: 'job', jobId, pushToken, title }`.
- * The card registers the job (job-scoped push token) with MOVO and subscribes
- * to the platform SSE channel; every pushed state mutates the SAME card in
- * place. When the target application pushes `status: 'done'` with an imageUrl,
- * the finished picture renders inside the card.
+ * A tool result carries `__movo_ui: { type: 'job', jobId, title }` (v2, in
+ * `payload.ui`; `pushToken` is stripped by the server) or the legacy v1 shape
+ * with `pushToken`. The card subscribes directly to the platform SSE channel
+ * `GET /api/jobs/{jobId}/events`; every state mutates the SAME card in place.
+ * The hub is durable on the server, so a reloaded/historical message simply
+ * re-subscribes and receives the current snapshot. Only historic directives
+ * that still carry a `pushToken` go through the legacy register path first.
  */
 import { computed, onUnmounted, reactive, watch } from 'vue'
-import { registerJob, streamJobEvents, type JobDirective, type JobState } from '../../api/interactionPages'
-import { readUiDirective } from './movoUi'
-import { rememberJobResult } from './jobResults'
+import { getJob, registerJob, streamJobEvents, type JobArtifactRef, type JobDirective, type JobState } from '../../api/interactionPages'
+import { notifyJobResultChange } from './jobResults'
+import { noteUnknownUiDirective, readUiDirective } from './movoUi'
 
 const props = defineProps<{
   store: { state: { order: string[]; items: Record<string, any> } }
@@ -19,63 +21,96 @@ const props = defineProps<{
   sessionId?: string
 }>()
 
+type CardState = JobState & { artifact?: JobArtifactRef | null }
+
 const jobs = computed<JobDirective[]>(() => {
   const out: JobDirective[] = []
   const seen = new Set<string>()
   for (const id of props.store.state.order || []) {
     const item = props.store.state.items?.[id]
     if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-    const directive = readUiDirective(item.payload)
-    if (!directive || directive.type !== 'job' || !directive.jobId) continue
-    if (seen.has(directive.jobId)) continue
-    seen.add(directive.jobId)
-    out.push({ jobId: String(directive.jobId), pushToken: directive.pushToken ? String(directive.pushToken) : undefined, title: directive.title ? String(directive.title) : undefined })
+    const directive = readUiDirective(item.payload, item)
+    if (!directive) continue
+    if (directive.type !== 'job') { noteUnknownUiDirective(directive); continue }
+    if (!directive.jobId || seen.has(String(directive.jobId))) continue
+    const jobId = String(directive.jobId)
+    seen.add(jobId)
+    out.push({
+      jobId,
+      pushToken: directive.pushToken ? String(directive.pushToken) : undefined,
+      title: directive.title || directive.pageTitle ? String(directive.title || directive.pageTitle) : undefined,
+    })
   }
   return out
 })
 
-const states = reactive<Record<string, JobState>>({})
+const states = reactive<Record<string, CardState>>({})
 const controllers = new Map<string, AbortController>()
 const started = new Set<string>()
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const isTerminal = (status: string | undefined) => status === 'done' || status === 'failed' || status === 'cancelled'
+
+function applyState(jobId: string, state: JobState, fallbackTitle?: string): void {
+  const previous = states[jobId] || { jobId, status: 'connecting', percent: 0, title: fallbackTitle || '生成任务' }
+  if (typeof state.seq === 'number' && typeof previous.seq === 'number' && state.seq < previous.seq) return
+  const artifact = state.artifact && typeof state.artifact === 'object' && state.artifact.url
+    ? state.artifact
+    : previous.artifact || null
+  const imageUrl = (artifact && artifact.url) || state.imageUrl || previous.imageUrl || null
+  const merged: CardState = {
+    ...previous,
+    ...state,
+    jobId,
+    imageUrl,
+    artifact,
+    title: state.title || previous.title || fallbackTitle,
+  }
+  states[jobId] = merged
+  if (state.status === 'done' || artifact) notifyJobResultChange(jobId)
+}
 
 async function start(job: JobDirective): Promise<void> {
+  const jobId = job.jobId
   const ctrl = new AbortController()
-  controllers.set(job.jobId, ctrl)
-  for (let attempt = 0; attempt < 60 && !ctrl.signal.aborted; attempt += 1) {
-    if (!job.pushToken) {
-      states[job.jobId] = { ...states[job.jobId], status: 'waiting' }
-      return
-    }
-    const registered = await registerJob({ jobId: job.jobId, pushToken: job.pushToken, sessionId: props.sessionId, authToken: props.authToken })
-    if (!registered) {
-      await sleep(400)
-      continue
-    }
+  controllers.set(jobId, ctrl)
+  let attempt = 0
+  while (!ctrl.signal.aborted) {
     try {
-      await streamJobEvents(job.jobId, {
+      if (job.pushToken) {
+        // Legacy v1 directive: register the job-scoped push token once before subscribing.
+        let registered = false
+        for (let i = 0; i < 40 && !ctrl.signal.aborted && !registered; i += 1) {
+          registered = await registerJob({ jobId, pushToken: job.pushToken, sessionId: props.sessionId, authToken: props.authToken })
+          if (!registered) await sleep(400)
+        }
+        if (!registered) throw new Error('legacy job registration unavailable')
+      }
+      await streamJobEvents(jobId, {
         authToken: props.authToken,
         signal: ctrl.signal,
-        onState: (state) => {
-          const previous = states[job.jobId] || { jobId: job.jobId, status: 'queued', percent: 0 }
-          states[job.jobId] = { ...previous, ...state, jobId: job.jobId }
-          rememberJobResult(job.jobId, job.title || '生成结果', states[job.jobId])
-        },
+        onState: (state) => applyState(jobId, state, job.title),
       })
-      const status = states[job.jobId]?.status
-      if (status === 'done' || status === 'failed' || status === 'cancelled') return
+      if (ctrl.signal.aborted) return
+      if (isTerminal(states[jobId]?.status)) return
     } catch {
       if (ctrl.signal.aborted) return
+      // Snapshot fallback: the stream may have dropped between reconnects.
+      try {
+        const snapshot = await getJob(jobId, { authToken: props.authToken })
+        applyState(jobId, snapshot, job.title)
+        if (isTerminal(states[jobId]?.status)) return
+      } catch { /* keep retrying with backoff */ }
     }
-    await sleep(600)
+    attempt += 1
+    await sleep(Math.min(5000, 500 * 2 ** Math.min(attempt - 1, 4)))
   }
 }
 
 function ensure(list: JobDirective[]): void {
   for (const job of list) {
     if (!states[job.jobId]) {
-      states[job.jobId] = { jobId: job.jobId, status: 'connecting', percent: 0, title: job.title || '生成任务' }
+      states[job.jobId] = { jobId: job.jobId, status: 'connecting', percent: 0, title: job.title || '生成任务', artifact: null }
     }
     if (started.has(job.jobId)) continue
     started.add(job.jobId)
@@ -103,11 +138,29 @@ function statusLabel(status: string | undefined): string {
     case 'rendering':
     case 'running': return '生成中'
     case 'connecting': return '连接中'
-    default: return '准备中'
+    case 'waiting': return '等待目标应用…'
+    default: return '等待目标应用…'
   }
 }
 function jobTitle(job: JobDirective): string {
   return states[job.jobId]?.title || job.title || '生成任务'
+}
+function imageUrlOf(jobId: string): string {
+  return states[jobId]?.artifact?.url || states[jobId]?.imageUrl || ''
+}
+function resultName(jobId: string): string {
+  return states[jobId]?.artifact?.fileName || states[jobId]?.detail?.downloadName || '生成结果'
+}
+function resultWidth(jobId: string): number | null {
+  const value = states[jobId]?.artifact?.width ?? states[jobId]?.detail?.width
+  return typeof value === 'number' && value > 0 ? value : null
+}
+function resultHeight(jobId: string): number | null {
+  const value = states[jobId]?.artifact?.height ?? states[jobId]?.detail?.height
+  return typeof value === 'number' && value > 0 ? value : null
+}
+function stageText(jobId: string): string {
+  return states[jobId]?.stage || (states[jobId]?.status === 'connecting' ? '正在连接任务通道…' : '等待目标应用推送进度…')
 }
 </script>
 
@@ -144,15 +197,15 @@ function jobTitle(job: JobDirective): string {
         <span class="movo-job-card__percent">{{ percentOf(job.jobId) }}%</span>
       </div>
       <div class="movo-job-card__meta">
-        <span class="movo-job-card__stage">{{ states[job.jobId]?.stage || '等待目标应用推送进度…' }}</span>
+        <span class="movo-job-card__stage">{{ stageText(job.jobId) }}</span>
         <span class="movo-job-card__id">{{ job.jobId }}</span>
       </div>
 
-      <div v-if="states[job.jobId]?.status === 'done' && states[job.jobId]?.imageUrl" class="movo-job-card__result">
-        <img :src="states[job.jobId]!.imageUrl" :alt="jobTitle(job)" data-job-image />
+      <div v-if="states[job.jobId]?.status === 'done' && imageUrlOf(job.jobId)" class="movo-job-card__result">
+        <img :src="imageUrlOf(job.jobId)" :alt="jobTitle(job)" data-job-image />
         <div class="movo-job-card__caption">
-          <span>{{ states[job.jobId]?.detail?.downloadName || '生成结果' }}</span>
-          <span v-if="states[job.jobId]?.detail?.width">{{ states[job.jobId]!.detail!.width }} × {{ states[job.jobId]?.detail?.height }} px</span>
+          <span>{{ resultName(job.jobId) }}</span>
+          <span v-if="resultWidth(job.jobId) && resultHeight(job.jobId)">{{ resultWidth(job.jobId) }} × {{ resultHeight(job.jobId) }} px</span>
         </div>
       </div>
       <div v-else-if="states[job.jobId]?.status === 'failed'" class="movo-job-card__error">

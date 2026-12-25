@@ -1,15 +1,16 @@
 <script setup lang="ts">
 /**
  * Standard "对话产出物" drawer: every deliverable of this conversation in one
- * place — regular artifacts produced by tools, plus finished job images whose
- * job ids are referenced by this conversation.
+ * place — regular artifacts produced by tools, plus the server-side job
+ * artifacts (`GET /api/job-artifacts?sessionId=`) of this conversation.
+ * Job results are durable on the server and survive reloads/restarts.
  */
 import { computed } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import { isImageArtifact } from '../../features/execution-v3/domain/artifactKind'
 import { resolveArtifactKind } from '../../features/execution-v3/domain/artifactKind'
-import type { JobArtifact } from './jobResults'
+import type { JobArtifactPublic } from '../../api/interactionPages'
 
 export interface ConversationArtifactEntry {
   artifact: ArtifactItem
@@ -20,7 +21,8 @@ export interface ConversationArtifactEntry {
 const props = defineProps<{
   show: boolean
   entries: ConversationArtifactEntry[]
-  jobs: JobArtifact[]
+  jobs: JobArtifactPublic[]
+  loading?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -53,6 +55,9 @@ function onThumbClick(entry: ConversationArtifactEntry): void {
 function onOpen(entry: ConversationArtifactEntry): void {
   emit('artifact-open', entry)
 }
+function jobName(job: JobArtifactPublic): string {
+  return job.title || job.fileName || '生成结果'
+}
 </script>
 
 <template>
@@ -65,7 +70,10 @@ function onOpen(entry: ConversationArtifactEntry): void {
   >
     <n-drawer-content title="对话产出物" closable body-content-style="padding: 0; overflow: hidden;">
       <div class="cad" data-conversation-artifacts>
-        <div v-if="total === 0" class="cad-empty" data-artifacts-empty>
+        <div v-if="total === 0 && loading" class="cad-empty" data-artifacts-loading>
+          <p>正在加载产出物…</p>
+        </div>
+        <div v-else-if="total === 0" class="cad-empty" data-artifacts-empty>
           <div class="cad-empty__icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
@@ -79,18 +87,21 @@ function onOpen(entry: ConversationArtifactEntry): void {
           <p class="cad-summary">共 {{ total }} 项产出物</p>
           <section v-if="jobs.length" class="cad-section">
             <h4>生成结果</h4>
-            <div v-for="job in jobs" :key="job.jobId" class="cad-row cad-row--image" :data-artifact-job="job.jobId">
-              <button type="button" class="cad-thumb" :title="job.title" @click="emit('image-preview', job.imageUrl, job.title)">
-                <img :src="job.imageUrl" :alt="job.title" loading="lazy" />
+            <div v-for="job in jobs" :key="job.id || job.jobId" class="cad-row cad-row--image" :data-artifact-job="job.jobId" :data-artifact-id="job.id">
+              <button type="button" class="cad-thumb" :title="jobName(job)" @click="emit('image-preview', job.url, jobName(job))">
+                <img :src="job.url" :alt="jobName(job)" loading="lazy" />
               </button>
               <div class="cad-info">
-                <div class="cad-name" :title="job.title">{{ job.title }}</div>
+                <div class="cad-name" :title="jobName(job)">{{ jobName(job) }}</div>
                 <div class="cad-meta">
                   <span>生成结果</span>
                   <span v-if="job.width && job.height">{{ job.width }} × {{ job.height }} px</span>
+                  <span v-if="job.fileName">{{ job.fileName }}</span>
                 </div>
               </div>
-              <button type="button" class="cad-action" @click="emit('image-preview', job.imageUrl, job.title)">查看大图</button>
+              <div class="cad-actions">
+                <button type="button" class="cad-action" @click="emit('image-preview', job.url, jobName(job))">查看大图</button>
+              </div>
             </div>
           </section>
           <section v-if="entries.length" class="cad-section">

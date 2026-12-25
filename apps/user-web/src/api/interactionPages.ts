@@ -1,9 +1,21 @@
-/** Agent-bound interaction pages + job progress channel (base version). */
+/**
+ * MOVO interaction pages, server-side interaction state machine, job progress
+ * channel and job artifacts API client (T-0095 protocol v2).
+ *
+ * New v2 functions throw `InteractionHttpError` for non-2xx responses so the UI
+ * can react to the server state machine (`interaction_expired` /
+ * `interaction_cancelled` / `interaction_already_submitted` ...). Legacy page
+ * lookups keep their previous forgiving signatures.
+ */
+
+const API_BASE = '/askai-api/api'
 
 export interface InteractionPageMeta {
   id: string
   title: string
   description?: string
+  schema?: Record<string, any> | null
+  ttlSeconds?: number
 }
 
 export interface InteractionPage extends InteractionPageMeta {
@@ -16,6 +28,31 @@ export interface JobDirective {
   jobId: string
   pushToken?: string
   title?: string
+  [key: string]: any
+}
+
+/** Artifact reference embedded in a public `JobState` (no auth header needed for `url`). */
+export interface JobArtifactRef {
+  id: string
+  title?: string
+  fileName?: string
+  mime?: string
+  width?: number | null
+  height?: number | null
+  url: string
+}
+
+export interface JobArtifactPublic {
+  id: string
+  jobId: string
+  title: string
+  fileName?: string
+  mime?: string
+  width?: number | null
+  height?: number | null
+  size?: number | null
+  url: string
+  createdAt?: string
 }
 
 export interface JobState {
@@ -27,7 +64,82 @@ export interface JobState {
   imageUrl?: string | null
   detail?: Record<string, any> | null
   seq?: number
-  updatedAt?: number
+  updatedAt?: number | string
+  artifact?: JobArtifactRef | null
+}
+
+export type InteractionStatus = 'pending' | 'submitted' | 'expired' | 'cancelled'
+
+export interface InteractionSubmission {
+  action?: string
+  values?: Record<string, any>
+  labels?: Record<string, string>
+  optionKeys?: string[]
+  text?: string
+  submittedAt?: string
+}
+
+export interface InteractionPublic {
+  id: string
+  sessionId?: string
+  pageId: string
+  pageTitle?: string
+  agentKey?: string
+  status: InteractionStatus | string
+  source?: string
+  createdAt?: string
+  expiresAt?: string
+  resolvedAt?: string | null
+  ttlSeconds?: number
+  data?: Record<string, any> | null
+  schema?: Record<string, any> | null
+  submission?: InteractionSubmission | null
+}
+
+export interface InteractionContinuation {
+  text: string
+  agentKey?: string
+  sessionId?: string
+}
+
+export interface InteractionSubmitResponse {
+  ok: boolean
+  interaction: InteractionPublic
+  continuation: InteractionContinuation
+}
+
+export interface UiManifest {
+  protocol?: {
+    version?: number
+    types?: string[]
+    limits?: Record<string, number>
+    [key: string]: any
+  }
+  agent?: { key?: string; version?: number; [key: string]: any }
+  pages?: Array<Record<string, any>>
+  flows?: Array<Record<string, any>>
+  [key: string]: any
+}
+
+/** Typed error carrying the HTTP status and the server `detail.code` (e.g. `interaction_expired`). */
+export class InteractionHttpError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly detail?: any
+
+  constructor(status: number, code: string, message?: string, detail?: any) {
+    super(message || code)
+    this.name = 'InteractionHttpError'
+    this.status = status
+    this.code = code
+    this.detail = detail
+    // Keep `instanceof` working when the class is transpiled to ES5-style helpers.
+    Object.setPrototypeOf(this, InteractionHttpError.prototype)
+  }
+}
+
+export interface InteractionAuthOptions {
+  authToken?: string
 }
 
 function authTokenOf(explicit?: string): string {
@@ -49,6 +161,86 @@ function queryString(params: Record<string, string | undefined>): string {
   return text ? `?${text}` : ''
 }
 
+async function readHttpError(response: Response): Promise<InteractionHttpError> {
+  let detail: any = null
+  try {
+    const body = await response.json()
+    detail = body && typeof body === 'object' ? (body.detail ?? null) : null
+  } catch { detail = null }
+  let code = ''
+  let message = ''
+  if (detail && typeof detail === 'object') {
+    code = typeof detail.code === 'string' ? detail.code : ''
+    message = typeof detail.message === 'string' ? detail.message : ''
+  } else if (typeof detail === 'string') {
+    message = detail
+  }
+  if (!code) code = `http_${response.status}`
+  if (!message) message = response.statusText || code
+  return new InteractionHttpError(response.status, code, message, detail)
+}
+
+async function requestJson<T>(path: string, options: {
+  method?: string
+  body?: unknown
+  authToken?: string
+  accept?: string
+} = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: options.accept || 'application/json',
+    ...authHeaders(options.authToken),
+  }
+  const init: RequestInit = { method: options.method || 'GET', headers }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(options.body)
+  }
+  const response = await fetch(`${API_BASE}${path}`, init)
+  if (!response.ok) throw await readHttpError(response)
+  if (response.status === 204) return undefined as T
+  try {
+    return await response.json() as T
+  } catch {
+    return undefined as T
+  }
+}
+
+function asInteractionEnvelope(body: any): InteractionPublic {
+  const value = body && typeof body === 'object' && body.interaction && typeof body.interaction === 'object'
+    ? body.interaction
+    : body
+  return value as InteractionPublic
+}
+
+function normalizeJobState(raw: any, fallbackJobId = ''): JobState {
+  const record = raw && typeof raw === 'object' ? raw : {}
+  const percent = Number(record.percent ?? 0)
+  const artifact = record.artifact && typeof record.artifact === 'object' ? record.artifact as JobArtifactRef : null
+  return {
+    ...record,
+    jobId: String(record.jobId || fallbackJobId),
+    status: String(record.status || 'connecting'),
+    percent: Number.isFinite(percent) ? percent : 0,
+    artifact,
+  } as JobState
+}
+
+function normalizeArtifact(raw: any): JobArtifactPublic {
+  const record = raw && typeof raw === 'object' ? raw : {}
+  return {
+    ...record,
+    id: String(record.id || record._id || ''),
+    jobId: String(record.jobId || ''),
+    title: String(record.title || record.fileName || '生成结果'),
+    fileName: record.fileName ? String(record.fileName) : undefined,
+    url: String(record.url || ''),
+  } as JobArtifactPublic
+}
+
+/* ------------------------------------------------------------------ */
+/* Legacy interaction page lookups (kept compatible)                   */
+/* ------------------------------------------------------------------ */
+
 export async function listInteractionPages(params: {
   sessionId?: string
   agentKey?: string
@@ -57,14 +249,24 @@ export async function listInteractionPages(params: {
   const qs = queryString({ sessionId: params.sessionId, agentKey: params.agentKey })
   if (!qs) return { agentKey: '', pages: [] }
   try {
-    const response = await fetch(`/askai-api/api/interaction-pages${qs}`, {
+    const response = await fetch(`${API_BASE}/interaction-pages${qs}`, {
       headers: { Accept: 'application/json', ...authHeaders(params.authToken) },
     })
     if (!response.ok) return { agentKey: '', pages: [] }
     const body = await response.json()
     return {
       agentKey: String(body?.agentKey || ''),
-      pages: Array.isArray(body?.pages) ? body.pages.filter((p: any) => p && typeof p.id === 'string') : [],
+      pages: Array.isArray(body?.pages)
+        ? body.pages
+          .filter((p: any) => p && typeof p.id === 'string')
+          .map((p: any) => ({
+            ...p,
+            id: String(p.id),
+            title: String(p.title || ''),
+            schema: p.schema && typeof p.schema === 'object' ? p.schema : null,
+            ttlSeconds: typeof p.ttlSeconds === 'number' ? p.ttlSeconds : undefined,
+          }))
+        : [],
     }
   } catch {
     return { agentKey: '', pages: [] }
@@ -78,19 +280,129 @@ export async function getInteractionPage(pageId: string, params: {
 }): Promise<InteractionPage | null> {
   const qs = queryString({ sessionId: params.sessionId, agentKey: params.agentKey })
   try {
-    const response = await fetch(`/askai-api/api/interaction-pages/${encodeURIComponent(pageId)}${qs}`, {
+    const response = await fetch(`${API_BASE}/interaction-pages/${encodeURIComponent(pageId)}${qs}`, {
       headers: { Accept: 'application/json', ...authHeaders(params.authToken) },
     })
     if (!response.ok) return null
     const body = await response.json()
     const page = body?.page
     if (!page || typeof page.html !== 'string') return null
-    return { id: String(page.id), title: String(page.title || ''), description: String(page.description || ''), html: page.html, agentKey: String(body?.agentKey || ''), version: Number(body?.version || 0) }
+    return {
+      id: String(page.id),
+      title: String(page.title || ''),
+      description: String(page.description || ''),
+      html: page.html,
+      schema: page.schema && typeof page.schema === 'object' ? page.schema : null,
+      ttlSeconds: typeof page.ttlSeconds === 'number' ? page.ttlSeconds : undefined,
+      agentKey: String(body?.agentKey || ''),
+      version: Number(body?.version || 0),
+    }
   } catch {
     return null
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* v2 interactions (server-side state machine)                         */
+/* ------------------------------------------------------------------ */
+
+export async function listInteractions(params: {
+  sessionId: string
+  status?: InteractionStatus | string
+  pageId?: string
+  limit?: number
+} & InteractionAuthOptions): Promise<InteractionPublic[]> {
+  const qs = queryString({
+    sessionId: params.sessionId,
+    status: params.status,
+    pageId: params.pageId,
+    limit: params.limit !== undefined ? String(params.limit) : undefined,
+  })
+  const body = await requestJson<any>(`/interactions${qs}`, { authToken: params.authToken })
+  const items = Array.isArray(body?.items) ? body.items : Array.isArray(body) ? body : []
+  return items.filter((item: any) => item && typeof item.id === 'string') as InteractionPublic[]
+}
+
+export async function getInteraction(id: string, options: InteractionAuthOptions = {}): Promise<InteractionPublic> {
+  const body = await requestJson<any>(`/interactions/${encodeURIComponent(id)}`, { authToken: options.authToken })
+  return asInteractionEnvelope(body)
+}
+
+export async function createInteraction(body: {
+  sessionId: string
+  pageId: string
+  agentKey?: string
+  ttlSeconds?: number
+}, options: InteractionAuthOptions = {}): Promise<InteractionPublic> {
+  const payload: Record<string, any> = { sessionId: body.sessionId, pageId: body.pageId }
+  if (body.agentKey) payload.agentKey = body.agentKey
+  if (typeof body.ttlSeconds === 'number' && Number.isFinite(body.ttlSeconds)) payload.ttlSeconds = body.ttlSeconds
+  const response = await requestJson<any>('/interactions', {
+    method: 'POST',
+    body: payload,
+    authToken: options.authToken,
+  })
+  return asInteractionEnvelope(response)
+}
+
+export async function submitInteraction(id: string, body: {
+  action?: string
+  values: Record<string, any>
+  labels?: Record<string, string>
+  optionKeys?: string[]
+}, options: InteractionAuthOptions = {}): Promise<InteractionSubmitResponse> {
+  const payload: Record<string, any> = {
+    action: body.action || 'submit',
+    values: body.values && typeof body.values === 'object' ? body.values : {},
+  }
+  if (body.labels && typeof body.labels === 'object') payload.labels = body.labels
+  if (Array.isArray(body.optionKeys)) payload.optionKeys = body.optionKeys
+  const response = await requestJson<any>(`/interactions/${encodeURIComponent(id)}/submit`, {
+    method: 'POST',
+    body: payload,
+    authToken: options.authToken,
+  })
+  const continuation = response?.continuation && typeof response.continuation === 'object'
+    ? response.continuation
+    : {}
+  return {
+    ok: response?.ok !== false,
+    interaction: asInteractionEnvelope(response),
+    continuation: {
+      ...continuation,
+      text: typeof continuation.text === 'string' ? continuation.text : '',
+    },
+  }
+}
+
+export async function cancelInteraction(id: string, options: InteractionAuthOptions = {}): Promise<InteractionPublic> {
+  const response = await requestJson<any>(`/interactions/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    body: {},
+    authToken: options.authToken,
+  })
+  return asInteractionEnvelope(response)
+}
+
+export async function getPayload(ref: string, options: InteractionAuthOptions = {}): Promise<{ ref: string; data: any }> {
+  const body = await requestJson<any>(`/ui/payloads/${encodeURIComponent(ref)}`, { authToken: options.authToken })
+  return { ref: String(body?.ref || ref), data: body?.data ?? null }
+}
+
+export async function getUiManifest(params: {
+  sessionId?: string
+  agentKey?: string
+} & InteractionAuthOptions = {}): Promise<UiManifest> {
+  const qs = queryString({ sessionId: params.sessionId, agentKey: params.agentKey })
+  const body = await requestJson<any>(`/ui/manifest${qs}`, { authToken: params.authToken })
+  return (body && typeof body === 'object' ? body : {}) as UiManifest
+}
+
+/* ------------------------------------------------------------------ */
+/* Jobs + artifacts                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Legacy (v1) registration path; only used when a historic directive still carries a pushToken. */
 export async function registerJob(params: {
   jobId: string
   pushToken: string
@@ -98,7 +410,7 @@ export async function registerJob(params: {
   authToken?: string
 }): Promise<boolean> {
   try {
-    const response = await fetch(`/askai-api/api/jobs/${encodeURIComponent(params.jobId)}/register`, {
+    const response = await fetch(`${API_BASE}/jobs/${encodeURIComponent(params.jobId)}/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...authHeaders(params.authToken) },
       body: JSON.stringify({ pushToken: params.pushToken, sessionId: params.sessionId || '' }),
@@ -109,13 +421,28 @@ export async function registerJob(params: {
   }
 }
 
+/** Snapshot of a job's durable state (reload/poll fallback). */
+export async function getJob(jobId: string, options: InteractionAuthOptions = {}): Promise<JobState> {
+  const body = await requestJson<any>(`/jobs/${encodeURIComponent(jobId)}`, { authToken: options.authToken })
+  const job = body && typeof body === 'object' && body.job && typeof body.job === 'object' ? body.job : body
+  return normalizeJobState(job, jobId)
+}
+
+/** Server-side job artifacts of one conversation; `url` is directly usable in `<img src>`. */
+export async function listJobArtifacts(sessionId: string, options: InteractionAuthOptions = {}): Promise<JobArtifactPublic[]> {
+  const qs = queryString({ sessionId })
+  const body = await requestJson<any>(`/job-artifacts${qs}`, { authToken: options.authToken })
+  const items = Array.isArray(body?.items) ? body.items : Array.isArray(body) ? body : []
+  return items.map(normalizeArtifact).filter((item: JobArtifactPublic) => Boolean(item.url))
+}
+
 /** Subscribe to a job's SSE state feed with fetch + Authorization (EventSource cannot set headers). */
 export async function streamJobEvents(jobId: string, options: {
   authToken?: string
   signal?: AbortSignal
   onState: (state: JobState) => void
 }): Promise<void> {
-  const response = await fetch(`/askai-api/api/jobs/${encodeURIComponent(jobId)}/events`, {
+  const response = await fetch(`${API_BASE}/jobs/${encodeURIComponent(jobId)}/events`, {
     headers: { Accept: 'text/event-stream', ...authHeaders(options.authToken) },
     signal: options.signal,
   })
@@ -130,8 +457,9 @@ export async function streamJobEvents(jobId: string, options: {
     }
     if (!data) return
     try {
-      const state = JSON.parse(data)
-      if (state && typeof state === 'object') options.onState(state as JobState)
+      const parsed = JSON.parse(data)
+      const raw = parsed && typeof parsed === 'object' && parsed.job && typeof parsed.job === 'object' ? parsed.job : parsed
+      if (raw && typeof raw === 'object') options.onState(normalizeJobState(raw, jobId))
     } catch { /* ignore malformed event */ }
   }
   for (;;) {

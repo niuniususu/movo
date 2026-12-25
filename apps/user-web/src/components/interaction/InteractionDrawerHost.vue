@@ -1,16 +1,38 @@
 <script setup lang="ts">
 /**
- * Hosts the conversation-level tools of one chat pane:
+ * Hosts the conversation-level tools of one chat pane (T-0095 v2):
  *
- *  - agent-bound interaction pages: fetched from the conversation's business
- *    agent, auto-opened when an assistant tool returns `__movo_ui.open_form`,
- *    and always reachable again from the persistent toolbar;
- *  - the standard `产出物` drawer (all deliverables of this conversation) and
- *    `对话历史` drawer (past sessions of this user + this conversation's turn
- *    outline) — platform features, not tied to any business agent.
+ *  - agent-bound interaction pages: driven by server-side interaction records.
+ *    Mount restores pending interactions (`GET /interactions?status=pending`);
+ *    a newly arrived live v2 `open_form` directive in `payload.ui` auto-opens
+ *    its interaction (deduped by `interactionId`; historical directives never
+ *    pop). The toolbar opens an existing pending interaction or creates a new
+ *    one (`POST /interactions`). Submitting goes through
+ *    `POST /interactions/{id}/submit`; the returned `continuation.text` is sent
+ *    through the existing chat `send` path. Cancelling uses `POST /cancel`, and
+ *    409 expired/cancelled/already states are shown from the server record.
+ *    Legacy v1 `open_form` (no interactionId) keeps the local fallback path.
+ *  - `产出物` drawer: regular artifacts + server-side job artifacts
+ *    (`GET /job-artifacts?sessionId=`, durable across reloads/restarts).
+ *  - `对话历史` drawer: past sessions + this conversation's turn outline.
  */
-import { computed, ref, watch } from 'vue'
-import { getInteractionPage, listInteractionPages, type InteractionPage, type InteractionPageMeta } from '../../api/interactionPages'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import {
+  InteractionHttpError,
+  cancelInteraction,
+  createInteraction,
+  getInteraction,
+  getInteractionPage,
+  listInteractionPages,
+  listInteractions,
+  listJobArtifacts,
+  submitInteraction,
+  type InteractionPage,
+  type InteractionPageMeta,
+  type InteractionPublic,
+  type InteractionStatus,
+  type JobArtifactPublic,
+} from '../../api/interactionPages'
 import { ensureMessageExecutionV3 } from '../../features/execution-v3/stores/messageExecution'
 import { visibleAnswerArtifacts } from '../../features/execution-v3/domain/artifactVisibility'
 import { withoutCodeChangeArtifacts } from '../chat/codeChangeArtifacts'
@@ -18,8 +40,8 @@ import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import InteractionDrawer from './InteractionDrawer.vue'
 import ConversationArtifactsDrawer, { type ConversationArtifactEntry } from './ConversationArtifactsDrawer.vue'
 import ConversationHistoryDrawer from './ConversationHistoryDrawer.vue'
-import { readUiDirective } from './movoUi'
-import { jobResults, type JobArtifact } from './jobResults'
+import { noteUnknownUiDirective, readUiDirective } from './movoUi'
+import { jobResultRevision } from './jobResults'
 
 const props = defineProps<{
   messages: any[]
@@ -39,107 +61,341 @@ const emit = defineEmits<{
   (e: 'jump-turn', index: number): void
 }>()
 
-interface OpenFormDirective { key: string; pageId: string; data: Record<string, any> }
+interface OpenFormDirective { key: string; pageId: string; interactionId?: string; data: Record<string, any> }
 
 const pages = ref<InteractionPageMeta[]>([])
 const activePage = ref<InteractionPage | null>(null)
 const activeData = ref<Record<string, any>>({})
+const activeInteraction = ref<InteractionPublic | null>(null)
 const show = ref(false)
 const artifactsOpen = ref(false)
 const historyOpen = ref(false)
+const busy = ref(false)
+const notice = ref('')
+const now = ref(Date.now())
+const interactionMap = reactive<Record<string, InteractionPublic>>({})
+const jobArtifacts = ref<JobArtifactPublic[]>([])
+const artifactsLoading = ref(false)
+
 const pageCache = new Map<string, InteractionPage>()
-const lastDataByPage: Record<string, any> = {}
 const handled = new Set<string>()
+/** Interaction ids the user explicitly closed; a passive pending refresh must not pop them again. */
+const dismissed = new Set<string>()
+const expiryProbe = new Map<string, number>()
 let seenInitial = false
+let previousSessionId: string | undefined = props.sessionId
+let clockTimer: number | undefined
+let artifactsPoll: number | undefined
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function toMillis(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null
+  if (typeof value === 'number' && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value
+  if (typeof value === 'string') {
+    const text = value.trim()
+    if (!text) return null
+    if (/^\d+(\.\d+)?$/.test(text)) {
+      const numeric = Number(text)
+      return numeric < 1e12 ? numeric * 1000 : numeric
+    }
+    const parsed = Date.parse(text)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+function createdMs(item: InteractionPublic): number {
+  return toMillis(item.createdAt) ?? 0
+}
+
+/* ------------------------------------------------------------------ */
+/* Interaction pages metadata                                          */
+/* ------------------------------------------------------------------ */
 
 async function refreshPages(): Promise<void> {
-  if (!props.sessionId && !props.agentKey) { pages.value = []; return }
+  const sid = props.sessionId
+  const agentKey = props.agentKey
+  if (!sid && !agentKey) { pages.value = []; return }
   try {
-    const result = await listInteractionPages({ sessionId: props.sessionId, agentKey: props.agentKey, authToken: props.authToken })
+    const result = await listInteractionPages({ sessionId: sid, agentKey, authToken: props.authToken })
+    if (props.sessionId !== sid || props.agentKey !== agentKey) return
     pages.value = result.pages
   } catch {
     pages.value = []
   }
 }
 
-let previousSessionId: string | undefined = props.sessionId
-watch(() => [props.sessionId, props.agentKey, props.authToken] as const, ([sessionId]) => {
-  // Switching between two existing conversations: the newly loaded messages
-  // may already carry historic open_form directives. Treat them as history
-  // (the "initial batch" branch below consumes them) instead of live requests
-  // to pop the drawer. undefined -> id is a brand-new conversation and keeps
-  // the live auto-open flow intact. (ChatWindow also keys this host by
-  // sessionId, which remounts it on a switch.)
-  if (previousSessionId && sessionId && sessionId !== previousSessionId) {
-    handled.clear()
-    seenInitial = false
-  }
-  previousSessionId = sessionId
-  pageCache.clear()
-  void refreshPages()
-}, { immediate: true })
-
-const openFormDirectives = computed<OpenFormDirective[]>(() => {
-  const out: OpenFormDirective[] = []
-  for (const msg of props.messages || []) {
-    if (!msg || msg.role !== 'assistant') continue
-    let store: ReturnType<typeof ensureMessageExecutionV3>
-    try {
-      store = ensureMessageExecutionV3(msg)
-    } catch { continue }
-    const state = store.state
-    for (const id of state.order) {
-      const item = state.items[id]
-      if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-      const directive = readUiDirective(item.payload)
-      if (!directive || directive.type !== 'open_form' || !directive.pageId) continue
-      out.push({
-        key: `${msg._id || msg.message_id || ''}:${item.id}`,
-        pageId: String(directive.pageId),
-        data: directive.data && typeof directive.data === 'object' ? directive.data : {},
-      })
-    }
-  }
-  return out
-})
-
-async function loadPage(pageId: string): Promise<InteractionPage | null> {
+async function loadPage(pageId: string, agentKey?: string): Promise<InteractionPage | null> {
   const cached = pageCache.get(pageId)
   if (cached) return cached
-  const page = await getInteractionPage(pageId, { sessionId: props.sessionId, agentKey: props.agentKey || undefined, authToken: props.authToken })
+  const page = await getInteractionPage(pageId, {
+    sessionId: props.sessionId,
+    agentKey: agentKey || props.agentKey || undefined,
+    authToken: props.authToken,
+  })
   if (page) pageCache.set(pageId, page)
   return page
 }
 
-async function openPage(pageId: string, data: Record<string, any>): Promise<void> {
-  const page = await loadPage(pageId)
-  if (!page) return
-  lastDataByPage[pageId] = data
-  activePage.value = page
-  activeData.value = data
+/* ------------------------------------------------------------------ */
+/* Server-side interaction records                                     */
+/* ------------------------------------------------------------------ */
+
+function mergeInteractions(list: InteractionPublic[]): void {
+  for (const item of list || []) {
+    if (!item || typeof item.id !== 'string') continue
+    const existing = interactionMap[item.id]
+    // A terminal state never regresses to pending in local cache.
+    if (existing && existing.status !== 'pending' && item.status === 'pending') continue
+    interactionMap[item.id] = { ...(existing || {}), ...item } as InteractionPublic
+  }
+}
+
+function clearInteractions(): void {
+  for (const key of Object.keys(interactionMap)) delete interactionMap[key]
+}
+
+function pendingForPage(pageId: string): InteractionPublic | null {
+  const list = Object.values(interactionMap)
+    .filter((item) => item && item.pageId === pageId && item.status === 'pending')
+    .sort((a, b) => createdMs(b) - createdMs(a))
+  return list[0] || null
+}
+
+function pickLatestPending(items: InteractionPublic[], pageId: string): InteractionPublic | null {
+  const list = items
+    .filter((item) => item && item.status === 'pending' && item.pageId === pageId)
+    .sort((a, b) => createdMs(b) - createdMs(a))
+  return list[0] || null
+}
+
+const remainingMs = computed<number | null>(() => {
+  const current = activeInteraction.value
+  if (!current || current.status !== 'pending') return null
+  const end = toMillis(current.expiresAt)
+  if (end === null) return null
+  return end - now.value
+})
+
+function statusFromErrorCode(code: string): InteractionStatus | null {
+  if (code === 'interaction_expired') return 'expired'
+  if (code === 'interaction_cancelled') return 'cancelled'
+  if (code === 'interaction_already_submitted') return 'submitted'
+  return null
+}
+
+function submitErrorText(code: string): string {
+  switch (code) {
+    case 'interaction_expired': return '本次交互已过期，请重新打开后填写。'
+    case 'interaction_cancelled': return '本次交互已取消，请重新打开后填写。'
+    case 'interaction_already_submitted': return '本次交互已提交，无需重复提交。'
+    case 'interaction_not_found': return '交互记录不存在或已失效。'
+    default: return '提交失败，请稍后重试。'
+  }
+}
+
+function cancelErrorText(code: string): string {
+  switch (code) {
+    case 'interaction_expired': return '本次交互已过期，请重新打开后填写。'
+    case 'interaction_cancelled': return '本次交互已取消，请重新打开后填写。'
+    case 'interaction_already_submitted': return '本次交互已提交，无法取消。'
+    default: return '取消失败，请稍后重试。'
+  }
+}
+
+function applyFresh(fresh: InteractionPublic): void {
+  mergeInteractions([fresh])
+  const current = activeInteraction.value
+  if (current && current.id === fresh.id) {
+    // `data` is immutable for one interaction (set at creation); never re-inject
+    // it into a live iframe on status refreshes or the user's edits would reset.
+    activeInteraction.value = { ...current, ...fresh }
+  }
+}
+
+async function showInteraction(record: InteractionPublic): Promise<void> {
+  handled.add(record.id)
+  dismissed.delete(record.id)
+  mergeInteractions([record])
+  const page = await loadPage(record.pageId, record.agentKey || props.agentKey)
+  activeInteraction.value = record
+  activeData.value = record.data && typeof record.data === 'object' ? JSON.parse(JSON.stringify(record.data)) : {}
+  activePage.value = page || (activePage.value?.id === record.pageId ? activePage.value : null)
+  notice.value = ''
   show.value = true
 }
 
-function openManual(pageId: string): void {
-  void openPage(pageId, lastDataByPage[pageId] || {})
+/** Open a known record (refresh from the server first so status/data are authoritative). */
+async function openInteraction(target: InteractionPublic, refresh = true): Promise<void> {
+  handled.add(target.id)
+  let fresh = target
+  if (refresh) {
+    try {
+      fresh = await getInteraction(target.id, { authToken: props.authToken })
+    } catch (error) {
+      if (error instanceof InteractionHttpError && error.status === 404) {
+        notice.value = '交互记录不存在或已失效。'
+        return
+      }
+      // Network hiccup: fall back to the record we already have.
+    }
+  }
+  await showInteraction(fresh)
 }
 
-watch(openFormDirectives, (list) => {
-  if (!seenInitial) {
-    if ((props.messages || []).length === 0) return
-    for (const item of list) handled.add(item.key)
-    seenInitial = true
-    return
+async function openById(id: string): Promise<void> {
+  handled.add(id)
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const fresh = await getInteraction(id, { authToken: props.authToken })
+      await showInteraction(fresh)
+      return
+    } catch (error) {
+      if (error instanceof InteractionHttpError && error.status === 404 && attempt < 2) {
+        await delay(350)
+        continue
+      }
+      notice.value = error instanceof InteractionHttpError && error.status === 404
+        ? '交互记录不存在或已失效。'
+        : '无法加载交互记录，请稍后重试。'
+      return
+    }
   }
-  for (const item of list) {
-    if (handled.has(item.key)) continue
-    handled.add(item.key)
-    void openPage(item.pageId, item.data)
-  }
-}, { immediate: true })
+}
 
-function onSubmit(payload: { pageId: string; action: string; values: Record<string, any>; labels?: Record<string, string>; optionKeys?: string[] }): void {
-  show.value = false
+async function syncActive(): Promise<InteractionPublic | null> {
+  const current = activeInteraction.value
+  if (!current) return null
+  try {
+    const fresh = await getInteraction(current.id, { authToken: props.authToken })
+    applyFresh(fresh)
+    return fresh
+  } catch {
+    return null
+  }
+}
+
+async function refreshPending(options: { autoOpen?: boolean } = {}): Promise<void> {
+  const sid = props.sessionId
+  if (!sid) return
+  try {
+    const items = await listInteractions({ sessionId: sid, status: 'pending', authToken: props.authToken })
+    if (props.sessionId !== sid) return
+    mergeInteractions(items)
+    if (options.autoOpen) {
+      const candidate = items
+        .filter((item) => item && !dismissed.has(item.id)
+          && !(show.value && activeInteraction.value?.id === item.id))
+        .sort((a, b) => createdMs(b) - createdMs(a))[0]
+      if (candidate) await openInteraction(candidate)
+    }
+  } catch {
+    // Keep the UI usable; manual open still asks the server for pending records.
+  }
+}
+
+async function probeExpiry(id: string): Promise<void> {
+  try {
+    const fresh = await getInteraction(id, { authToken: props.authToken })
+    mergeInteractions([fresh])
+    const current = activeInteraction.value
+    if (current && current.id === fresh.id) {
+      applyFresh(fresh)
+      if (fresh.status !== 'pending') {
+        expiryProbe.delete(id)
+        if (!notice.value) notice.value = ''
+      }
+    } else if (fresh.status !== 'pending') {
+      expiryProbe.delete(id)
+    }
+  } catch { /* server remains the authority; try again later */ }
+}
+
+function tick(): void {
+  now.value = Date.now()
+  const current = activeInteraction.value
+  if (!current || current.status !== 'pending') return
+  const end = toMillis(current.expiresAt)
+  if (end === null || Date.now() < end) return
+  const last = expiryProbe.get(current.id) || 0
+  if (Date.now() - last < 4000) return
+  expiryProbe.set(current.id, Date.now())
+  void probeExpiry(current.id)
+}
+
+/* ------------------------------------------------------------------ */
+/* Manual toolbar button                                               */
+/* ------------------------------------------------------------------ */
+
+async function openLegacyPage(pageId: string, data: Record<string, any>): Promise<void> {
+  activeInteraction.value = null
+  const page = await loadPage(pageId)
+  if (!page) { notice.value = '交互页不可用。'; return }
+  activePage.value = page
+  activeData.value = data && typeof data === 'object' ? data : {}
+  notice.value = ''
+  show.value = true
+}
+
+async function openManual(pageId: string): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  notice.value = ''
+  try {
+    let target: InteractionPublic | null = null
+    if (props.sessionId) {
+      const sid = props.sessionId
+      try {
+        const items = await listInteractions({ sessionId: sid, status: 'pending', pageId, authToken: props.authToken })
+        if (props.sessionId !== sid) return
+        // Locally cached pending records on this page that the server no longer lists are stale.
+        for (const known of Object.values(interactionMap)) {
+          if (known.pageId === pageId && known.status === 'pending' && !items.some((item) => item.id === known.id)) {
+            void getInteraction(known.id, { authToken: props.authToken }).then(applyFresh).catch(() => undefined)
+          }
+        }
+        mergeInteractions(items)
+        target = pickLatestPending(items, pageId)
+      } catch {
+        target = pendingForPage(pageId)
+      }
+    } else {
+      target = pendingForPage(pageId)
+    }
+
+    if (target) {
+      await openInteraction(target)
+      return
+    }
+    if (!props.sessionId) {
+      // Brand-new conversation with no session yet: keep the legacy local drawer usable.
+      await openLegacyPage(pageId, activeData.value || {})
+      return
+    }
+    const created = await createInteraction({
+      sessionId: props.sessionId,
+      pageId,
+      agentKey: props.agentKey || undefined,
+    }, { authToken: props.authToken })
+    await openInteraction(created, false)
+  } catch (error) {
+    notice.value = error instanceof InteractionHttpError && error.code === 'interaction_not_found'
+      ? '交互页不存在或已失效。'
+      : '无法打开交互页，请稍后重试。'
+  } finally {
+    busy.value = false
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Submit / cancel / reopen                                            */
+/* ------------------------------------------------------------------ */
+
+function emitLegacySubmit(payload: { pageId: string; action: string; values: Record<string, any>; labels?: Record<string, string>; optionKeys?: string[] }): void {
+  // Legacy v1 messages without a server interaction: the old local text contract.
   // The JSON is the machine contract the agent reads; pageTitle/labels make it
   // human-friendly when the UI turns this message into a submission card.
   const text = `[交互页提交] ${JSON.stringify({
@@ -153,7 +409,175 @@ function onSubmit(payload: { pageId: string; action: string; values: Record<stri
   emit('send-interaction', text)
 }
 
-/* ---------- standard 对话产出物: artifacts + finished job images ---------- */
+async function onSubmit(payload: { pageId: string; action: string; values: Record<string, any>; labels?: Record<string, string>; optionKeys?: string[] }): Promise<void> {
+  const current = activeInteraction.value
+  if (!current) {
+    if (busy.value) return
+    show.value = false
+    emitLegacySubmit(payload)
+    return
+  }
+  if (busy.value) return
+  busy.value = true
+  notice.value = ''
+  try {
+    const response = await submitInteraction(current.id, {
+      action: payload.action,
+      values: payload.values,
+      labels: payload.labels,
+      optionKeys: payload.optionKeys,
+    }, { authToken: props.authToken })
+    mergeInteractions([response.interaction])
+    activeInteraction.value = response.interaction
+    show.value = false
+    const text = response.continuation && typeof response.continuation.text === 'string'
+      ? response.continuation.text
+      : ''
+    if (text) emit('send-interaction', text)
+  } catch (error) {
+    if (error instanceof InteractionHttpError) {
+      await syncActive()
+      const fallback = statusFromErrorCode(error.code)
+      if (fallback && activeInteraction.value && activeInteraction.value.id === current.id && activeInteraction.value.status === 'pending') {
+        applyFresh({ ...activeInteraction.value, status: fallback })
+      }
+      notice.value = submitErrorText(error.code)
+    } else {
+      notice.value = '提交失败，请稍后重试。'
+      await syncActive()
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onCancel(): Promise<void> {
+  const current = activeInteraction.value
+  if (!current || busy.value) return
+  busy.value = true
+  notice.value = ''
+  try {
+    const updated = await cancelInteraction(current.id, { authToken: props.authToken })
+    mergeInteractions([updated])
+    applyFresh(updated)
+  } catch (error) {
+    if (error instanceof InteractionHttpError) {
+      await syncActive()
+      const fallback = statusFromErrorCode(error.code)
+      if (fallback && activeInteraction.value && activeInteraction.value.id === current.id && activeInteraction.value.status === 'pending') {
+        applyFresh({ ...activeInteraction.value, status: fallback })
+      }
+      notice.value = cancelErrorText(error.code)
+    } else {
+      notice.value = '取消失败，请稍后重试。'
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onReopen(): Promise<void> {
+  const current = activeInteraction.value
+  const pageId = current?.pageId || activePage.value?.id
+  if (!pageId || busy.value) return
+  busy.value = true
+  notice.value = ''
+  try {
+    if (!props.sessionId) {
+      await openLegacyPage(pageId, activeData.value || {})
+      return
+    }
+    const created = await createInteraction({
+      sessionId: props.sessionId,
+      pageId,
+      agentKey: props.agentKey || undefined,
+    }, { authToken: props.authToken })
+    await openInteraction(created, false)
+  } catch (error) {
+    notice.value = error instanceof InteractionHttpError && error.code === 'interaction_not_found'
+      ? '交互页不存在或已失效。'
+      : '无法重新打开交互页，请稍后重试。'
+  } finally {
+    busy.value = false
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Live v2 open_form directives + history                              */
+/* ------------------------------------------------------------------ */
+
+const openFormDirectives = computed<OpenFormDirective[]>(() => {
+  const out: OpenFormDirective[] = []
+  for (const msg of props.messages || []) {
+    if (!msg || msg.role !== 'assistant') continue
+    let store: ReturnType<typeof ensureMessageExecutionV3>
+    try {
+      store = ensureMessageExecutionV3(msg)
+    } catch { continue }
+    const state = store.state
+    for (const id of state.order) {
+      const item = state.items[id]
+      if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
+      const directive = readUiDirective(item.payload, item)
+      if (!directive) continue
+      if (directive.type !== 'open_form') { noteUnknownUiDirective(directive); continue }
+      const interactionId = directive.interactionId ? String(directive.interactionId) : undefined
+      if (!interactionId && !directive.pageId) continue
+      out.push({
+        key: `${msg._id || msg.message_id || ''}:${item.id}`,
+        pageId: directive.pageId ? String(directive.pageId) : '',
+        interactionId,
+        data: directive.data && typeof directive.data === 'object' ? directive.data : {},
+      })
+    }
+  }
+  return out
+})
+
+watch(openFormDirectives, (list) => {
+  if (!seenInitial) {
+    if ((props.messages || []).length === 0) return
+    for (const item of list) handled.add(item.interactionId || item.key)
+    seenInitial = true
+    return
+  }
+  for (const item of list) {
+    const marker = item.interactionId || item.key
+    if (handled.has(marker)) continue
+    handled.add(marker)
+    if (item.interactionId) void openById(item.interactionId)
+    else if (item.pageId) void openLegacyPage(item.pageId, item.data)
+  }
+}, { immediate: true })
+
+watch(() => [props.sessionId, props.agentKey, props.authToken] as const, ([sessionId]) => {
+  const changed = previousSessionId !== sessionId
+  if (changed && previousSessionId && sessionId) {
+    // Switching between two existing conversations: the newly loaded messages may
+    // already carry historic open_form directives. Treat them as history (the
+    // "initial batch" branch above consumes them) instead of live requests to pop
+    // the drawer. Only server-side pending interactions get restored.
+    handled.clear()
+    seenInitial = false
+    dismissed.clear()
+    pageCache.clear()
+    clearInteractions()
+    activeInteraction.value = null
+    activePage.value = null
+    activeData.value = {}
+    show.value = false
+    notice.value = ''
+    jobArtifacts.value = []
+  }
+  previousSessionId = sessionId
+  void refreshPages()
+  void refreshPending({ autoOpen: true })
+  void refreshArtifacts()
+}, { immediate: true })
+
+/* ------------------------------------------------------------------ */
+/* Standard 对话产出物: message artifacts + server job artifacts       */
+/* ------------------------------------------------------------------ */
 
 const artifactEntries = computed<ConversationArtifactEntry[]>(() => {
   const out: ConversationArtifactEntry[] = []
@@ -171,37 +595,57 @@ const artifactEntries = computed<ConversationArtifactEntry[]>(() => {
   return out
 })
 
-const jobIds = computed<string[]>(() => {
-  const ids: string[] = []
-  const seen = new Set<string>()
-  for (const msg of props.messages || []) {
-    if (!msg || msg.role !== 'assistant') continue
-    let store: ReturnType<typeof ensureMessageExecutionV3>
-    try { store = ensureMessageExecutionV3(msg) } catch { continue }
-    const state = store.state
-    for (const id of state.order) {
-      const item = state.items[id]
-      if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-      const directive = readUiDirective(item.payload)
-      if (!directive || directive.type !== 'job' || !directive.jobId) continue
-      const jobId = String(directive.jobId)
-      if (seen.has(jobId)) continue
-      seen.add(jobId)
-      ids.push(jobId)
-    }
+async function refreshArtifacts(): Promise<void> {
+  const sid = props.sessionId
+  if (!sid) { jobArtifacts.value = []; artifactsLoading.value = false; return }
+  artifactsLoading.value = true
+  try {
+    const items = await listJobArtifacts(sid, { authToken: props.authToken })
+    if (props.sessionId !== sid) return
+    jobArtifacts.value = items.filter((item) => item && item.url)
+  } catch {
+    // Keep whatever was listed before; the drawer retries while open.
+  } finally {
+    if (props.sessionId === sid) artifactsLoading.value = false
   }
-  return ids
+}
+
+function stopArtifactsPoll(): void {
+  if (artifactsPoll !== undefined) {
+    window.clearInterval(artifactsPoll)
+    artifactsPoll = undefined
+  }
+}
+
+watch(artifactsOpen, (open) => {
+  stopArtifactsPoll()
+  if (!open) return
+  void refreshArtifacts()
+  artifactsPoll = window.setInterval(() => {
+    if (artifactsOpen.value) void refreshArtifacts()
+  }, 2500)
 })
 
-const doneJobs = computed<JobArtifact[]>(() => {
-  const out: JobArtifact[] = []
-  for (const id of jobIds.value) {
-    const result = jobResults[id]
-    if (result) out.push(result)
+watch(jobResultRevision, () => { void refreshArtifacts() })
+
+watch(show, (value, previous) => {
+  if (!value && previous) {
+    const current = activeInteraction.value
+    if (current) dismissed.add(current.id)
   }
-  return out
 })
-const toolCount = computed(() => artifactEntries.value.length + doneJobs.value.length)
+
+const toolCount = computed(() => artifactEntries.value.length + jobArtifacts.value.length)
+
+onMounted(() => {
+  clockTimer = window.setInterval(tick, 1000)
+})
+
+onUnmounted(() => {
+  if (clockTimer !== undefined) window.clearInterval(clockTimer)
+  clockTimer = undefined
+  stopArtifactsPoll()
+})
 </script>
 
 <template>
@@ -215,6 +659,7 @@ const toolCount = computed(() => artifactEntries.value.length + doneJobs.value.l
         class="movo-interaction-bar__btn"
         :title="page.description || page.title"
         :data-interaction-open="page.id"
+        :data-interaction-pending="pendingForPage(page.id) ? pendingForPage(page.id)!.id : undefined"
         @click="openManual(page.id)"
       >
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -222,6 +667,7 @@ const toolCount = computed(() => artifactEntries.value.length + doneJobs.value.l
           <path d="M14 2v6h6M8 13h8M8 17h5" />
         </svg>
         <span>{{ page.title }}</span>
+        <span v-if="pendingForPage(page.id)" class="movo-interaction-bar__pending">待确认</span>
       </button>
       <span class="movo-interaction-bar__sep" aria-hidden="true"></span>
     </template>
@@ -255,12 +701,21 @@ const toolCount = computed(() => artifactEntries.value.length + doneJobs.value.l
     v-model:show="show"
     :page="activePage"
     :data="activeData"
+    :interaction-id="activeInteraction?.id || null"
+    :status="activeInteraction?.status || null"
+    :expires-at="activeInteraction?.expiresAt || null"
+    :remaining-ms="remainingMs"
+    :submitting="busy"
+    :error="notice"
     @submit="onSubmit"
+    @cancel="onCancel"
+    @reopen="onReopen"
   />
   <ConversationArtifactsDrawer
     v-model:show="artifactsOpen"
     :entries="artifactEntries"
-    :jobs="doneJobs"
+    :jobs="jobArtifacts"
+    :loading="artifactsLoading"
     @artifact-open="entry => emit('artifact-open', entry.artifact, entry.message, entry.index)"
     @artifact-download="artifact => emit('artifact-download', artifact)"
     @image-preview="(src, alt) => emit('image-preview', src, alt)"
@@ -321,6 +776,18 @@ const toolCount = computed(() => artifactEntries.value.length + doneJobs.value.l
   border-radius: 999px;
   background: #eff6ff;
   color: #2563eb;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+.movo-interaction-bar__pending {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 6px;
+  height: 17px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;

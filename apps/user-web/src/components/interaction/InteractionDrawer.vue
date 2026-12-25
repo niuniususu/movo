@@ -1,5 +1,17 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+/**
+ * Drawer hosting one agent-bound HTML interaction page.
+ *
+ * T-0095: the drawer is driven by a server-side interaction record
+ * (`InteractionPublic`): `status`, `expiresAt` and the page data all come from
+ * the server. Submitting still happens inside the iframe (`movo:form-submit`);
+ * the host calls `POST /api/interactions/{id}/submit` and emits the server's
+ * `continuation.text` through the existing chat send path. A status bar shows
+ * 等待确认 / 已提交 / 已过期 / 已取消 with the remaining time and a cancel action.
+ * For legacy v1 messages without a server interaction (`interactionId` absent)
+ * the drawer stays editable and the host falls back to the local submit text.
+ */
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { InteractionPage } from '../../api/interactionPages'
 
@@ -7,15 +19,58 @@ const props = withDefaults(defineProps<{
   show: boolean
   page: InteractionPage | null
   data?: Record<string, any> | null
-}>(), { data: null })
+  interactionId?: string | null
+  status?: string | null
+  expiresAt?: string | number | null
+  remainingMs?: number | null
+  submitting?: boolean
+  error?: string | null
+}>(), {
+  data: null,
+  interactionId: null,
+  status: null,
+  expiresAt: null,
+  remainingMs: null,
+  submitting: false,
+  error: null,
+})
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'submit', payload: { pageId: string; action: string; values: Record<string, any>; labels: Record<string, string>; optionKeys: string[] }): void
+  (e: 'cancel'): void
+  (e: 'reopen'): void
 }>()
 
 const frame = ref<HTMLIFrameElement | null>(null)
 let frameLoaded = false
+
+const normalizedStatus = computed(() => String(props.status || ''))
+
+const statusLabel = computed(() => {
+  switch (normalizedStatus.value) {
+    case 'pending': return '等待确认'
+    case 'submitted': return '已提交'
+    case 'expired': return '已过期'
+    case 'cancelled': return '已取消'
+    default: return normalizedStatus.value || ''
+  }
+})
+
+const canReopen = computed(() => ['submitted', 'expired', 'cancelled'].includes(normalizedStatus.value))
+
+const remainingText = computed(() => {
+  if (normalizedStatus.value !== 'pending') return ''
+  const ms = props.remainingMs
+  if (ms === null || ms === undefined) return ''
+  if (ms <= 0) return '剩余时间已到，正在刷新状态…'
+  const total = Math.ceil(ms / 1000)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  if (hours > 0) return `剩余 ${hours} 小时 ${minutes} 分`
+  return `剩余 ${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+})
 
 function cleanLabel(value: unknown): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -30,6 +85,8 @@ function selectorValue(value: string): string {
  * DOM: the `<label for>` of the element bound with `data-bind`, or the label
  * card around the checked radio/select control. Pages may also send an
  * explicit `labels` map with `movo:form-submit`; it wins over this fallback.
+ * `optionKeys` marks machine-id values (radio/select) that are better shown by
+ * the option's human title in the friendly submission card.
  */
 function collectLabels(values: Record<string, any>): { labels: Record<string, string>; optionKeys: string[] } {
   const out: Record<string, string> = {}
@@ -96,6 +153,10 @@ function onMessage(event: MessageEvent): void {
   }
   if (msg.type === 'movo:form-submit') {
     if (String(msg.pageId || '') !== props.page.id) return
+    // Always let the server decide: a terminal record answers 409 and the host
+    // then refreshes the status from the server record. Only guard double-clicks
+    // while a submit request is already in flight.
+    if (props.submitting) return
     const values = msg.values && typeof msg.values === 'object' ? msg.values : {}
     const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
     const derived = collectLabels(values)
@@ -104,11 +165,26 @@ function onMessage(event: MessageEvent): void {
   }
 }
 
-onMounted(() => window.addEventListener('message', onMessage))
-onUnmounted(() => window.removeEventListener('message', onMessage))
+let messageBound = false
+function bindMessage(): void {
+  if (messageBound) return
+  window.addEventListener('message', onMessage)
+  messageBound = true
+}
+function unbindMessage(): void {
+  if (!messageBound) return
+  window.removeEventListener('message', onMessage)
+  messageBound = false
+}
+onMounted(bindMessage)
+onUnmounted(unbindMessage)
 
-watch(() => [props.show, props.page?.id, props.page?.version] as const, ([show]) => {
-  if (!show) return
+watch(() => [props.show, props.page?.id, props.page?.version, props.interactionId] as const, ([show]) => {
+  if (!show) {
+    // Re-bind on next open in case the component itself was kept alive.
+    bindMessage()
+    return
+  }
   frameLoaded = false
   void nextTick(() => postInit())
 })
@@ -131,27 +207,113 @@ watch(() => props.data, () => {
       closable
       body-content-style="padding: 0; overflow: hidden;"
     >
-      <iframe
-        v-if="page && show"
-        :key="page.id + ':' + (page.version || 0)"
-        ref="frame"
-        class="movo-interaction-frame"
-        :srcdoc="page.html"
-        sandbox="allow-scripts allow-same-origin allow-forms"
-        referrerpolicy="no-referrer"
-        :title="page.title || '交互页'"
-        @load="onFrameLoad"
-      />
-      <div v-else class="movo-interaction-empty">交互页不可用</div>
+      <div class="movo-interaction-body">
+        <div
+          v-if="interactionId"
+          class="movo-interaction-status"
+          :class="`is-${normalizedStatus || 'pending'}`"
+          :data-interaction-status="normalizedStatus || 'pending'"
+          :data-interaction-id="interactionId"
+          role="status"
+        >
+          <span class="movo-interaction-status__dot" aria-hidden="true"></span>
+          <span class="movo-interaction-status__label">{{ statusLabel }}</span>
+          <span v-if="remainingText" class="movo-interaction-status__time" data-interaction-remaining>{{ remainingText }}</span>
+          <span v-if="error" class="movo-interaction-status__error" data-interaction-error>{{ error }}</span>
+          <span class="movo-interaction-status__spacer"></span>
+          <button
+            v-if="normalizedStatus === 'pending'"
+            type="button"
+            class="movo-interaction-status__btn"
+            data-interaction-cancel
+            :disabled="submitting"
+            @click="emit('cancel')"
+          >{{ submitting ? '处理中…' : '取消本次交互' }}</button>
+          <button
+            v-if="canReopen"
+            type="button"
+            class="movo-interaction-status__btn movo-interaction-status__btn--primary"
+            data-interaction-reopen
+            :disabled="submitting"
+            @click="emit('reopen')"
+          >{{ normalizedStatus === 'submitted' ? '重新填写' : '重新打开' }}</button>
+        </div>
+
+        <iframe
+          v-if="page && show"
+          :key="page.id + ':' + (page.version || 0) + ':' + (interactionId || 'legacy')"
+          ref="frame"
+          class="movo-interaction-frame"
+          :srcdoc="page.html"
+          sandbox="allow-scripts allow-same-origin allow-forms"
+          referrerpolicy="no-referrer"
+          :title="page.title || '交互页'"
+          @load="onFrameLoad"
+        />
+        <div v-else class="movo-interaction-empty">交互页不可用</div>
+      </div>
     </n-drawer-content>
   </n-drawer>
 </template>
 
 <style scoped>
+.movo-interaction-body {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 64px);
+  min-height: 0;
+  background: #fff;
+}
+.movo-interaction-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+}
+.movo-interaction-status__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #f59e0b;
+  flex: none;
+}
+.movo-interaction-status.is-pending .movo-interaction-status__dot { background: #f59e0b; }
+.movo-interaction-status.is-submitted .movo-interaction-status__dot { background: #10b981; }
+.movo-interaction-status.is-submitted { background: #ecfdf5; color: #065f46; border-bottom-color: #a7f3d0; }
+.movo-interaction-status.is-expired .movo-interaction-status__dot { background: #ef4444; }
+.movo-interaction-status.is-expired { background: #fef2f2; color: #991b1b; border-bottom-color: #fecaca; }
+.movo-interaction-status.is-cancelled .movo-interaction-status__dot { background: #94a3b8; }
+.movo-interaction-status.is-cancelled { background: #f1f5f9; color: #475569; border-bottom-color: #cbd5e1; }
+.movo-interaction-status__label { font-weight: 700; }
+.movo-interaction-status__time { color: #64748b; font-variant-numeric: tabular-nums; }
+.movo-interaction-status__error { color: #b91c1c; font-weight: 600; }
+.movo-interaction-status__spacer { flex: 1; }
+.movo-interaction-status__btn {
+  flex: none;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #475569;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.movo-interaction-status__btn:hover:not(:disabled) { background: #f1f5f9; }
+.movo-interaction-status__btn:disabled { opacity: .6; cursor: default; }
+.movo-interaction-status__btn--primary { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+.movo-interaction-status__btn--primary:hover:not(:disabled) { background: #dbeafe; }
 .movo-interaction-frame {
   display: block;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: calc(100vh - 72px);
+  height: auto;
   border: 0;
   background: #fff;
 }
