@@ -185,6 +185,10 @@ type SendInput = {
   viewerAuthor: ChatMessageAuthor | null
   locale: 'zh' | 'en'
   timezone: string
+  /** Business sub-agent key; forwarded to POST /chat/completions as agentKey. */
+  agentKey?: string
+  /** Per-turn tool credentials supplied by an embed host; memory only, never logged. */
+  toolAuth?: Record<string, unknown>
 }
 
 type RuntimeCallbacks = {
@@ -870,6 +874,8 @@ async function sendMessage(key: string, input: SendInput, callbacks: RuntimeCall
         reasoningLevel: input.reasoningLevel,
         knowledgeQaEnabled: input.knowledgeQaEnabled,
         timezone: input.timezone,
+        ...(input.agentKey ? { agentKey: input.agentKey } : {}),
+        ...(input.toolAuth ? { toolAuth: input.toolAuth } : {}),
         messages: pane.messages.slice(0, -1).map((m) => ({
           role: m.role,
           content: m.content,

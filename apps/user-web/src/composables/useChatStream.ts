@@ -42,6 +42,10 @@ export interface ChatStreamRequest {
   knowledgeQaEnabled?: boolean
   knowledgeBaseIds?: string[]
   timezone?: string
+  /** Business sub-agent key (embed mode / agent-scoped chat). */
+  agentKey?: string
+  /** Per-turn caller tool credentials (embed host postMessage). Memory only. */
+  toolAuth?: Record<string, unknown>
 }
 
 export interface ChatStreamHandle {

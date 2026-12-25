@@ -59,11 +59,21 @@ import { desktopChromeMessages } from './locales/desktopChromeMessages'
 import { useAppDesktopTools } from './composables/desktop/useAppDesktopTools'
 import { syncDesktopAgentIdentity } from './composables/desktop/syncDesktopAgentIdentity'
 import { useMobileViewport } from './composables/useMobileViewport'
+import EmbedChat from './embed/EmbedChat.vue'
+import { useEmbedBridge } from './embed/useEmbedBridge'
 
 const ProductLoginModal = productUiExtension.loginModal
 const ProductBillingModal = productUiExtension.billingModal
 const ProductCreateOrganizationModal = productUiExtension.createOrganizationModal
 registerProductMessages(productUiExtension.messages)
+
+// Embed mode (?embed=1): only the chat surface is rendered. The bridge owns
+// the host postMessage protocol, theme dataset and the in-memory toolAuth.
+const embedBridge = useEmbedBridge()
+const {
+  isEmbed: embedMode, agentKey: embedAgentKey, toolAuth: embedToolAuth,
+  conversationId: embedConversationId, initRevision: embedInitRevision,
+} = embedBridge
 
 const {
   storageKeys, loginOpen, billingOpen, profileOpen, createOrganizationOpen,
@@ -74,6 +84,15 @@ const {
   isLoggedIn, availableTenants, getUserId, getMainId, isEnterpriseTenant,
 } = useAppAuthState()
 watch([authToken, () => userProfile.value?.mainId, () => userProfile.value?.userId], () => productUiExtension.refreshEntryVisibility?.(), { flush: 'sync' })
+const embedViewerAuthor = computed(() => {
+  const profile = userProfile.value
+  if (!profile) return null
+  return {
+    user_id: String(profile.userId ?? ''),
+    display_name: profile.name || profile.username || null,
+    avatar_url: profile.avatar || null,
+  }
+})
 const {
   token: authTokenKey, account: authAccountKey,
   users: authUsersKey, profile: authUserProfileKey,
@@ -459,7 +478,12 @@ const { handleDesktopServerConnected } = useAppStartup({
   userProfile, loginOpen, sessionsLoading,
   captureSessionShareToken, captureSnapshotToken, captureSsoUrlParams, processSsoStartup, handleAuthExpired,
   startThemeListener, stopThemeListener, loadSavedUsers, loadUserProfile,
-  startLocalSession, refreshUserProfile,
+  startLocalSession: (settings) => {
+    // In embed mode EmbedChat owns pane creation so a host-supplied
+    // conversationId is not replaced by the startup's empty local pane.
+    if (!embedMode) startLocalSession(settings)
+  },
+  refreshUserProfile,
   loadSessions: () => loadSessions(true),
   handleDocumentClick, handlePopState,
   refreshSessionSummaries, refreshSharedSummaries,
@@ -576,8 +600,50 @@ const sidebarBindings = useAppSidebarBindings({
   <n-message-provider>
   <n-notification-provider>
   <n-dialog-provider>
+  <!-- Embed mode: no sidebar, no full app shell, only the chat surface. -->
   <div
-    v-if="capabilities.isDesktop && desktopServerState === 'checking'"
+    v-if="embedMode"
+    class="embed-shell flex h-screen w-full flex-col overflow-hidden bg-white text-gray-800 font-sans"
+    data-embed-shell
+  >
+    <EmbedChat
+      v-if="isLoggedIn && authToken && userProfile && getUserId()"
+      :runtime="chatRuntime"
+      :auth-token="authToken"
+      :user-id="getUserId() || ''"
+      :main-id="getMainId()"
+      :viewer-author="embedViewerAuthor"
+      :locale="locale === 'en' ? 'en' : 'zh'"
+      :timezone="timezoneValue"
+      :agent-key="embedAgentKey"
+      :tool-auth="embedToolAuth"
+      :conversation-id="embedConversationId"
+      :init-revision="embedInitRevision"
+      @session="embedBridge.notifySession"
+      @error="embedBridge.notifyError"
+    />
+    <div
+      v-else-if="isLoggedIn"
+      class="flex h-full items-center justify-center text-sm text-slate-500"
+      role="status"
+    >
+      {{ locale === 'en' ? 'Loading…' : '正在加载…' }}
+    </div>
+    <div
+      v-else
+      class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
+      role="status"
+    >
+      <p class="text-sm font-medium text-slate-700">
+        {{ locale === 'en' ? 'Please sign in to MOVO first.' : '请先登录 MOVO 账号' }}
+      </p>
+      <p class="text-xs text-slate-500">
+        {{ locale === 'en' ? 'Sign in on MOVO in this browser, then reload this embedded chat.' : '在当前浏览器中打开 MOVO 完成登录后，刷新此内嵌对话。' }}
+      </p>
+    </div>
+  </div>
+  <div
+    v-else-if="capabilities.isDesktop && desktopServerState === 'checking'"
     class="flex h-screen items-center justify-center bg-slate-50"
     aria-label="Loading MOVO"
   >
