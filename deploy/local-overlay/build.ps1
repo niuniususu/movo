@@ -82,7 +82,8 @@ $ServiceSpecs = [ordered]@{
         LayoutDir        = 'app'
         GuardDir         = 'services/chat-api'
         # dsh/ is handled by the runtime-host service (or reported separately).
-        ExcludeFromGuard = @('services/chat-api/dsh/')
+        # tests/ is not part of the runtime image (Dockerfile copies app/ only).
+        ExcludeFromGuard = @('services/chat-api/dsh/', 'services/chat-api/tests/')
     }
     'admin-api' = @{
         ImageName        = 'admin-api'
@@ -90,7 +91,8 @@ $ServiceSpecs = [ordered]@{
         SourceDir        = 'services/admin-api/app'
         LayoutDir        = 'app'
         GuardDir         = 'services/admin-api'
-        ExcludeFromGuard = @()
+        # tests/ is not part of the runtime image (Dockerfile copies app/ only).
+        ExcludeFromGuard = @('services/admin-api/tests/')
     }
     'runtime-host' = @{
         ImageName        = 'dsh-runtime-host'
