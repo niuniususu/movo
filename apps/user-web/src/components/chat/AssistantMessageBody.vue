@@ -5,6 +5,7 @@ import ExecutionViewV3 from '../../features/execution-v3/components/ExecutionVie
 import ArtifactList from '../execution/ArtifactList.vue'
 import AssistantMarkdown from './AssistantMarkdown.vue'
 import AssistantMessageActions from './AssistantMessageActions.vue'
+import ToolCallTrace from './trace/ToolCallTrace.vue'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
 import { streamingAnswer } from '../../features/execution-v3/domain/streamingAnswer'
 import { ensureMessageExecutionV3 } from '../../features/execution-v3/stores/messageExecution'
@@ -67,6 +68,7 @@ const artifactPaths = computed(() => {
       @resolve-permission="(requestId, decision) => emit('resolve-permission', requestId, decision)"
     />
   </div>
+  <ToolCallTrace :store="store" :live="live" :locale="locale" />
   <AssistantMarkdown
     v-if="answer.text"
     class="assistant-content"
