@@ -6,6 +6,8 @@ import ArtifactList from '../execution/ArtifactList.vue'
 import AssistantMarkdown from './AssistantMarkdown.vue'
 import AssistantMessageActions from './AssistantMessageActions.vue'
 import ToolCallTrace from './trace/ToolCallTrace.vue'
+import A2uiBlock from '../a2ui/A2uiBlock.vue'
+import { extractA2uiPayloads } from '../a2ui/extract'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
 import { streamingAnswer } from '../../features/execution-v3/domain/streamingAnswer'
 import { ensureMessageExecutionV3 } from '../../features/execution-v3/stores/messageExecution'
@@ -43,10 +45,14 @@ const emit = defineEmits<{
   (e: 'artifact-download', artifact: ArtifactItem): void
   (e: 'open-evidence'): void
   (e: 'open-citation', reference: string): void
+  (e: 'a2ui-action', prompt: string): void
 }>()
 
 const store = computed(() => ensureMessageExecutionV3(props.message))
 const answer = computed(() => streamingAnswer(store.value.state, props.message.content, props.live))
+// Surfaces produced by successful `a2ui` tool calls of this assistant turn.
+const a2uiPayloads = computed(() => extractA2uiPayloads(store.value.state))
+const intlLocale = computed(() => (props.locale === 'en' ? 'en-US' : 'zh-CN'))
 provide(imageEditingKey, computed(() => imageEditingContext(props.sessionId, props.message)))
 const artifactPaths = computed(() => {
   const state = store.value.state
@@ -69,6 +75,12 @@ const artifactPaths = computed(() => {
     />
   </div>
   <ToolCallTrace :store="store" :live="live" :locale="locale" />
+  <A2uiBlock
+    v-if="a2uiPayloads.length"
+    :payloads="a2uiPayloads"
+    :locale="intlLocale"
+    @action="prompt => emit('a2ui-action', prompt)"
+  />
   <AssistantMarkdown
     v-if="answer.text"
     class="assistant-content"
