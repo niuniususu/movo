@@ -52,6 +52,7 @@ class BusinessAgentPayload(BaseModel):
     subAgents: list[SubAgentBinding] = Field(default_factory=list, max_length=20)
     cards: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     entry: dict[str, Any] = Field(default_factory=dict)
+    reasoningLevel: str = Field(default="", max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
 class BusinessAgentPatch(BaseModel):
@@ -69,6 +70,7 @@ class BusinessAgentPatch(BaseModel):
     subAgents: list[SubAgentBinding] | None = Field(default=None, max_length=20)
     cards: list[dict[str, Any]] | None = Field(default=None, max_length=50)
     entry: dict[str, Any] | None = None
+    reasoningLevel: str | None = Field(default=None, max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
 def _main_id(user: dict) -> str:
@@ -93,6 +95,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "subAgents": list(doc.get("sub_agents") or []),
         "cards": list(doc.get("cards") or []),
         "entry": dict(doc.get("entry") or {}),
+        "reasoningLevel": doc.get("reasoning_level", ""),
         "status": doc.get("status", "draft"),
         "draftRevision": int(doc.get("draft_revision") or 1),
         "publishedVersion": int(doc.get("published_version") or 0),
@@ -124,6 +127,7 @@ def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
         ],
         "cards": list(payload.cards),
         "entry": dict(payload.entry),
+        "reasoning_level": payload.reasoningLevel.strip(),
     }
 
 
@@ -262,6 +266,7 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         "knowledgeBaseIds": "knowledge_base_ids", "knowledgeQaEnabled": "knowledge_qa_enabled",
         "modelInstanceId": "model_instance_id", "toolAllowlist": "tool_allowlist",
         "subAgents": "sub_agents", "cards": "cards", "entry": "entry",
+        "reasoningLevel": "reasoning_level",
     }
     update: dict[str, Any] = {}
     for field, column in mapping.items():
@@ -274,7 +279,7 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
             value = list(dict.fromkeys(value or []))
         elif field == "toolAllowlist":
             value = list(dict.fromkeys(str(x).strip() for x in (value or []) if str(x).strip()))
-        elif field in {"name", "description", "icon", "themeId", "instructions", "defaultSkillId", "modelInstanceId"}:
+        elif field in {"name", "description", "icon", "themeId", "instructions", "defaultSkillId", "modelInstanceId", "reasoningLevel"}:
             value = str(value or "").strip()
         update[column] = value
     if not update:
@@ -351,6 +356,24 @@ async def disable_agent(agent_id: str, current_user: dict = Depends(get_current_
     await get_db()[AGENTS].update_one(
         {"_id": agent_id, "main_id": main_id},
         {"$set": {"status": "disabled", "updated_at": _now(), "updated_by": str(current_user.get("username") or "")}},
+    )
+    return _serialize(await _require_agent(main_id, agent_id))
+
+
+@router.post("/{agent_id}/enable")
+async def enable_agent(agent_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    """Re-enable a disabled agent by pointing it back at its published version.
+
+    Only agents that have at least one published version can be enabled; a draft
+    that was never published has nothing for the chat runtime to load.
+    """
+    main_id = _main_id(current_user)
+    doc = await _require_agent(main_id, agent_id)
+    if int(doc.get("published_version") or 0) < 1:
+        raise HTTPException(status_code=400, detail="business agent has no published version; publish it before enabling")
+    await get_db()[AGENTS].update_one(
+        {"_id": agent_id, "main_id": main_id},
+        {"$set": {"status": "active", "updated_at": _now(), "updated_by": str(current_user.get("username") or "")}},
     )
     return _serialize(await _require_agent(main_id, agent_id))
 

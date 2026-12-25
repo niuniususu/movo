@@ -321,6 +321,9 @@ async def _start_chat_completions(
     claim_token = f"claim:{user_message_id}" if user_message_id else None
     agent_model = str((agent or {}).get("model_instance_id") or "").strip()
     effective_model_id = str(request.model_id or output_spec.get("model_id") or "").strip() or agent_model or None
+    # An explicit per-request reasoning level always wins; otherwise the
+    # published business-agent snapshot supplies its own default.
+    effective_reasoning_level = request.reasoning_level or str((agent or {}).get("reasoning_level") or "").strip() or None
     effective_knowledge_qa = bool(request.knowledge_qa_enabled or (agent or {}).get("knowledge_qa_enabled"))
     effective_knowledge_bases = request.knowledge_base_ids or (agent or {}).get("knowledge_base_ids") or None
     try:
@@ -331,7 +334,7 @@ async def _start_chat_completions(
             text=text,
             model_instance_id=effective_model_id,
             timezone_name=request.timezone,
-            **({"reasoning_level": request.reasoning_level} if request.reasoning_level else {}),
+            **({"reasoning_level": effective_reasoning_level} if effective_reasoning_level else {}),
             images=[item.model_dump(mode="json") for item in list(latest.images or [])],
             documents=[item.model_dump(mode="json") for item in list(latest.documents or [])],
             knowledge_references=[item.model_dump() for item in latest.knowledge_references],
