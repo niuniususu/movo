@@ -359,6 +359,20 @@ function Invoke-ComposeUp {
     if ($code -ne 0) { throw "docker compose up -d failed (exit $code)" }
 }
 
+function Invoke-ComposeRecreateBuilt {
+    # `docker compose up -d` keeps a container that is already Running even when
+    # the :local image it was created from has just been rebuilt (compose compares
+    # the service config, not the image digest). Force-recreate exactly the
+    # services whose images this run rebuilt (all stateless) so "image == container"
+    # holds after a single build.ps1 run; every other container is left untouched.
+    param([string[]]$Names)
+    if (-not $Names -or $Names.Count -eq 0) { return }
+    Write-Host ""
+    Write-Host "== docker compose up -d --force-recreate --no-deps $($Names -join ', ')" -ForegroundColor Cyan
+    $code = Invoke-Streaming -FilePath 'docker' -Arguments (@('compose') + @($script:ComposeFiles) + @('up', '-d', '--force-recreate', '--no-deps') + $Names)
+    if ($code -ne 0) { throw "docker compose up -d --force-recreate failed (exit $code)" }
+}
+
 function Wait-Healthy {
     param([string[]]$Names)
     Write-Host "== waiting for healthy: $($Names -join ', ')" -ForegroundColor Cyan
@@ -408,6 +422,12 @@ if (-not $SkipFrontend) {
 if (-not $SkipUp) {
     Invoke-ComposeUp
     $composeNames = @($Services | ForEach-Object { $ServiceSpecs[$_].ComposeName })
+    if (-not $SkipFrontend) {
+        foreach ($app in @('user-web', 'admin-web')) {
+            if (Test-Path (Join-Path $PSScriptRoot "$app.Dockerfile")) { $composeNames += $app }
+        }
+    }
+    Invoke-ComposeRecreateBuilt -Names $composeNames
     Wait-Healthy -Names $composeNames
 } else {
     Write-Host ""
