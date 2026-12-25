@@ -32,6 +32,10 @@ async def publish_skill(skill_id: str, payload: PublishSkillPayload, current_use
         draft = row.get("draft") or row
         if draft.get("type") == "workflow":
             validate_workflow_config(draft.get("config") or {})
+        if draft.get("type") == "ordinary":
+            markdown = str(draft.get("skill_markdown") or (draft.get("config") or {}).get("skillMarkdown") or "").strip()
+            if not markdown:
+                raise ValueError("业务规范内容不能为空，请先填写业务规范正文再发布")
         intercepted = await intercept_operation('skill.publish', main_id, current_user, row, payload.model_dump())
         if intercepted is not None:
             return intercepted

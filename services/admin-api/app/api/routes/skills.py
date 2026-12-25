@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_admin_user
@@ -21,8 +21,23 @@ from app.core.legacy_error_messages import backend_unavailable
 from app.core.db import get_db
 from app.product.resource_lifecycle import notify_resource_created, notify_resource_deleted
 from app.services.skill_package_proxy import install_organization_skill_zip, organization_skill_dependency_status, retry_organization_skill_dependency
+from app.services.skill_directory import (
+    MAX_ARCHIVE_BYTES as SKILL_DIRECTORY_MAX_ARCHIVE_BYTES,
+    SkillDirectoryError,
+    build_zip_bytes,
+    create_package,
+    current_package,
+    delete_skill_resource,
+    list_resource_files,
+    normalize_skill_file_path,
+    package_fields,
+    parse_skill_zip,
+    render_skill_md,
+    resources_from_package,
+    set_skill_resource,
+)
 from app.services.skill_readiness import attach_environment_status
-from app.services.skill_lifecycle import OrganizationSkillLifecycle
+from app.services.skill_lifecycle import FIELDS as SKILL_LIFECYCLE_FIELDS, OrganizationSkillLifecycle
 from app.services.skill_md import NAME_MAX_LENGTH, SkillMdError, parse_skill_md, serialize_skill_md
 from app.services.workflow_validation import validate_workflow_config
 
@@ -176,11 +191,17 @@ def _normalize_payload(
         # 顶层 skill_markdown 供 chat-api 的组织技能适配器编译；config 其他键保留。
         # writing_style / workflow 忽略该字段。
         skill_markdown = str(payload.get("skillMarkdown") or "").strip()
+        config = {**_safe_dict(patch.get("config"))}
         if skill_markdown:
             patch["skill_markdown"] = skill_markdown
-            patch["config"] = {**_safe_dict(patch.get("config")), "skillMarkdown": skill_markdown}
+            config["skillMarkdown"] = skill_markdown
         elif require_ordinary_markdown:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="业务规范内容不能为空")
+        else:
+            # 轻量创建：草稿允许没有正文；显式清空时也要清掉旧正文（包括 config 副本）。
+            patch["skill_markdown"] = ""
+            config.pop("skillMarkdown", None)
+        patch["config"] = config
     if patch.get("type") == "workflow":
         try:
             validate_workflow_config(_safe_dict(patch.get("config")))
@@ -201,6 +222,10 @@ class SkillPayload(BaseModel):
 
 class SkillEnabledPayload(BaseModel):
     enabled: bool
+
+
+class SkillFilePayload(BaseModel):
+    content: str
 
 
 class WorkflowStepsGeneratePayload(BaseModel):
@@ -283,7 +308,8 @@ async def list_skills(current_user: dict = Depends(get_current_admin_user)) -> l
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_skill(payload: SkillPayload, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     main_id = str(current_user.get("main_id") or "default")
-    normalized_payload = _normalize_payload(payload.model_dump(), require_ordinary_markdown=True)
+    # 轻量创建：ordinary 允许空正文草稿，发布时再校验（skill_lifecycle.publish）。
+    normalized_payload = _normalize_payload(payload.model_dump(), require_ordinary_markdown=False)
     if str(normalized_payload.get("type") or "") == "writing_style":
         normalized_payload["config"] = _normalize_writing_style_config(
             main_id=main_id,
@@ -301,6 +327,7 @@ async def _insert_skill_document(
     main_id: str,
     normalized_payload: dict[str, Any],
     extra: dict[str, Any] | None = None,
+    initialize_lifecycle: bool = False,
 ) -> dict[str, Any]:
     """Insert one Skill draft, initialize its lifecycle and notify listeners."""
     now = _now()
@@ -313,9 +340,11 @@ async def _insert_skill_document(
         "updated_at": now,
     }
     await db.skills.insert_one(doc)
-    if not doc.get("package_id"):
+    if initialize_lifecycle or not doc.get("package_id"):
         # Every organization-authored Skill (writing_style / workflow / ordinary)
-        # starts as a draft with an immutable-release lifecycle.
+        # starts as a draft with an immutable-release lifecycle. A ZIP-imported
+        # ordinary Skill starts as a platform draft too, so its files can be
+        # edited and published like any other draft.
         await OrganizationSkillLifecycle().initialize(main_id=main_id, skill_id=doc["_id"], draft=doc)
     try:
         await notify_resource_created("skill", main_id, str(doc["_id"]))
@@ -559,6 +588,7 @@ async def import_skill_md(request: Request, current_user: dict = Depends(get_cur
         scenario=description,
         type="ordinary",
         config={"skillMarkdown": parsed["body"], "skillMd": frontmatter},
+        skillMarkdown=parsed["body"],
         enabled=False,
     ).model_dump())
     return await _insert_skill_document(
@@ -572,6 +602,182 @@ async def import_skill_md(request: Request, current_user: dict = Depends(get_cur
             # skill_markdown; config.skillMarkdown stays the editable source.
             "skill_markdown": parsed["body"],
         },
+    )
+
+
+@router.post("/import-skill-zip", status_code=status.HTTP_201_CREATED)
+async def import_skill_zip(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Import an Agent Skills ZIP (SKILL.md + references/scripts/assets) as an ordinary draft."""
+    main_id = str(current_user.get("main_id") or "default")
+    filename = str(file.filename or "").strip()
+    if not filename.lower().endswith(".zip"):
+        raise HTTPException(status_code=400, detail="请选择 ZIP 格式的 Skill 包")
+    content = await file.read(SKILL_DIRECTORY_MAX_ARCHIVE_BYTES + 1)
+    if len(content) > SKILL_DIRECTORY_MAX_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="Skill ZIP 不能超过 8 MiB")
+    try:
+        parsed = parse_skill_zip(content)
+    except SkillDirectoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    try:
+        parsed_md = parse_skill_md(parsed["skill_md"])
+    except SkillMdError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    description = parsed_md["description"]
+    frontmatter: dict[str, Any] = {"name": parsed_md["name"]}
+    for key in ("license", "compatibility", "metadata", "allowedTools"):
+        if key in parsed_md:
+            frontmatter[key] = parsed_md[key]
+    normalized_payload = _normalize_payload(SkillPayload(
+        name=parsed_md["name"],
+        description=description,
+        # The frontmatter description doubles as the scenario (ADR-0045).
+        scenario=description,
+        type="ordinary",
+        config={"skillMarkdown": parsed_md["body"], "skillMd": frontmatter},
+        skillMarkdown=parsed_md["body"],
+        enabled=False,
+    ).model_dump(), require_ordinary_markdown=False)
+    db = get_db()
+    try:
+        package = await create_package(
+            db,
+            main_id=main_id,
+            skill={
+                "name": parsed_md["name"],
+                "description": description,
+                "config": normalized_payload.get("config") or {},
+                "package_slug": parsed_md["name"],
+                "package_version": "1.0.0",
+            },
+            resources=parsed["resources"],
+            source={"kind": "import_zip", "fileName": filename[:200]},
+        )
+    except SkillDirectoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    try:
+        return await _insert_skill_document(
+            db=db,
+            main_id=main_id,
+            normalized_payload=normalized_payload,
+            extra={
+                "package_slug": parsed_md["name"],
+                "notes": description,
+                **package_fields(package),
+            },
+            initialize_lifecycle=True,
+        )
+    except Exception:
+        await db.skill_packages.delete_one({"_id": package["_id"], "main_id": main_id})
+        raise
+
+
+def _merged_draft(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Merge an edit into the current draft so package/lifecycle fields survive."""
+    base = {key: current[key] for key in SKILL_LIFECYCLE_FIELDS if key in current}
+    base.update(dict(current.get("draft") or {}))
+    base.update(patch)
+    return base
+
+
+def _require_ordinary_skill(doc: dict[str, Any], *, editable: bool = False) -> None:
+    if str(doc.get("type") or "") != "ordinary":
+        raise HTTPException(status_code=400, detail="仅业务规范（ordinary）技能支持目录文件")
+    if editable and doc.get("package_id") and str(doc.get("authoring_mode") or "") != "platform":
+        raise HTTPException(status_code=400, detail="安装包技能不支持在线编辑目录文件")
+
+
+@router.get("/{skill_id}/files")
+async def list_skill_files(skill_id: str, current_user: dict = Depends(get_current_admin_user)) -> list[dict[str, Any]]:
+    main_id = str(current_user.get("main_id") or "default")
+    db = get_db()
+    doc = await db.skills.find_one({"_id": str(skill_id), "main_id": main_id})
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
+    _require_ordinary_skill(doc)
+    display = OrganizationSkillLifecycle().display(doc)
+    package = await current_package(db, main_id, display)
+    return list_resource_files(package)
+
+
+@router.put("/{skill_id}/files/{path:path}")
+async def put_skill_file(
+    skill_id: str,
+    path: str,
+    payload: SkillFilePayload,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    main_id = str(current_user.get("main_id") or "default")
+    db = get_db()
+    current = await db.skills.find_one({"_id": str(skill_id), "main_id": main_id})
+    if current is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
+    _require_ordinary_skill(current, editable=True)
+    try:
+        clean_path = normalize_skill_file_path(path)
+        package, resources = await set_skill_resource(
+            db, main_id=main_id, current=current, path=clean_path, content=payload.content,
+        )
+    except SkillDirectoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {
+        "path": clean_path,
+        "size": len(resources[clean_path]),
+        "files": list_resource_files(package),
+        "packageDigest": package["digest"],
+    }
+
+
+@router.delete("/{skill_id}/files/{path:path}")
+async def delete_skill_file(
+    skill_id: str,
+    path: str,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    main_id = str(current_user.get("main_id") or "default")
+    db = get_db()
+    current = await db.skills.find_one({"_id": str(skill_id), "main_id": main_id})
+    if current is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
+    _require_ordinary_skill(current, editable=True)
+    try:
+        clean_path = normalize_skill_file_path(path)
+        package, _ = await delete_skill_resource(db, main_id=main_id, current=current, path=clean_path)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except SkillDirectoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"deleted": clean_path, "files": list_resource_files(package)}
+
+
+@router.get("/{skill_id}/export-skill-zip")
+async def export_skill_zip(skill_id: str, current_user: dict = Depends(get_current_admin_user)) -> Response:
+    """Export the Skill as a ZIP containing SKILL.md plus its directory resources."""
+    main_id = str(current_user.get("main_id") or "default")
+    db = get_db()
+    doc = await db.skills.find_one({"_id": str(skill_id), "main_id": main_id})
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
+    display = OrganizationSkillLifecycle().display(doc)
+    try:
+        skill_md = render_skill_md(display)
+    except SkillMdError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"无法导出为合规 SKILL.md：{exc}") from exc
+    package = await current_package(db, main_id, display)
+    try:
+        resources = await resources_from_package(db, package) if package else {}
+    except SkillDirectoryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    entries = {"SKILL.md": skill_md.encode("utf-8"), **resources}
+    data = build_zip_bytes(entries)
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(display.get("package_slug") or display.get("name") or "skill")).strip("-") or "skill"
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{slug[:80]}.zip"'},
     )
 
 
@@ -632,7 +838,8 @@ async def get_skill(skill_id: str, current_user: dict = Depends(get_current_admi
 async def update_skill(skill_id: str, payload: SkillPayload, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     main_id = str(current_user.get("main_id") or "default")
     db = get_db()
-    normalized_payload = _normalize_payload(payload.model_dump(), require_ordinary_markdown=True)
+    # 草稿允许空正文（PUT 可清空）；发布时再由 skill_lifecycle.publish 校验。
+    normalized_payload = _normalize_payload(payload.model_dump(), require_ordinary_markdown=False)
     if str(normalized_payload.get("type") or "") == "writing_style":
         normalized_payload["config"] = _normalize_writing_style_config(
             main_id=main_id,
@@ -648,12 +855,14 @@ async def update_skill(skill_id: str, payload: SkillPayload, current_user: dict 
         await attach_environment_status([current], main_id)
         if current.get("environment_status") not in {None, "ready"}:
             raise HTTPException(status_code=409, detail="Skill environment is not ready")
-    if current.get("package_id"):
-        # Package-authored Skills are versioned by their immutable package.
+    if current.get("package_id") and str(current.get("authoring_mode") or "") != "platform":
+        # Package-authored (install-zip) Skills are versioned by their immutable package.
         await db.skills.update_one({"_id": str(skill_id), "main_id": main_id}, {"$set": {**normalized_payload, "updated_at": _now()}})
         return _serialize(await db.skills.find_one({"_id": str(skill_id), "main_id": main_id}) or current)
     try:
-        doc = await OrganizationSkillLifecycle().save(main_id=main_id, skill_id=str(skill_id), draft=normalized_payload)
+        doc = await OrganizationSkillLifecycle().save(
+            main_id=main_id, skill_id=str(skill_id), draft=_merged_draft(current, normalized_payload),
+        )
     except LookupError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
     return _serialize(doc)
@@ -691,13 +900,18 @@ async def delete_skill(skill_id: str, current_user: dict = Depends(get_current_a
     main_id = str(current_user.get("main_id") or "default")
     db = get_db()
     existing = await db.skills.find_one(
-        {"_id": str(skill_id), "main_id": main_id}, {"package_id": 1, "previous_package_ids": 1},
+        {"_id": str(skill_id), "main_id": main_id},
+        {"package_id": 1, "previous_package_ids": 1, "draft.package_id": 1},
     )
     result = await db.skills.delete_one({"_id": str(skill_id), "main_id": main_id})
     if not result.deleted_count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="技能不存在")
     if existing:
-        package_ids = [str(existing.get("package_id") or ""), *[str(item) for item in existing.get("previous_package_ids") or []]]
+        package_ids = [
+            str(existing.get("package_id") or ""),
+            str((existing.get("draft") or {}).get("package_id") or ""),
+            *[str(item) for item in existing.get("previous_package_ids") or []],
+        ]
         await db.skill_packages.delete_many({"_id": {"$in": [item for item in package_ids if item]}})
     await notify_resource_deleted("skill", main_id, str(skill_id))
     return {"id": skill_id}

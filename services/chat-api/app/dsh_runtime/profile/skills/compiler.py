@@ -108,8 +108,41 @@ class SkillProfileCompiler:
             adapted = adapt_release_snapshot(doc)
             if adapted:
                 adapted["id"] = "org_skill:" + sid
+                # The release snapshot pins package_id; hydrate the runtime bundle
+                # fields from that exact package (the live row may have moved on).
+                await self._attach_pinned_bundle(tenant_id, adapted, selected.get("org_skill:" + sid))
                 selected["org_skill:" + sid] = adapted
         return list(selected.values())
+
+    async def _attach_pinned_bundle(
+        self, tenant_id: str, adapted: dict[str, Any], live: dict[str, Any] | None,
+    ) -> None:
+        package_id = str(adapted.get("package_id") or "")
+        if not package_id:
+            return
+        if live and str(live.get("package_id") or "") == package_id and (
+            live.get("runtime_bundle_base64") or live.get("runtime_bundle_archive_id")
+        ):
+            adapted["runtime_bundle_base64"] = str(live.get("runtime_bundle_base64") or "")
+            adapted["runtime_bundle_archive_id"] = str(live.get("runtime_bundle_archive_id") or "")
+            adapted["runtime_bundle_root"] = str(live.get("runtime_bundle_root") or "")
+            return
+        from app.core.db import get_db
+        package = await get_db().skill_packages.find_one({"_id": package_id, "main_id": tenant_id})
+        if not package:
+            logger.warning(
+                "agent_skill_pin_package_missing tenant=%s package_id=%s", tenant_id, package_id,
+            )
+            return
+        resource_files = [
+            item for item in package.get("files") or []
+            if str(item.get("path") or "") not in {"SKILL.md", "_meta.json"}
+        ]
+        if not resource_files:
+            return
+        adapted["runtime_bundle_base64"] = str(package.get("archive_base64") or "")
+        adapted["runtime_bundle_archive_id"] = str(package.get("archive_gridfs_id") or "")
+        adapted["runtime_bundle_root"] = str(package.get("root_prefix") or "")
 
     def _compile_style(self, row: dict[str, Any]) -> WritingStyleDefinition:
         source_id = self._source_id(row)

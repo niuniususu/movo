@@ -86,7 +86,9 @@ class MongoSkillCatalog:
                 "_id": {"$in": package_ids}, "main_id": tenant_id,
             }, {
                 "archive_base64": 1, "archive_gridfs_id": 1, "root_prefix": 1,
-                "files": {"$slice": 3},
+                # Read the full manifest: a package may list SKILL.md, _meta.json
+                # and other non-resource files before its first resource file.
+                "files": 1,
             }).to_list(length=len(package_ids))
             by_id = {str(item.get("_id") or ""): item for item in packages}
             for row in rows:

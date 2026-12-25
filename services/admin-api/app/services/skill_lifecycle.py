@@ -14,7 +14,13 @@ RELEASE_COLLECTION = "organization_skill_releases"
 # ``skill_markdown`` is part of the versioned content so ordinary (markdown)
 # Skills get the same draft -> publish -> rollback semantics as workflow and
 # writing-style Skills.
-FIELDS = ("name", "description", "scenario", "type", "config", "skill_markdown")
+# Package fields are versioned too: a business Agent pins a Skill release, and
+# that release must keep resolving the exact bundle (directory files) it shipped.
+PACKAGE_FIELDS = (
+    "package_id", "package_slug", "package_version", "package_digest",
+    "package_files", "package_kind", "package_warnings", "package_children",
+)
+FIELDS = ("name", "description", "scenario", "type", "config", "skill_markdown", *PACKAGE_FIELDS)
 
 
 def now() -> datetime.datetime: return datetime.datetime.now(datetime.timezone.utc)
@@ -43,6 +49,10 @@ class OrganizationSkillLifecycle:
         db = get_db(); query = {"_id": skill_id, "main_id": main_id}; row = await db.skills.find_one(query)
         if row is None: raise LookupError("技能不存在")
         draft = dict(row.get("draft") or snapshot(row)); current = str(row.get("published_version") or "")
+        if str(draft.get("type") or "") == "ordinary":
+            markdown = str(draft.get("skill_markdown") or (draft.get("config") or {}).get("skillMarkdown") or "").strip()
+            if not markdown:
+                raise ValueError("业务规范内容不能为空，请先填写业务规范正文再发布")
         if expected_draft_digest is not None and digest(draft) != expected_draft_digest:
             raise ValueError('skill_draft_snapshot_changed')
         next_version = self._version(version) if version else self._next(current)
@@ -69,7 +79,7 @@ class OrganizationSkillLifecycle:
         if release is None: raise LookupError("版本不存在")
         data = dict(release.get("snapshot") or {})
         stamp = now()
-        await db.skills.update_one(query, {"$set": {
+        update: dict[str, Any] = {"$set": {
             **data,
             "publication_status": "published",
             "published_version": str(release["version"]),
@@ -81,7 +91,13 @@ class OrganizationSkillLifecycle:
             "draft_revision": int(row.get("draft_revision") or 0) + 1,
             "draft_updated_at": stamp,
             "updated_at": stamp,
-        }})
+        }}
+        missing = {key: "" for key in FIELDS if key not in data}
+        if missing:
+            # A release created before the Skill had a bundle must not keep the
+            # newer live package fields around after rollback.
+            update["$unset"] = missing
+        await db.skills.update_one(query, update)
         return await db.skills.find_one(query) or row, release
 
     async def releases(self, *, main_id: str, skill_id: str) -> list[dict[str, Any]]:
@@ -107,10 +123,15 @@ class OrganizationSkillLifecycle:
 
     @staticmethod
     def view(row: dict[str, Any]) -> dict[str, Any]:
-        packaged = bool(row.get("package_id"))
+        # Platform-authored ordinary Skills may carry a package_id (directory
+        # files) while still using draft -> publish -> rollback lifecycle.
+        packaged = bool(row.get("package_id")) and str(row.get("authoring_mode") or "") != "platform"
         version = str(row.get("package_version") or "") if packaged else str(row.get("published_version") or ("1.0.0" if row.get("authoring_mode") != "platform" else ""))
         return {"authoringMode": "package" if packaged else "platform", "publicationStatus": "package" if packaged else str(row.get("publication_status") or ("published" if version else "draft")),
-            "publishedVersion": version or str(row.get("package_version") or ""), "publishedReleaseId": str(row.get("published_release_id") or ""),
+            # A platform draft may already carry a draft package_version; it is
+            # not published until a release exists, so never report that as the
+            # published version.
+            "publishedVersion": version, "publishedReleaseId": str(row.get("published_release_id") or ""),
             "draftRevision": int(row.get("draft_revision") or 0), "hasUnpublishedChanges": bool(row.get("has_unpublished_changes"))}
 
     @staticmethod
