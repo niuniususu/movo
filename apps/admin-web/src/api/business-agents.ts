@@ -29,6 +29,8 @@ export interface BusinessAgent {
   knowledgeQaEnabled: boolean;
   modelInstanceId: string;
   toolAllowlist: string[];
+  /** Tool names that must go through human approval before running (overrides tool defaults). */
+  toolApproval: string[];
   subAgents: BusinessAgentSubAgent[];
   cards: Array<Record<string, any>>;
   entry: BusinessAgentEntry;
@@ -57,6 +59,8 @@ export interface BusinessAgentPayload {
   knowledgeQaEnabled: boolean;
   modelInstanceId: string;
   toolAllowlist: string[];
+  /** Tool names that must go through human approval before running. */
+  toolApproval: string[];
   subAgents: BusinessAgentSubAgent[];
   cards: Array<Record<string, any>>;
   entry: BusinessAgentEntry;
@@ -91,6 +95,8 @@ export interface BusinessAgentVersionSnapshot {
   modelInstanceId?: string;
   tool_allowlist?: string[];
   toolAllowlist?: string[];
+  tool_approval?: string[];
+  toolApproval?: string[];
   sub_agents?: BusinessAgentSubAgent[];
   subAgents?: BusinessAgentSubAgent[];
   cards?: Array<Record<string, any>>;

@@ -124,6 +124,14 @@
               </div>
               <n-text v-else depth="3" class="empty-line">{{ t('businessAgents.versions.pluginIdsEmpty') }}</n-text>
             </div>
+
+            <div v-if="hasToolApproval(item)" class="version-section">
+              <div class="version-section-label">{{ t('businessAgents.versions.toolApproval') }}</div>
+              <div v-if="toolApproval(item).length" class="chip-list">
+                <span v-for="name in toolApproval(item)" :key="name" class="chip mono" :title="name">{{ name }}</span>
+              </div>
+              <n-text v-else depth="3" class="empty-line">{{ t('businessAgents.versions.toolApprovalEmpty') }}</n-text>
+            </div>
           </div>
         </div>
       </n-spin>
@@ -220,6 +228,15 @@ function hasPluginIds(item: BusinessAgentVersion): boolean {
 function pluginIds(item: BusinessAgentVersion): string[] {
   const value = item.snapshot?.plugin_ids ?? item.snapshot?.pluginIds;
   return Array.isArray(value) ? value.map((id) => String(id)).filter(Boolean) : [];
+}
+
+function hasToolApproval(item: BusinessAgentVersion): boolean {
+  return hasSnapshotKey(item, 'tool_approval', 'toolApproval');
+}
+
+function toolApproval(item: BusinessAgentVersion): string[] {
+  const value = item.snapshot?.tool_approval ?? item.snapshot?.toolApproval;
+  return Array.isArray(value) ? value.map((name) => String(name)).filter(Boolean) : [];
 }
 
 function toggleExpanded(version: number): void {

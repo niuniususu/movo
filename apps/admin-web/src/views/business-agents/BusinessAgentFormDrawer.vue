@@ -102,6 +102,19 @@
           </n-form-item>
           <n-text depth="3" class="field-hint">{{ t('businessAgents.form.toolAllowlistHint') }}</n-text>
 
+          <n-form-item :label="t('businessAgents.form.toolApproval')">
+            <n-select
+              v-model:value="form.toolApproval"
+              multiple
+              filterable
+              tag
+              clearable
+              :options="toolApprovalOptions"
+              :placeholder="t('businessAgents.form.toolApprovalPlaceholder')"
+            />
+          </n-form-item>
+          <n-text depth="3" class="field-hint">{{ t('businessAgents.form.toolApprovalHint') }}</n-text>
+
           <n-form-item :label="t('businessAgents.form.subAgents')">
             <n-select
               :value="subAgentKeys"
@@ -289,6 +302,7 @@ const form = reactive({
   knowledgeQaEnabled: false,
   modelInstanceId: null as string | null,
   toolAllowlist: [] as string[],
+  toolApproval: [] as string[],
   subAgents: [] as BusinessAgentSubAgent[],
   cardsText: '',
   entryText: '',
@@ -330,6 +344,7 @@ function fillForm(agent: BusinessAgent | null): void {
   form.knowledgeQaEnabled = !!agent?.knowledgeQaEnabled;
   form.modelInstanceId = agent?.modelInstanceId || null;
   form.toolAllowlist = [...(agent?.toolAllowlist || [])];
+  form.toolApproval = [...(agent?.toolApproval || [])];
   form.subAgents = (agent?.subAgents || []).map((item) => ({ key: item.key, description: item.description || '' }));
   form.cardsText = agent?.cards?.length ? JSON.stringify(agent.cards, null, 2) : '';
   form.entryText = agent?.entry && Object.keys(agent.entry).length ? JSON.stringify(agent.entry, null, 2) : '';
@@ -431,6 +446,15 @@ const toolOptions = computed<SelectOption[]>(() => {
     }
   }
   return [...names.entries()].map(([value, label]) => ({ label, value }));
+});
+
+const toolApprovalOptions = computed<SelectOption[]>(() => {
+  const options = [...toolOptions.value];
+  // Keep already-saved names selectable even when the tool is no longer listed.
+  for (const name of form.toolApproval) {
+    if (!options.some((option) => option.value === name)) options.push({ label: name, value: name });
+  }
+  return options;
 });
 
 function flattenDirectories(nodes: KnowledgeDirectoryNode[], depth = 0, out: SelectOption[] = []): SelectOption[] {
@@ -543,6 +567,7 @@ function buildPayload(): BusinessAgentPayload | null {
     knowledgeQaEnabled: !!form.knowledgeQaEnabled,
     modelInstanceId: form.modelInstanceId || '',
     toolAllowlist: [...new Set(form.toolAllowlist.map((item) => String(item).trim()).filter(Boolean))],
+    toolApproval: [...new Set(form.toolApproval.map((item) => String(item).trim()).filter(Boolean))],
     subAgents,
     cards,
     entry,

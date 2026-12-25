@@ -213,6 +213,21 @@ export async function deleteSkill(id: string): Promise<{ id: string }> {
   return data;
 }
 
+/**
+ * Import an Agent Skills `SKILL.md` (YAML frontmatter + Markdown body).
+ * The backend validates the frontmatter and creates a disabled ordinary Skill draft.
+ */
+export async function importSkillMd(content: string): Promise<SkillItem> {
+  const { data } = await apiClient.post<SkillItem>('/api/skills/import-skill-md', { content }, { timeout: 60000 });
+  return data;
+}
+
+/** Export a Skill as a canonical, re-importable Agent Skills `SKILL.md`. */
+export async function exportSkillMd(id: string): Promise<{ content: string }> {
+  const { data } = await apiClient.get<{ content: string }>(`/api/skills/${encodeURIComponent(id)}/export-skill-md`);
+  return data;
+}
+
 export async function setSkillEnabled(id: string, enabled: boolean): Promise<SkillItem> {
   const { data } = await apiClient.patch<SkillItem>(`/api/skills/${id}/enabled`, { enabled });
   return data;

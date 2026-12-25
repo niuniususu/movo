@@ -32,6 +32,7 @@
               </template>
               {{ t('legacy.refresh') }}
             </n-button>
+            <n-button secondary class="import-skill-md-btn" @click="importVisible = true">{{ t('skillMd.import') }}</n-button>
             <n-button secondary @click="installVisible = true">{{ t('legacy.install_from_zip') }}</n-button>
             <n-button type="primary" strong @click="openCreateModal">
               <template #icon>
@@ -95,6 +96,22 @@
                       <path d="M12 7v5l3 2" />
                     </svg>
                   </n-button>
+                  <n-button
+                    class="icon-only-btn export-skill-md-btn"
+                    size="small"
+                    quaternary
+                    circle
+                    :title="t('skillMd.export')"
+                    :aria-label="t('skillMd.export')"
+                    :loading="exportingIds.has(row.id)"
+                    @click.stop="handleExportSkillMd(row)"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <path d="M7 10l5 5 5-5" />
+                      <path d="M12 15V3" />
+                    </svg>
+                  </n-button>
                   <n-button class="icon-only-btn" size="small" quaternary circle :title="t('legacy.view_member_feedback')" @click.stop="openFeedback(row)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
@@ -132,6 +149,7 @@
             <div class="empty-title">{{ t('legacy.no_skills_created_yet') }}</div>
             <div class="empty-desc">{{ t('legacy.fill_in_basic_info_first_then_click_the_card') }}</div>
             <n-space justify="center">
+              <n-button @click="importVisible = true">{{ t('skillMd.import') }}</n-button>
               <n-button @click="installVisible = true">{{ t('legacy.install_from_zip') }}</n-button>
               <n-button type="primary" @click="openCreateModal">{{ t('legacy.create_skill') }}</n-button>
             </n-space>
@@ -175,6 +193,18 @@
 
   <n-modal v-model:show="detailsVisible" preset="card" :title="selectedPackage?.name || 'Skill'" style="width: 620px">
     <SkillPackageDetails v-if="selectedPackage" :skill="selectedPackage" />
+    <template #footer>
+      <n-space justify="end">
+        <n-button
+          :loading="selectedPackage ? exportingIds.has(selectedPackage.id) : false"
+          :disabled="!selectedPackage"
+          @click="selectedPackage && handleExportSkillMd(selectedPackage)"
+        >
+          {{ t('skillMd.export') }}
+        </n-button>
+        <n-button type="primary" @click="detailsVisible = false">{{ t('skillMd.close') }}</n-button>
+      </n-space>
+    </template>
   </n-modal>
 
   <n-modal v-model:show="feedbackVisible" preset="card" :title="t('skills.feedbackTitle', { name: feedbackSkill?.name || 'Skill' })" style="width: 640px">
@@ -246,6 +276,8 @@
     :current-version="versionHistorySkill?.lifecycle?.publishedVersion || ''"
     @rolled-back="handleSkillRolledBack"
   />
+
+  <SkillMdImportModal v-model:show="importVisible" @imported="handleSkillMdImported" />
 </template>
 
 <script setup lang="ts">
@@ -254,13 +286,14 @@ import { useRouter } from 'vue-router';
 import { useMessage, type FormInst, type FormRules } from 'naive-ui';
 import { t } from '@/composables/i18n';
 import { formatAdminDateTime, parseAdminDate } from '@/composables/adminTimezone';
-import { createSkill, deleteSkill, fetchSkills, retrySkillDependency, setSkillEnabled, updateSkill, type SkillItem, type SkillPayload, type SkillType } from '@/api/skills';
+import { createSkill, deleteSkill, exportSkillMd, fetchSkills, retrySkillDependency, setSkillEnabled, updateSkill, type SkillItem, type SkillPayload, type SkillType } from '@/api/skills';
 import SkillEnvironmentBadge from './SkillEnvironmentBadge.vue';
 import SkillZipInstaller from './SkillZipInstaller.vue';
 import SkillPreparationDrawer from './SkillPreparationDrawer.vue';
 import SkillPackageDetails from './SkillPackageDetails.vue';
 import OrganizationSkillFeedback from './OrganizationSkillFeedback.vue';
 import SkillVersionHistoryModal from './SkillVersionHistoryModal.vue';
+import SkillMdImportModal from './SkillMdImportModal.vue';
 import ResourceAccessExtensionPanel from '@/components/resources/ResourceAccessExtensionPanel.vue';
 import adminProductUiExtension from '@movo-admin-product-extension';
 
@@ -274,6 +307,8 @@ const deleting = ref(false);
 const rows = ref<SkillItem[]>([]);
 const switchingIds = ref<Set<string>>(new Set());
 const installVisible = ref(false);
+const importVisible = ref(false);
+const exportingIds = ref<Set<string>>(new Set());
 const preparationRecordsVisible = ref(false);
 const preparationSkillId = ref('');
 const preparationSkillName = ref('');
@@ -452,6 +487,64 @@ function handlePageDrop(event: DragEvent) {
   if (!file?.name.toLowerCase().endsWith('.zip')) return;
   installVisible.value = true;
   zipInstallerRef.value?.select(file);
+}
+
+function skillMdErrorText(error: any): string {
+  const detail = error?.response?.data?.detail;
+  if (typeof detail === 'string' && detail) return detail;
+  if (detail && typeof detail === 'object') return detail.message || detail.msg || JSON.stringify(detail);
+  if (Array.isArray(detail)) return detail.map((item: any) => item?.msg || JSON.stringify(item)).join('; ');
+  return error?.message || String(error);
+}
+
+function skillMdFileName(row: SkillItem, content: string): string {
+  const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const nameLine = frontmatter?.[1].match(/^name:\s*["']?([^"'\r\n]+?)["']?\s*$/m);
+  const base = String(nameLine?.[1] || row.name || row.id || 'SKILL')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, '-');
+  return `${base || 'SKILL'}.md`;
+}
+
+function downloadSkillMd(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleExportSkillMd(row: SkillItem): Promise<void> {
+  if (!row?.id || exportingIds.value.has(row.id)) return;
+  const next = new Set(exportingIds.value);
+  next.add(row.id);
+  exportingIds.value = next;
+  try {
+    const result = await exportSkillMd(row.id);
+    const content = String(result?.content || '');
+    if (!content.trim()) {
+      message.error(t('skillMd.exportFailed', { reason: 'SKILL.md content is empty' }));
+      return;
+    }
+    downloadSkillMd(skillMdFileName(row, content), content);
+    message.success(t('skillMd.exportSuccess'));
+  } catch (error: any) {
+    message.error(t('skillMd.exportFailed', { reason: skillMdErrorText(error) }));
+  } finally {
+    const current = new Set(exportingIds.value);
+    current.delete(row.id);
+    exportingIds.value = current;
+  }
+}
+
+async function handleSkillMdImported(_skill: SkillItem) {
+  await loadRows();
 }
 
 function askDelete(row: SkillItem) {
