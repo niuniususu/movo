@@ -223,6 +223,27 @@ export async function publishSkill(id: string, version = '', releaseNotes = ''):
   return data;
 }
 
+export interface SkillRelease {
+  id: string;
+  version: string;
+  digest: string;
+  releaseNotes: string;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export async function fetchSkillReleases(id: string): Promise<SkillRelease[]> {
+  const { data } = await apiClient.get<{ items?: SkillRelease[] }>(`/api/skills/${encodeURIComponent(id)}/releases`);
+  return data?.items || [];
+}
+
+export async function rollbackSkill(id: string, version: string): Promise<{ skill: SkillItem; release: { id: string; version: string } }> {
+  const { data } = await apiClient.post<{ skill: SkillItem; release: { id: string; version: string } }>(
+    `/api/skills/${encodeURIComponent(id)}/rollback/${encodeURIComponent(version)}`,
+  );
+  return data;
+}
+
 export interface SkillFeedbackSummary {
   items: Array<{ id: string; content: string; parentId: string; author: { userId?: string; displayName?: string }; likes: number; createdAt: string }>;
   likes: number;

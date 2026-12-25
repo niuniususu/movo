@@ -88,6 +88,13 @@
                       @update:value="handleEnabledUpdate(row, $event)"
                     />
                   </div>
+                  <n-button class="icon-only-btn" size="small" quaternary circle :title="t('skillVersions.history')" @click.stop="openVersionHistory(row)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 12a9 9 0 1 0 3-6.7" />
+                      <path d="M3 4v5h5" />
+                      <path d="M12 7v5l3 2" />
+                    </svg>
+                  </n-button>
                   <n-button class="icon-only-btn" size="small" quaternary circle :title="t('legacy.view_member_feedback')" @click.stop="openFeedback(row)">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
@@ -231,6 +238,14 @@
         : t('legacy.disable_skill_users_will_no_longer_be_able_to', { name: pendingEnabledRow?.name || t('legacy.unnamed_skill') })
     }}
   </n-modal>
+
+  <SkillVersionHistoryModal
+    v-model:show="versionHistoryVisible"
+    :skill-id="versionHistorySkill?.id || ''"
+    :skill-name="versionHistorySkill?.name || ''"
+    :current-version="versionHistorySkill?.lifecycle?.publishedVersion || ''"
+    @rolled-back="handleSkillRolledBack"
+  />
 </template>
 
 <script setup lang="ts">
@@ -245,6 +260,7 @@ import SkillZipInstaller from './SkillZipInstaller.vue';
 import SkillPreparationDrawer from './SkillPreparationDrawer.vue';
 import SkillPackageDetails from './SkillPackageDetails.vue';
 import OrganizationSkillFeedback from './OrganizationSkillFeedback.vue';
+import SkillVersionHistoryModal from './SkillVersionHistoryModal.vue';
 import ResourceAccessExtensionPanel from '@/components/resources/ResourceAccessExtensionPanel.vue';
 import adminProductUiExtension from '@movo-admin-product-extension';
 
@@ -270,6 +286,20 @@ const detailsVisible = ref(false);
 const selectedPackage = ref<SkillItem | null>(null);
 const feedbackVisible = ref(false);
 const feedbackSkill = ref<SkillItem | null>(null);
+const versionHistoryVisible = ref(false);
+const versionHistorySkill = ref<SkillItem | null>(null);
+function openVersionHistory(row: SkillItem) {
+  versionHistorySkill.value = row;
+  versionHistoryVisible.value = true;
+}
+function handleSkillRolledBack(updated: SkillItem) {
+  const index = rows.value.findIndex((item) => item.id === updated?.id);
+  if (index >= 0 && updated) rows.value.splice(index, 1, { ...rows.value[index], ...updated });
+  if (versionHistorySkill.value && updated?.id === versionHistorySkill.value.id) {
+    versionHistorySkill.value = { ...versionHistorySkill.value, ...updated };
+  }
+  void loadRows();
+}
 const skillAccessExtension = adminProductUiExtension.skillAccess;
 const accessVisible = ref(false);
 const accessSkill = ref<SkillItem | null>(null);

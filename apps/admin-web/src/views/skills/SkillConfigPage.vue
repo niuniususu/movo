@@ -36,6 +36,7 @@ import KnowledgeDocumentSourceConfig from '@/components/workflow/KnowledgeDocume
 import ReviewCheckNodeConfig from '@/components/workflow/ReviewCheckNodeConfig.vue';
 import { bindReviewSources } from '@/components/workflow/reviewSourceBinding';
 import SkillPublishDialog from './SkillPublishDialog.vue';
+import SkillVersionHistoryModal from './SkillVersionHistoryModal.vue';
 import { missingWorkflowSelection } from './workflowRequiredSelections';
 
 const PythonCodeEditor = defineAsyncComponent(() => import('@/components/PythonCodeEditor.vue'));
@@ -78,6 +79,12 @@ const headerActionsElement = ref<HTMLElement | null>(null);
 const detailRequestSequence = ref(0);
 const saving = ref(false);
 const publishVisible = ref(false);
+const versionHistoryVisible = ref(false);
+async function handleSkillRolledBack(updated: SkillItem) {
+  if (updated?.id) skill.value = { ...(skill.value || updated), ...updated };
+  versionHistoryVisible.value = false;
+  await reloadSkillDetail();
+}
 const testing = ref(false);
 const optimizing = ref(false);
 const generatingSteps = ref(false);

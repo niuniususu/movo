@@ -8,6 +8,7 @@ import { TrafficAllocationIcon } from '@/icons/TrafficAllocationIcon';
 import { UserManagementIcon } from '@/icons/UserManagementIcon';
 import { ToolsMcpIcon } from '@/icons/ToolsMcpIcon';
 import { SkillsManagerIcon } from '@/icons/SkillsManagerIcon';
+import { BusinessAgentsIcon } from '@/icons/BusinessAgentsIcon';
 import { DshPluginsIcon } from '@/icons/DshPluginsIcon';
 import { SettingsIcon } from '@/icons/SettingsIcon';
 import { PositionRolesIcon } from '@/icons/PositionRolesIcon';
@@ -78,6 +79,12 @@ export const appRoutes: RouteRecordRaw[] = [
         name: 'SkillConfig',
         component: () => import('@/views/skills/SkillConfigPage.vue'),
         meta: { title: 'legacy.skill_config', hideInMenu: true },
+      },
+      {
+        path: '/business-agents',
+        name: 'BusinessAgents',
+        component: () => import('@/views/business-agents/BusinessAgentsPage.vue'),
+        meta: { title: 'businessAgents.title', icon: BusinessAgentsIcon },
       },
       {
         path: '/dsh-plugins',

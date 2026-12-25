@@ -12,6 +12,7 @@ import { offlinePackageMessages } from './modules/offlinePackages';
 import { departmentImportMessages } from './modules/departmentImport';
 import { wikiMessages } from './modules/wiki';
 import { connectorMessages } from './modules/connectors';
+import { businessAgentMessages } from './modules/businessAgents';
 
 export type Locale = 'zh-CN' | 'en-US';
 export type MessageKey = keyof typeof messages;
@@ -22,6 +23,7 @@ export const messages = {
   'automation.requestSubmitted': { 'zh-CN': '申请已提交', 'en-US': 'Request submitted' },
   ...previewMessages,
   ...wikiMessages,
+  ...businessAgentMessages,
   ...connectorMessages,
   ...departmentImportMessages,
   ...presentationAvailabilityMessages,

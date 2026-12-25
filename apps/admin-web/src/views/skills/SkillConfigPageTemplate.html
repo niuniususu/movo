@@ -90,6 +90,10 @@
             {{ t('legacy.publish') }}
           </n-button>
         </template>
+        <n-button size="small" secondary :title="t('skillVersions.history')" @click="versionHistoryVisible = true">
+          <template #icon><span class="button-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 7v5l3 2" /></svg></span></template>
+          {{ t('skillVersions.history') }}
+        </n-button>
       </div>
     </Teleport>
 
@@ -793,4 +797,11 @@
       </n-drawer-content>
     </n-drawer>
     <SkillPublishDialog v-model:show="publishVisible" :skill="skill" @published="handlePublished" />
+    <SkillVersionHistoryModal
+      v-model:show="versionHistoryVisible"
+      :skill-id="skill?.id || ''"
+      :skill-name="skill?.name || ''"
+      :current-version="skill?.lifecycle?.publishedVersion || ''"
+      @rolled-back="handleSkillRolledBack"
+    />
   </div>
