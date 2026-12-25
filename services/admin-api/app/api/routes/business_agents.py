@@ -170,6 +170,30 @@ async def _validate_graph(main_id: str, key: str, sub_keys: list[str]) -> None:
         raise HTTPException(status_code=400, detail="sub-agent binding would create a cycle")
 
 
+async def _resolve_skill_pins(db, main_id: str, doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """Pin the exact Skill release of every bound Skill at publish time.
+
+    The agent version then carries its Skill versions: rolling the agent back to
+    an older version also resolves those Skills to the releases it was published
+    with (the runtime compiles the pinned release, not whatever is live now).
+    """
+    ids = [str(x).strip() for x in (doc.get("skill_ids") or []) if str(x).strip()]
+    default = str(doc.get("default_skill_id") or "").strip()
+    if default and default not in ids:
+        ids.append(default)
+    pins: list[dict[str, Any]] = []
+    for sid in ids:
+        row = await db.skills.find_one({"_id": sid, "main_id": main_id})
+        if row is None:
+            raise HTTPException(status_code=400, detail=f"bound skill not found: {sid}")
+        version = str(row.get("published_version") or "")
+        if not version:
+            raise HTTPException(status_code=400, detail=f"bound skill is not published: {sid}")
+        pins.append({"skillId": sid, "version": version, "digest": str(row.get("published_digest") or ""),
+                     "name": str(row.get("name") or "")})
+    return pins
+
+
 async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
     if not KEY_RE.match(str(doc.get("key") or "")):
         raise HTTPException(status_code=400, detail="key must match ^[a-z][a-z0-9_-]{1,47}$")
@@ -270,7 +294,9 @@ async def publish_agent(agent_id: str, current_user: dict = Depends(get_current_
     await _validate_publish(main_id, doc)
     version = int(doc.get("published_version") or 0) + 1
     now = _now()
+    pins = await _resolve_skill_pins(db, main_id, doc)
     snapshot = {k: v for k, v in doc.items() if k not in {"_id", "main_id", "status", "published_version", "published_at", "created_at", "created_by", "updated_at", "updated_by", "draft_revision"}}
+    snapshot["skill_pins"] = pins
     await db[VERSIONS].insert_one({
         "_id": uuid.uuid4().hex,
         "main_id": main_id,

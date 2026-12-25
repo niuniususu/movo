@@ -47,6 +47,19 @@ async def publish_skill(skill_id: str, payload: PublishSkillPayload, current_use
     return {"skill": _serialize(doc), "release": {"id": release["_id"], "version": release["version"]}}
 
 
+@router.post("/{skill_id}/rollback/{version}")
+async def rollback_skill(skill_id: str, version: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
+    """Roll the live Skill back (or forward) to an immutable release."""
+    main_id = str(current_user.get("main_id") or "default")
+    try:
+        doc, release = await OrganizationSkillLifecycle().rollback(
+            main_id=main_id, skill_id=str(skill_id), version=str(version),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"skill": _serialize(doc), "release": {"id": release["_id"], "version": release["version"]}}
+
+
 @router.get("/{skill_id}/releases")
 async def list_releases(skill_id: str, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     main_id = str(current_user.get("main_id") or "default")

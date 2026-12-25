@@ -25,9 +25,12 @@ class SkillProfileCompiler:
         self._catalog = catalog
 
     async def compile(
-        self, *, tenant_id: str, user_id: str, tools: tuple[ToolProfileDefinition, ...]
+        self, *, tenant_id: str, user_id: str, tools: tuple[ToolProfileDefinition, ...],
+        agent: dict[str, Any] | None = None,
     ) -> CompiledSkillProfile:
         rows = await self._catalog.list_enabled(tenant_id, user_id)
+        if agent is not None:
+            rows = await self._apply_agent_skill_policy(tenant_id, rows, agent)
         styles = tuple(self._compile_style(row) for row in rows if is_writing_style(row))
         style_refs = self._style_ref_aliases(styles)
         skills: list[DshSkillDefinition] = []
@@ -57,6 +60,56 @@ class SkillProfileCompiler:
             skills=tuple(sorted(skills, key=lambda item: item.name)),
             writing_styles=tuple(sorted(styles, key=lambda item: item.ref)),
         )
+
+    async def _apply_agent_skill_policy(
+        self, tenant_id: str, rows: list[dict[str, Any]], agent: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Restrict an agent's Skills to its bound Skill ids and pinned releases.
+
+        * ``skill_ids`` empty -> no restriction (agent inherits the user's Skills).
+        * non-empty -> only those Skills are compiled for the agent.
+        * every publish of a business agent records ``skill_pins`` (skillId +
+          version + digest). When a pin exists, the compiled row is built from
+          that immutable release snapshot instead of the live Skill, so an agent
+          version (and its rollback) keeps the Skill content it shipped with.
+          A missing pin release falls back to the live row (fail-open, visible).
+        """
+        skill_ids = [str(x).strip() for x in (agent.get("skill_ids") or []) if str(x).strip()]
+        if not skill_ids:
+            return rows
+        wanted = set()
+        for sid in skill_ids:
+            wanted.add(sid)
+            wanted.add("org_skill:" + sid)
+        selected = {str(r.get("id") or ""): r for r in rows if str(r.get("id") or "") in wanted}
+        pins = {
+            str(p.get("skillId") or "").strip(): p
+            for p in (agent.get("skill_pins") or [])
+            if isinstance(p, dict) and str(p.get("skillId") or "").strip()
+        }
+        if not pins:
+            return list(selected.values())
+        from app.core.db import get_db
+        from app.services.org_skill_adapter import adapt_release_snapshot
+        db = get_db()
+        for sid, pin in pins.items():
+            version = str(pin.get("version") or "").strip()
+            if not version:
+                continue
+            release = await db["organization_skill_releases"].find_one(
+                {"main_id": tenant_id, "skill_id": sid, "version": version}
+            )
+            if not release:
+                logger.warning(
+                    "agent_skill_pin_release_missing tenant=%s skill_id=%s version=%s", tenant_id, sid, version,
+                )
+                continue
+            doc = {"_id": sid, "main_id": tenant_id, "enabled": True, **dict(release.get("snapshot") or {})}
+            adapted = adapt_release_snapshot(doc)
+            if adapted:
+                adapted["id"] = "org_skill:" + sid
+                selected["org_skill:" + sid] = adapted
+        return list(selected.values())
 
     def _compile_style(self, row: dict[str, Any]) -> WritingStyleDefinition:
         source_id = self._source_id(row)

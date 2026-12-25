@@ -65,6 +65,9 @@ async def admit_skill_selection(
         row=row, tenant_id=tenant_id, user_id=user_id,
     ):
         raise PermissionError("Selected Skill requires an execution capability unavailable to this user")
+    # Canonicalize (raw org id -> org_skill:<id>) so downstream style resolution
+    # and the turn context always carry the runtime id.
+    selected = str(row.get("id") or selected)
     await record_position_policy_event(
         tenant_id=tenant_id,
         user_id=user_id,

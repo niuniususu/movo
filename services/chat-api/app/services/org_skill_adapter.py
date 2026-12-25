@@ -796,6 +796,23 @@ def _adapt_ordinary(doc: Dict[str, Any]) -> Dict[str, Any] | None:
     return payload
 
 
+def adapt_release_snapshot(doc: Dict[str, Any]) -> Dict[str, Any] | None:
+    """Adapt an immutable Skill release snapshot into the runtime row shape.
+
+    Used when a business-agent version pins a Skill release: the snapshot has
+    the same fields as the mutable Skill document (name/description/scenario/
+    type/config/skill_markdown) but no ``enabled``/``updated_at`` lifecycle bits.
+    """
+    raw_type = _safe_text(doc.get("type"), 80).lower()
+    if raw_type == "workflow":
+        return _adapt_workflow(doc)
+    if raw_type == "writing_style":
+        return _adapt_writing_style(doc)
+    if raw_type in {"ordinary", "expert_package"}:
+        return _adapt_ordinary(doc)
+    return None
+
+
 class OrganizationSkillAdapter:
     async def list_runtime_skills(self, *, main_id: str, include_package_files: bool = True) -> List[Dict[str, Any]]:
         db = get_db()

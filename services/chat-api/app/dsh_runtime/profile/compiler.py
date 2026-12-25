@@ -71,7 +71,7 @@ class ModelProfileCompiler:
             tools = await self._tool_compiler.compile(tenant_id=tenant_id, user_id=user_id) if self._tool_compiler else ()
             tools = self._apply_agent_tool_policy(tools, agent)
             skills = await self._skill_compiler.compile(
-                tenant_id=tenant_id, user_id=user_id, tools=tools,
+                tenant_id=tenant_id, user_id=user_id, tools=tools, agent=agent,
             ) if self._skill_compiler else None
             return tools, skills
 

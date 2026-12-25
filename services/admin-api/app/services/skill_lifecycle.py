@@ -11,7 +11,10 @@ from app.core.db import get_db
 
 
 RELEASE_COLLECTION = "organization_skill_releases"
-FIELDS = ("name", "description", "scenario", "type", "config")
+# ``skill_markdown`` is part of the versioned content so ordinary (markdown)
+# Skills get the same draft -> publish -> rollback semantics as workflow and
+# writing-style Skills.
+FIELDS = ("name", "description", "scenario", "type", "config", "skill_markdown")
 
 
 def now() -> datetime.datetime: return datetime.datetime.now(datetime.timezone.utc)
@@ -53,13 +56,44 @@ class OrganizationSkillLifecycle:
             "draft": draft, "has_unpublished_changes": False, "updated_at": stamp}})
         return await db.skills.find_one(query) or row, release
 
+    async def rollback(self, *, main_id: str, skill_id: str, version: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Make an existing immutable release the current live Skill content again.
+
+        Restores the release snapshot into the top-level fields the runtime reads
+        (so the next turn compiles the rolled-back content), and resets the draft
+        to the same snapshot. The release history is never mutated.
+        """
+        db = get_db(); query = {"_id": skill_id, "main_id": main_id}; row = await db.skills.find_one(query)
+        if row is None: raise LookupError("技能不存在")
+        release = await db[RELEASE_COLLECTION].find_one({"main_id": main_id, "skill_id": skill_id, "version": str(version)})
+        if release is None: raise LookupError("版本不存在")
+        data = dict(release.get("snapshot") or {})
+        stamp = now()
+        await db.skills.update_one(query, {"$set": {
+            **data,
+            "publication_status": "published",
+            "published_version": str(release["version"]),
+            "published_digest": release["digest"],
+            "published_release_id": release["_id"],
+            "published_at": stamp,
+            "draft": data,
+            "has_unpublished_changes": False,
+            "draft_revision": int(row.get("draft_revision") or 0) + 1,
+            "draft_updated_at": stamp,
+            "updated_at": stamp,
+        }})
+        return await db.skills.find_one(query) or row, release
+
     async def releases(self, *, main_id: str, skill_id: str) -> list[dict[str, Any]]:
         db = get_db(); query = {"_id": skill_id, "main_id": main_id}; skill = await db.skills.find_one(query)
         if skill is None: raise LookupError("技能不存在")
         baseline = await self._baseline(skill)
         if baseline: await db.skills.update_one(query, {"$set": baseline})
         rows = await db[RELEASE_COLLECTION].find({"main_id": main_id, "skill_id": skill_id}).sort("created_at", -1).limit(20).to_list(length=20)
-        return [{"id": str(row["_id"]), "version": str(row["version"]), "releaseNotes": str(row.get("release_notes") or ""), "createdAt": row["created_at"].isoformat()} for row in rows]
+        current = str(skill.get("published_version") or "")
+        return [{"id": str(row["_id"]), "version": str(row["version"]), "digest": str(row.get("digest") or ""),
+                 "releaseNotes": str(row.get("release_notes") or ""), "createdAt": row["created_at"].isoformat(),
+                 "isCurrent": str(row["version"]) == current} for row in rows]
 
     async def _baseline(self, row: dict[str, Any]) -> dict[str, Any]:
         if row.get("publication_status") == "draft" and not row.get("published_version"): return {}

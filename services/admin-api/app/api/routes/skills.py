@@ -278,7 +278,9 @@ async def create_skill(payload: SkillPayload, current_user: dict = Depends(get_c
         "updated_at": now,
     }
     await db.skills.insert_one(doc)
-    if str(doc.get("type") or "") in {"writing_style", "workflow"}:
+    if not doc.get("package_id"):
+        # Every organization-authored Skill (writing_style / workflow / ordinary)
+        # starts as a draft with an immutable-release lifecycle.
         await OrganizationSkillLifecycle().initialize(main_id=main_id, skill_id=doc["_id"], draft=doc)
     try:
         await notify_resource_created("skill", main_id, str(doc["_id"]))
@@ -501,7 +503,8 @@ async def update_skill(skill_id: str, payload: SkillPayload, current_user: dict 
         await attach_environment_status([current], main_id)
         if current.get("environment_status") not in {None, "ready"}:
             raise HTTPException(status_code=409, detail="Skill environment is not ready")
-    if current.get("package_id") or str(current.get("type") or "") not in {"writing_style", "workflow"}:
+    if current.get("package_id"):
+        # Package-authored Skills are versioned by their immutable package.
         await db.skills.update_one({"_id": str(skill_id), "main_id": main_id}, {"$set": {**normalized_payload, "updated_at": _now()}})
         return _serialize(await db.skills.find_one({"_id": str(skill_id), "main_id": main_id}) or current)
     try:
