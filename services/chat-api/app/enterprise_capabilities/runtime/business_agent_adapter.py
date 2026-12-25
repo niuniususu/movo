@@ -1,4 +1,4 @@
-"""Business-agent chaining: the `call_business_agent` capability handler.
+"""Business-agent chaining: the handler behind ``business_agent.invoke@v1``.
 
 An agent may delegate a sub-task to another *published* business agent that is
 listed in its own ``sub_agents`` binding. The sub-agent runs a normal turn in
@@ -6,13 +6,29 @@ its own conversation (its own instructions, skill, knowledge scope, tools and
 model), and only its final answer is returned to the caller. Depth is bounded
 and cycles are rejected using the per-conversation chain recorded when a
 conversation is bound to an agent.
+
+Two tools share this handler (agent-as-tool, ADR-0045):
+
+* ``call_business_agent`` — the generic dispatcher. The model passes
+  ``agent_key`` + ``task``. Kept for backwards compatibility with older agents
+  whose instructions still reference it.
+* ``delegate_to_<key>`` — one dedicated tool per bound sub-agent. The model
+  passes only ``task``; the target is resolved from ``context.tool_name``
+  against the calling agent's own ``sub_agents`` bindings. A delegate tool is
+  only kept in a profile when it is allowed by ``tool_allowlist`` (empty
+  allowlist = all tools; non-empty = the name must be listed), exactly like
+  the generic tool.
 """
 from __future__ import annotations
 
 import json
 from typing import Any
 
-from .contracts import CapabilityExecutionContext
+from .contracts import (
+    DELEGATE_TOOL_PREFIX,
+    CapabilityExecutionContext,
+    delegate_tool_name,
+)
 
 MAX_CHAIN_DEPTH = 3
 
@@ -27,7 +43,18 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
 
     target_key = str(arguments.get("agent_key") or "").strip()
     task = str(arguments.get("task") or "").strip()
-    if not target_key or not task:
+    # context.tool_name is the Tool the model actually invoked (set by the
+    # capability service from trusted state, never from model arguments).
+    tool_name = str(getattr(context, "tool_name", "") or "").strip()
+    via_delegate_tool = not target_key and tool_name.startswith(DELEGATE_TOOL_PREFIX)
+    if not task:
+        return {
+            "success": False,
+            "error": "task is required" if via_delegate_tool else "agent_key and task are required",
+        }
+    if not target_key and not via_delegate_tool:
+        # Generic call_business_agent (or a direct handler call without any
+        # tool context): agent_key is mandatory and the original error stays.
         return {"success": False, "error": "agent_key and task are required"}
 
     caller = await conversation_agent(context.tenant_id, context.conversation_id)
@@ -36,10 +63,28 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
     caller_agent = await load_published_agent(context.tenant_id, str(caller.get("agent_key") or ""))
     if caller_agent is None:
         return {"success": False, "error": "the calling business agent is no longer available"}
-    bound = {
-        str(item.get("key")) for item in (caller_agent.get("sub_agents") or [])
+    subs = [
+        item for item in (caller_agent.get("sub_agents") or [])
         if isinstance(item, dict) and item.get("key")
-    }
+    ]
+    bound = {str(item.get("key")) for item in subs}
+    if not target_key:
+        # agent-as-tool: derive the target from the dedicated tool name using
+        # the *calling* agent's bindings (normalised: '-' -> '_'). A tool name
+        # that matches no bound sub-agent (or a foreign/forged one) is refused.
+        target_key = next(
+            (
+                str(item["key"]) for item in subs
+                if delegate_tool_name(str(item["key"])) == tool_name
+            ),
+            "",
+        )
+        if not target_key:
+            return {
+                "success": False,
+                "error": f"tool '{tool_name}' does not match any business agent bound to this agent",
+                "available": sorted(bound),
+            }
     if target_key not in bound:
         return {
             "success": False,

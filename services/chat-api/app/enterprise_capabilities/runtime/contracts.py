@@ -7,6 +7,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .timeouts import MAX_CAPABILITY_EXECUTION_MS
 
+#: Prefix of the per-sub-agent tools generated from an agent's ``sub_agents``
+#: bindings (agent-as-tool, see ADR-0045). The generic ``call_business_agent``
+#: capability stays available for older agents that pass ``agent_key``.
+DELEGATE_TOOL_PREFIX = "delegate_to_"
+
+
+def delegate_tool_name(agent_key: str) -> str:
+    """Return the dedicated tool name for a bound business sub-agent key."""
+    return DELEGATE_TOOL_PREFIX + str(agent_key).replace("-", "_")
+
 
 class CapabilityDefinition(BaseModel):
     """Immutable enterprise capability contract compiled into a DSH Tool."""
@@ -49,6 +59,10 @@ class CapabilityExecutionContext(BaseModel):
     action_id: str
     message_id: str = ""
     model_instance_id: str = ""
+    #: Name of the Tool the model actually invoked. Lets one capability handler
+    #: (business_agent.invoke@v1) distinguish the generic ``call_business_agent``
+    #: from the per-sub-agent ``delegate_to_<key>`` tools. Never model-supplied.
+    tool_name: str = ""
     turn_context: dict[str, Any] = Field(default_factory=dict)
     cancel_event: Any = Field(default=None, exclude=True, repr=False)
     progress_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = Field(
