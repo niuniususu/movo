@@ -33,6 +33,7 @@
               {{ t('legacy.refresh') }}
             </n-button>
             <n-button secondary class="import-skill-md-btn" @click="importVisible = true">{{ t('skillMd.import') }}</n-button>
+            <n-button secondary class="import-skill-zip-btn" :loading="importingZip" @click="triggerImportZip">{{ t('skillFiles.importZip') }}</n-button>
             <n-button secondary @click="installVisible = true">{{ t('legacy.install_from_zip') }}</n-button>
             <n-button type="primary" strong @click="openCreateModal">
               <template #icon>
@@ -150,6 +151,7 @@
             <div class="empty-desc">{{ t('legacy.fill_in_basic_info_first_then_click_the_card') }}</div>
             <n-space justify="center">
               <n-button @click="importVisible = true">{{ t('skillMd.import') }}</n-button>
+              <n-button class="import-skill-zip-empty-btn" :loading="importingZip" @click="triggerImportZip">{{ t('skillFiles.importZip') }}</n-button>
               <n-button @click="installVisible = true">{{ t('legacy.install_from_zip') }}</n-button>
               <n-button type="primary" @click="openCreateModal">{{ t('legacy.create_skill') }}</n-button>
             </n-space>
@@ -159,26 +161,10 @@
     </n-card>
   </div>
 
-  <n-modal v-model:show="createVisible" preset="card" :title="t('legacy.create_skill')" style="width: min(760px, calc(100vw - 32px))">
+  <n-modal v-model:show="createVisible" preset="card" :title="t('legacy.create_skill')" style="width: min(560px, calc(100vw - 32px))">
     <n-form ref="createFormRef" :model="createForm" :rules="createRules" label-placement="left" label-width="92">
       <n-form-item :label="t('legacy.skill_name')" path="name">
-        <n-input v-model:value="createForm.name" maxlength="120" :placeholder="t('legacy.please_enter_skill_name')" />
-      </n-form-item>
-      <n-form-item :label="t('legacy.skill_description')" path="description">
-        <n-input v-model:value="createForm.description" type="textarea" :rows="3" :placeholder="t('legacy.please_enter_skill_description')" />
-      </n-form-item>
-      <n-form-item v-if="createForm.type !== 'ordinary'" :label="t('legacy.usage_scenario')" path="scenario">
-        <n-input v-model:value="createForm.scenario" type="textarea" :rows="3" :placeholder="t('legacy.example_weekly_market_report_sales_review_summary')" />
-      </n-form-item>
-      <n-form-item v-if="createForm.type === 'ordinary'" :label="t('skillOrdinary.instructionsLabel')" path="skillMarkdown">
-        <n-input
-          v-model:value="createForm.skillMarkdown"
-          class="create-skill-markdown"
-          type="textarea"
-          :autosize="{ minRows: 10, maxRows: 22 }"
-          :placeholder="t('skillOrdinary.instructionsPlaceholder')"
-        />
-        <div class="create-skill-markdown-hint">{{ t('skillOrdinary.instructionsHint') }}</div>
+        <n-input v-model:value="createForm.name" class="create-skill-name" maxlength="120" :placeholder="t('legacy.please_enter_skill_name')" />
       </n-form-item>
       <n-form-item :label="t('legacy.type')" path="type">
         <n-radio-group v-model:value="createForm.type">
@@ -189,6 +175,10 @@
           </n-space>
         </n-radio-group>
       </n-form-item>
+      <n-form-item :label="t('legacy.skill_description')" path="description">
+        <n-input v-model:value="createForm.description" class="create-skill-description" type="textarea" :rows="3" :placeholder="t('legacy.please_enter_skill_description')" />
+      </n-form-item>
+      <div v-if="createForm.type === 'ordinary'" class="create-skill-hint">{{ t('skillOrdinary.createHint') }}</div>
     </n-form>
 
     <template #footer>
@@ -199,6 +189,7 @@
     </template>
   </n-modal>
 
+  <input ref="importZipInputRef" class="import-skill-zip-input" type="file" accept=".zip,application/zip" @change="handleImportZipChange" />
   <SkillZipInstaller ref="zipInstallerRef" v-model:show="installVisible" @installed="loadRows" />
   <SkillPreparationDrawer v-model:show="preparationRecordsVisible" :skill-id="preparationSkillId" :skill-name="preparationSkillName" />
 
@@ -297,7 +288,7 @@ import { useRouter } from 'vue-router';
 import { useMessage, type FormInst, type FormRules } from 'naive-ui';
 import { t } from '@/composables/i18n';
 import { formatAdminDateTime, parseAdminDate } from '@/composables/adminTimezone';
-import { createSkill, deleteSkill, exportSkillMd, fetchSkills, retrySkillDependency, setSkillEnabled, updateSkill, type SkillItem, type SkillPayload, type SkillType } from '@/api/skills';
+import { createSkill, deleteSkill, exportSkillMd, fetchSkills, importSkillZip, retrySkillDependency, setSkillEnabled, updateSkill, type SkillItem, type SkillPayload, type SkillType } from '@/api/skills';
 import SkillEnvironmentBadge from './SkillEnvironmentBadge.vue';
 import SkillZipInstaller from './SkillZipInstaller.vue';
 import SkillPreparationDrawer from './SkillPreparationDrawer.vue';
@@ -319,6 +310,8 @@ const rows = ref<SkillItem[]>([]);
 const switchingIds = ref<Set<string>>(new Set());
 const installVisible = ref(false);
 const importVisible = ref(false);
+const importingZip = ref(false);
+const importZipInputRef = ref<HTMLInputElement | null>(null);
 const exportingIds = ref<Set<string>>(new Set());
 const preparationRecordsVisible = ref(false);
 const preparationSkillId = ref('');
@@ -406,13 +399,6 @@ const createRules = computed<FormRules>(() => ({
     { min: 1, max: 120, message: t('legacy.skill_name_length_must_be_between_1_and_120'), trigger: ['input', 'blur'] },
   ],
   type: [{ required: true, message: t('legacy.please_select_skill_type'), trigger: 'change' }],
-  ...(createForm.value.type === 'ordinary'
-    ? {
-        skillMarkdown: [
-          { required: true, whitespace: true, message: t('skillOrdinary.instructionsRequired'), trigger: ['input', 'blur'] },
-        ],
-      }
-    : {}),
 }));
 const editRules: FormRules = {
   name: [
@@ -467,6 +453,36 @@ function resetCreateForm() {
 function openCreateModal() {
   resetCreateForm();
   createVisible.value = true;
+}
+
+function triggerImportZip(): void {
+  if (importingZip.value) return;
+  importZipInputRef.value?.click();
+}
+
+async function handleImportZipChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || importingZip.value) return;
+  if (!file.name.toLowerCase().endsWith('.zip')) {
+    message.warning(t('skillFiles.zipOnly'));
+    return;
+  }
+  importingZip.value = true;
+  try {
+    const created = await importSkillZip(file);
+    message.success(t('skillFiles.importZipSuccess', { name: created?.name || file.name }));
+    if (created?.id) {
+      router.push(`/skills/${created.id}/instructions`);
+      return;
+    }
+    await loadRows();
+  } catch (error: any) {
+    message.error(t('skillFiles.importZipFailed', { reason: skillMdErrorText(error) }));
+  } finally {
+    importingZip.value = false;
+  }
 }
 
 function openEditModal(row: SkillItem) {
@@ -640,7 +656,7 @@ async function submitCreate() {
           type: 'ordinary',
           config: {},
           enabled: false,
-          skillMarkdown: form.skillMarkdown || '',
+          skillMarkdown: '',
         }
       : {
           name: form.name,
@@ -1094,15 +1110,15 @@ onBeforeUnmount(() => { if (environmentTimer) clearInterval(environmentTimer); }
   font-size: 13px;
 }
 
-.create-skill-markdown :deep(textarea) {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  font-size: 13px;
-  line-height: 1.65;
-}
-
-.create-skill-markdown-hint {
+.create-skill-hint {
   color: #7a8797;
   font-size: 12px;
+  line-height: 1.6;
+  padding: 0 0 2px 92px;
+}
+
+.import-skill-zip-input {
+  display: none;
 }
 
 @media (max-width: 1200px) {

@@ -28,6 +28,14 @@
               </template>
               {{ t('skillMd.export') }}
             </n-button>
+            <n-button class="ordinary-export-zip-btn" size="small" secondary :loading="exportingZip" @click="handleExportSkillZip">
+              <template #icon>
+                <span class="ordinary-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></svg>
+                </span>
+              </template>
+              {{ t('skillFiles.exportZip') }}
+            </n-button>
             <n-button class="ordinary-save-btn" size="small" :loading="saving" :disabled="publishing" @click="saveDraft">
               <template #icon>
                 <span class="ordinary-icon" aria-hidden="true">
@@ -121,6 +129,178 @@
             <div class="ordinary-markdown-hint">{{ t('skillOrdinary.instructionsHint') }}</div>
           </div>
         </n-card>
+
+        <n-card class="ordinary-card ordinary-files-card" :bordered="false">
+          <div class="files-head">
+            <div class="files-head-text">
+              <div class="files-title">{{ t('skillFiles.title') }}</div>
+              <div class="files-subtitle">{{ t('skillFiles.subtitle') }}</div>
+            </div>
+            <div class="files-toolbar">
+              <n-button class="ordinary-file-new-btn" size="small" secondary @click="openNewFile()">
+                <template #icon>
+                  <span class="ordinary-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M5 12h14" /><path d="M12 5v14" /></svg>
+                  </span>
+                </template>
+                {{ t('skillFiles.newFile') }}
+              </n-button>
+              <n-select
+                v-model:value="uploadDir"
+                class="ordinary-file-upload-dir"
+                size="small"
+                :options="uploadDirOptions"
+                :aria-label="t('skillFiles.uploadDir')"
+                style="width: 128px"
+              />
+              <n-button class="ordinary-file-upload-btn" size="small" secondary :loading="fileUploading" @click="triggerUpload">
+                {{ t('skillFiles.uploadFile') }}
+              </n-button>
+              <input
+                ref="fileInputRef"
+                class="ordinary-file-upload-input"
+                type="file"
+                multiple
+                accept=".md,.markdown,.txt,.json,.yaml,.yml,.csv,.py,.js,.ts,.tsx,.jsx,.sh,.html,.css,.xml,.toml,.ini,.cfg,.sql,.svg"
+                @change="handleUploadChange"
+              />
+              <n-button class="ordinary-file-refresh-btn" size="small" quaternary :loading="filesLoading" @click="reloadFiles">
+                {{ t('skillFiles.refresh') }}
+              </n-button>
+            </div>
+          </div>
+
+          <n-alert v-if="filesError" type="error" :bordered="false" class="files-alert">{{ filesError }}</n-alert>
+
+          <div class="files-layout">
+            <aside class="files-tree" data-testid="skill-files-tree">
+              <button
+                type="button"
+                class="file-node file-node-skillmd"
+                :class="{ 'file-node-active': editorMode === 'skillmd' }"
+                data-path="SKILL.md"
+                @click="selectSkillMd"
+              >
+                <span class="file-node-name">SKILL.md</span>
+                <span class="file-node-badge">{{ t('skillFiles.readonly') }}</span>
+              </button>
+              <div v-for="group in fileGroups" :key="group.key" class="file-group" :data-group="group.key">
+                <div class="file-group-title">
+                  <span class="file-group-name">{{ group.label }}</span>
+                  <span class="file-group-count">{{ group.files.length }}</span>
+                </div>
+                <div v-if="!group.files.length" class="file-group-empty">{{ t('skillFiles.groupEmpty') }}</div>
+                <div v-for="file in group.files" :key="file.path" class="file-row">
+                  <button
+                    type="button"
+                    class="file-node"
+                    :class="{ 'file-node-active': editorMode === 'file' && selectedPath === file.path }"
+                    :data-path="file.path"
+                    :title="file.path"
+                    @click="selectFile(file.path)"
+                  >
+                    <span class="file-node-name">{{ file.path.slice(group.key.length + 1) }}</span>
+                    <span class="file-node-size">{{ formatFileSize(file.size) }}</span>
+                  </button>
+                  <n-button
+                    class="ordinary-file-delete-btn"
+                    size="tiny"
+                    quaternary
+                    circle
+                    :loading="fileDeleting === file.path"
+                    :title="t('skillFiles.delete')"
+                    :aria-label="t('skillFiles.delete') + ' ' + file.path"
+                    @click.stop="askDeleteFile(file.path)"
+                  >
+                    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M6 6l1 14h10l1-14" />
+                    </svg>
+                  </n-button>
+                </div>
+              </div>
+            </aside>
+
+            <section class="files-editor" data-testid="skill-files-editor">
+              <template v-if="editorMode === 'skillmd'">
+                <div class="files-editor-head">
+                  <span class="files-editor-path">SKILL.md</span>
+                  <span class="file-node-badge">{{ t('skillFiles.readonly') }}</span>
+                </div>
+                <div class="files-editor-hint">{{ t('skillFiles.skillMdHint') }}</div>
+                <pre class="files-skillmd-preview">{{ markdown }}</pre>
+              </template>
+
+              <template v-else-if="editorMode === 'new'">
+                <div class="files-editor-head">
+                  <span class="files-editor-path">{{ t('skillFiles.newFile') }}</span>
+                </div>
+                <label class="files-field-label" for="ordinary-new-file-path">{{ t('skillFiles.pathLabel') }}</label>
+                <n-input
+                  id="ordinary-new-file-path"
+                  v-model:value="newPath"
+                  class="ordinary-file-path-input"
+                  size="small"
+                  :placeholder="t('skillFiles.pathPlaceholder')"
+                  @keydown.enter.prevent="saveNewFile"
+                />
+                <div class="files-editor-hint">{{ t('skillFiles.pathHint') }}</div>
+                <label class="files-field-label">{{ t('skillFiles.contentLabel') }}</label>
+                <n-input
+                  v-model:value="newContent"
+                  class="ordinary-file-content-input"
+                  type="textarea"
+                  :autosize="{ minRows: 10, maxRows: 24 }"
+                  :placeholder="t('skillFiles.contentPlaceholder')"
+                />
+                <div class="files-editor-actions">
+                  <n-button class="ordinary-file-save-btn" type="primary" size="small" :loading="fileSaving" @click="saveNewFile">
+                    {{ t('skillFiles.save') }}
+                  </n-button>
+                  <n-button size="small" :disabled="fileSaving" @click="cancelNewFile">{{ t('skillFiles.cancel') }}</n-button>
+                </div>
+              </template>
+
+              <template v-else-if="editorMode === 'file'">
+                <div class="files-editor-head">
+                  <span class="files-editor-path">{{ selectedPath }}</span>
+                  <span v-if="contentsLoading" class="file-node-badge">{{ t('skillFiles.loading') }}</span>
+                </div>
+                <div v-if="contentsError" class="files-editor-hint files-editor-warn">{{ contentsError }}</div>
+                <n-input
+                  v-model:value="draftContent"
+                  class="ordinary-file-content-input"
+                  type="textarea"
+                  :autosize="{ minRows: 10, maxRows: 24 }"
+                  :placeholder="t('skillFiles.contentPlaceholder')"
+                  :disabled="contentsLoading"
+                />
+                <div class="files-editor-actions">
+                  <n-button
+                    class="ordinary-file-save-btn"
+                    type="primary"
+                    size="small"
+                    :loading="fileSaving"
+                    :disabled="contentsLoading"
+                    @click="saveExistingFile"
+                  >
+                    {{ t('skillFiles.save') }}
+                  </n-button>
+                  <n-button
+                    class="ordinary-file-delete-selected-btn"
+                    size="small"
+                    secondary
+                    :loading="fileDeleting === selectedPath"
+                    @click="askDeleteFile(selectedPath)"
+                  >
+                    {{ t('skillFiles.delete') }}
+                  </n-button>
+                </div>
+              </template>
+
+              <div v-else class="files-editor-empty">{{ t('skillFiles.emptyHint') }}</div>
+            </section>
+          </div>
+        </n-card>
       </div>
 
       <n-empty v-else-if="!loading" class="ordinary-empty" :description="loadError || t('skillOrdinary.notFound')">
@@ -143,28 +323,36 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NTooltip, useMessage } from 'naive-ui';
+import { NTooltip, useDialog, useMessage } from 'naive-ui';
 import { t } from '@/composables/i18n';
 import {
+  deleteSkillFile,
   exportSkillMd,
+  exportSkillZip,
   fetchSkill,
+  listSkillFiles,
   publishSkill,
+  putSkillFile,
   setSkillEnabled,
   updateSkill,
+  type SkillFileEntry,
   type SkillItem,
   type SkillPayload,
 } from '@/api/skills';
 import SkillVersionHistoryModal from './SkillVersionHistoryModal.vue';
+import { readZipTextEntries } from './skillZipRead';
 
 const route = useRoute();
 const router = useRouter();
 const message = useMessage();
+const dialog = useDialog();
 
 const loading = ref(false);
 const loadError = ref('');
 const saving = ref(false);
 const publishing = ref(false);
 const exporting = ref(false);
+const exportingZip = ref(false);
 const switchingEnabled = ref(false);
 const versionHistoryVisible = ref(false);
 
@@ -172,6 +360,42 @@ const skill = ref<SkillItem | null>(null);
 const name = ref('');
 const description = ref('');
 const markdown = ref('');
+
+// T-0084: directory files panel (references/ scripts/ assets/).
+type FileGroupKey = 'references' | 'scripts' | 'assets';
+type FileEditorMode = 'none' | 'skillmd' | 'new' | 'file';
+const RESOURCE_PREFIXES: FileGroupKey[] = ['references', 'scripts', 'assets'];
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+
+const files = ref<SkillFileEntry[]>([]);
+const filesLoading = ref(false);
+const filesError = ref('');
+const fileContents = ref<Record<string, string>>({});
+const contentsLoaded = ref(false);
+const contentsLoading = ref(false);
+const contentsError = ref('');
+const editorMode = ref<FileEditorMode>('none');
+const selectedPath = ref('');
+const newPath = ref('references/');
+const newContent = ref('');
+const draftContent = ref('');
+const fileSaving = ref(false);
+const fileDeleting = ref('');
+const fileUploading = ref(false);
+const uploadDir = ref<FileGroupKey>('references');
+const fileInputRef = ref<HTMLInputElement | null>(null);
+
+const uploadDirOptions = [
+  { label: 'references/', value: 'references' },
+  { label: 'scripts/', value: 'scripts' },
+  { label: 'assets/', value: 'assets' },
+];
+
+const fileGroups = computed(() => RESOURCE_PREFIXES.map((key) => ({
+  key,
+  label: `${key}/`,
+  files: files.value.filter((file) => file.path.startsWith(`${key}/`)),
+})));
 
 let loadSequence = 0;
 
@@ -205,10 +429,15 @@ function errorText(error: any): string {
 }
 
 function applySkill(detail: SkillItem): void {
+  const previousId = skill.value?.id;
   skill.value = detail;
   name.value = detail.name || '';
   description.value = detail.description || '';
   markdown.value = String(detail.skillMarkdown ?? detail.config?.skillMarkdown ?? '');
+  if (previousId !== detail.id) {
+    resetFilePanel();
+    void loadFiles();
+  }
 }
 
 function goBack(): void {
@@ -233,6 +462,10 @@ async function loadDetail(): Promise<void> {
       return;
     }
     applySkill(detail);
+    // A reload (route change / rollback) may have changed the package files.
+    contentsLoaded.value = false;
+    void loadFiles();
+    if (editorMode.value === 'file' && selectedPath.value) void selectFile(selectedPath.value);
   } catch (error: any) {
     if (sequence !== loadSequence) return;
     skill.value = null;
@@ -370,6 +603,275 @@ async function handleExportSkillMd(): Promise<void> {
     message.error(t('skillMd.exportFailed', { reason: errorText(error) }));
   } finally {
     exporting.value = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// T-0084: directory files (references/ scripts/ assets/) + ZIP export
+// ---------------------------------------------------------------------------
+function isResourceFilePath(path: string): boolean {
+  if (!path || path !== path.trim() || path.includes('\\') || path.includes('..')) return false;
+  return RESOURCE_PREFIXES.some((prefix) => path.startsWith(`${prefix}/`) && path.length > prefix.length + 1);
+}
+
+function formatFileSize(size: number): string {
+  const value = Number(size) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function replaceFiles(next: SkillFileEntry[] | undefined): void {
+  if (Array.isArray(next)) files.value = next;
+}
+
+function resetFilePanel(): void {
+  files.value = [];
+  filesError.value = '';
+  fileContents.value = {};
+  contentsLoaded.value = false;
+  contentsError.value = '';
+  editorMode.value = 'none';
+  selectedPath.value = '';
+  newPath.value = 'references/';
+  newContent.value = '';
+  draftContent.value = '';
+}
+
+async function loadFiles(): Promise<void> {
+  const current = skill.value;
+  if (!current?.id) return;
+  filesLoading.value = true;
+  filesError.value = '';
+  try {
+    const list = await listSkillFiles(current.id);
+    if (skill.value?.id !== current.id) return;
+    files.value = list;
+    if (editorMode.value === 'file' && selectedPath.value && !list.some((file) => file.path === selectedPath.value)) {
+      editorMode.value = 'none';
+      selectedPath.value = '';
+    }
+  } catch (error: any) {
+    filesError.value = t('skillFiles.loadFailed', { reason: errorText(error) });
+  } finally {
+    filesLoading.value = false;
+  }
+}
+
+async function reloadFiles(): Promise<void> {
+  await loadFiles();
+}
+
+async function loadAllFileContents(force = false): Promise<void> {
+  const current = skill.value;
+  if (!current?.id) return;
+  if (contentsLoaded.value && !force) return;
+  if (contentsLoading.value) return;
+  contentsLoading.value = true;
+  contentsError.value = '';
+  try {
+    const blob = await exportSkillZip(current.id);
+    const entries = await readZipTextEntries(await blob.arrayBuffer());
+    const map: Record<string, string> = {};
+    for (const [path, content] of Object.entries(entries)) {
+      if (isResourceFilePath(path)) map[path] = content;
+    }
+    if (skill.value?.id !== current.id) return;
+    fileContents.value = map;
+    contentsLoaded.value = true;
+  } catch (error: any) {
+    contentsError.value = t('skillFiles.contentLoadFailed', { reason: errorText(error) });
+  } finally {
+    contentsLoading.value = false;
+  }
+}
+
+function selectSkillMd(): void {
+  editorMode.value = 'skillmd';
+  selectedPath.value = 'SKILL.md';
+  contentsError.value = '';
+}
+
+async function selectFile(path: string): Promise<void> {
+  editorMode.value = 'file';
+  selectedPath.value = path;
+  contentsError.value = '';
+  if (!(path in fileContents.value)) await loadAllFileContents();
+  draftContent.value = fileContents.value[path] ?? '';
+}
+
+function openNewFile(prefix?: FileGroupKey): void {
+  editorMode.value = 'new';
+  selectedPath.value = '';
+  newPath.value = prefix ? `${prefix}/` : 'references/';
+  newContent.value = '';
+  contentsError.value = '';
+}
+
+function cancelNewFile(): void {
+  editorMode.value = 'none';
+  newPath.value = 'references/';
+  newContent.value = '';
+}
+
+async function saveNewFile(): Promise<void> {
+  const current = skill.value;
+  if (!current?.id || fileSaving.value) return;
+  const path = newPath.value.trim();
+  if (!isResourceFilePath(path)) {
+    message.warning(t('skillFiles.pathInvalid'));
+    return;
+  }
+  fileSaving.value = true;
+  try {
+    const result = await putSkillFile(current.id, path, newContent.value);
+    replaceFiles(result.files);
+    fileContents.value = { ...fileContents.value, [path]: newContent.value };
+    selectedPath.value = path;
+    editorMode.value = 'file';
+    draftContent.value = newContent.value;
+    newContent.value = '';
+    contentsError.value = '';
+    message.success(t('skillFiles.saved'));
+  } catch (error: any) {
+    message.error(t('skillFiles.saveFailed', { reason: errorText(error) }));
+  } finally {
+    fileSaving.value = false;
+  }
+}
+
+async function saveExistingFile(): Promise<void> {
+  const current = skill.value;
+  const path = selectedPath.value;
+  if (!current?.id || !path || fileSaving.value) return;
+  fileSaving.value = true;
+  try {
+    const result = await putSkillFile(current.id, path, draftContent.value);
+    replaceFiles(result.files);
+    fileContents.value = { ...fileContents.value, [path]: draftContent.value };
+    message.success(t('skillFiles.saved'));
+  } catch (error: any) {
+    message.error(t('skillFiles.saveFailed', { reason: errorText(error) }));
+  } finally {
+    fileSaving.value = false;
+  }
+}
+
+function askDeleteFile(path: string): void {
+  if (!path || !skill.value?.id) return;
+  dialog.warning({
+    title: t('skillFiles.deleteTitle'),
+    content: t('skillFiles.deleteConfirm', { path }),
+    positiveText: t('skillFiles.delete'),
+    negativeText: t('skillFiles.cancel'),
+    onPositiveClick: async () => {
+      const current = skill.value;
+      if (!current?.id || fileDeleting.value) return;
+      fileDeleting.value = path;
+      try {
+        const result = await deleteSkillFile(current.id, path);
+        replaceFiles(result.files);
+        const nextContents = { ...fileContents.value };
+        delete nextContents[path];
+        fileContents.value = nextContents;
+        if (selectedPath.value === path && editorMode.value === 'file') {
+          selectedPath.value = '';
+          editorMode.value = 'none';
+        }
+        message.success(t('skillFiles.deleted'));
+      } catch (error: any) {
+        message.error(t('skillFiles.deleteFailed', { reason: errorText(error) }));
+      } finally {
+        fileDeleting.value = '';
+      }
+    },
+  });
+}
+
+function triggerUpload(): void {
+  if (fileUploading.value) return;
+  fileInputRef.value?.click();
+}
+
+function uploadFileName(raw: string): string {
+  return String(raw || '').split(/[\\/]/).pop()?.trim() || '';
+}
+
+async function handleUploadChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const picked = Array.from(input.files || []);
+  input.value = '';
+  const current = skill.value;
+  if (!current?.id || !picked.length || fileUploading.value) return;
+  fileUploading.value = true;
+  let ok = 0;
+  let failed = 0;
+  let firstError = '';
+  let lastFiles: SkillFileEntry[] | undefined;
+  let lastPath = '';
+  const uploaded: Record<string, string> = {};
+  try {
+    for (const file of picked) {
+      const base = uploadFileName(file.name);
+      const path = `${uploadDir.value}/${base}`;
+      try {
+        if (!base || !isResourceFilePath(path)) throw new Error(t('skillFiles.pathInvalid'));
+        if (file.size > MAX_FILE_BYTES) throw new Error(t('skillFiles.uploadTooLarge'));
+        const content = await file.text();
+        if (content.includes('\u0000')) throw new Error(t('skillFiles.uploadNotText'));
+        const result = await putSkillFile(current.id, path, content);
+        lastFiles = result.files;
+        lastPath = path;
+        uploaded[path] = content;
+        ok += 1;
+      } catch (error: any) {
+        failed += 1;
+        if (!firstError) firstError = errorText(error);
+      }
+    }
+    replaceFiles(lastFiles);
+    if (lastPath) {
+      fileContents.value = { ...fileContents.value, ...uploaded };
+      selectedPath.value = lastPath;
+      editorMode.value = 'file';
+      contentsError.value = '';
+      draftContent.value = uploaded[lastPath] ?? '';
+    }
+    if (failed === 0) message.success(t('skillFiles.uploadSuccess', { count: ok }));
+    else if (ok > 0) message.warning(t('skillFiles.uploadPartial', { ok, failed, reason: firstError }));
+    else message.error(t('skillFiles.uploadFailed', { reason: firstError }));
+  } finally {
+    fileUploading.value = false;
+  }
+}
+
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleExportSkillZip(): Promise<void> {
+  if (!skill.value || exportingZip.value) return;
+  exportingZip.value = true;
+  try {
+    const blob = await exportSkillZip(skill.value.id);
+    const base = String(skill.value.package?.slug || skill.value.name || skill.value.id || 'skill')
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, '-');
+    downloadBlob(`${base || 'skill'}.zip`, blob);
+    message.success(t('skillFiles.exportZipSuccess'));
+  } catch (error: any) {
+    message.error(t('skillFiles.exportZipFailed', { reason: errorText(error) }));
+  } finally {
+    exportingZip.value = false;
   }
 }
 
@@ -590,6 +1092,252 @@ watch(
   padding: 80px 0;
 }
 
+/* T-0084: directory files panel */
+.ordinary-files-card :deep(.n-card__content) {
+  gap: 14px;
+}
+
+.files-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.files-head-text {
+  min-width: 220px;
+}
+
+.files-title {
+  color: #0f1f45;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.files-subtitle {
+  margin-top: 4px;
+  color: #7a8797;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.files-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ordinary-file-upload-input {
+  display: none;
+}
+
+.files-alert {
+  margin: 0;
+}
+
+.files-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 14px;
+  min-height: 320px;
+}
+
+.files-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 520px;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid #e6ebf5;
+  border-radius: 10px;
+  background: #f8faff;
+}
+
+.file-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #26344f;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-node:hover {
+  background: #eaf0fd;
+}
+
+.file-node-active {
+  background: #e0eaff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.file-node-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-node-size {
+  flex: none;
+  color: #8a96a8;
+  font-size: 11px;
+}
+
+.file-node-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e8eef9;
+  color: #5b6b85;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.file-row .file-node {
+  flex: 1 1 auto;
+}
+
+.file-row .ordinary-file-delete-btn {
+  flex: none;
+  color: #8a96a8;
+}
+
+.file-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 6px;
+}
+
+.file-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 2px;
+  color: #5b6b85;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.file-group-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e8eef9;
+  color: #5b6b85;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.file-group-empty {
+  padding: 3px 8px 5px 18px;
+  color: #98a3b3;
+  font-size: 12px;
+}
+
+.files-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e6ebf5;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.files-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.files-editor-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #0f1f45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.files-editor-hint {
+  color: #7a8797;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.files-editor-warn {
+  color: #b45309;
+}
+
+.files-field-label {
+  color: #4a5d7c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.files-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.files-editor-empty {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  padding: 16px;
+  color: #8a96a8;
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.files-skillmd-preview {
+  max-height: 360px;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #f8faff;
+  color: #26344f;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ordinary-file-content-input :deep(textarea) {
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
 @media (max-width: 768px) {
   .ordinary-hero {
     padding: 16px;
@@ -597,6 +1345,10 @@ watch(
 
   .ordinary-card :deep(.n-card__content) {
     padding: 16px;
+  }
+
+  .files-layout {
+    grid-template-columns: 1fr;
   }
 }
 </style>

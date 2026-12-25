@@ -232,6 +232,70 @@ export async function exportSkillMd(id: string): Promise<{ content: string }> {
   return data;
 }
 
+export interface SkillFileEntry {
+  path: string;
+  size: number;
+}
+
+export interface SkillFilePutResult {
+  path: string;
+  size: number;
+  files: SkillFileEntry[];
+  packageDigest?: string;
+}
+
+export interface SkillFileDeleteResult {
+  deleted: string;
+  files: SkillFileEntry[];
+}
+
+function encodeSkillFilePath(path: string): string {
+  return String(path).split('/').map((segment) => encodeURIComponent(segment)).join('/');
+}
+
+/** List directory resource files (references/ scripts/ assets/) of an ordinary Skill. */
+export async function listSkillFiles(id: string): Promise<SkillFileEntry[]> {
+  const { data } = await apiClient.get<SkillFileEntry[]>(`/api/skills/${encodeURIComponent(id)}/files`);
+  const items = dataOf<SkillFileEntry[] | { files?: SkillFileEntry[] }>(data);
+  if (Array.isArray(items)) return items;
+  return Array.isArray(items?.files) ? items.files : [];
+}
+
+/** Create or overwrite one UTF-8 text resource file of an ordinary Skill. */
+export async function putSkillFile(id: string, path: string, content: string): Promise<SkillFilePutResult> {
+  const { data } = await apiClient.put<SkillFilePutResult>(
+    `/api/skills/${encodeURIComponent(id)}/files/${encodeSkillFilePath(path)}`,
+    { content },
+    { timeout: 60000 },
+  );
+  return data;
+}
+
+export async function deleteSkillFile(id: string, path: string): Promise<SkillFileDeleteResult> {
+  const { data } = await apiClient.delete<SkillFileDeleteResult>(
+    `/api/skills/${encodeURIComponent(id)}/files/${encodeSkillFilePath(path)}`,
+  );
+  return data;
+}
+
+/** Import a ZIP Skill package (SKILL.md + references/scripts/assets) as an ordinary draft. */
+export async function importSkillZip(file: File): Promise<SkillItem> {
+  const form = new FormData();
+  form.append('file', file);
+  const { data } = await apiClient.post<SkillItem>('/api/skills/import-skill-zip', form, {
+    headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000,
+  });
+  return dataOf<SkillItem>(data);
+}
+
+/** Export SKILL.md plus all directory resources as a ZIP blob. */
+export async function exportSkillZip(id: string): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(`/api/skills/${encodeURIComponent(id)}/export-skill-zip`, {
+    responseType: 'blob', timeout: 60000,
+  });
+  return data;
+}
+
 export async function setSkillEnabled(id: string, enabled: boolean): Promise<SkillItem> {
   const { data } = await apiClient.patch<SkillItem>(`/api/skills/${id}/enabled`, { enabled });
   return data;
