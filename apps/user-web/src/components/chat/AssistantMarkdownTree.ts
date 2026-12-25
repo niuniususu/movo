@@ -4,6 +4,8 @@ import type Token from 'markdown-it/lib/token.mjs'
 import AssistantSvgBlock from './AssistantSvgBlock.vue'
 import { installAssistantSvgBlocks } from './assistantSvgMarkdown'
 import AssistantVisualBlock from './AssistantVisualBlock.vue'
+import MovoCardBlock from '../cards/MovoCardBlock.vue'
+import { parseCardBlock } from '../cards/parseCardBlock'
 import AssistantDiagram from './charts/AssistantDiagram.vue'
 import { diagramFencePending } from './charts/diagramFence'
 import { parseVisualBlock } from './assistantVisualBlocks'
@@ -107,6 +109,10 @@ function renderTokens(tokens: Token[], props: { fileReferences: boolean; artifac
       if (language === 'movo-visual') {
         const block = parseVisualBlock(token.content, currentHeading)
         if (block) { append(h(AssistantVisualBlock, { block })); continue }
+      }
+      if (language === 'movo-card') {
+        const card = parseCardBlock(token.content)
+        if (card) { append(h(MovoCardBlock, { card })); continue }
       }
       if (language === 'mermaid' || language === 'echarts' || language === 'chart') {
         const closingLine = props.sourceLines[(token.map?.[1] || 0) - 1] || ''
