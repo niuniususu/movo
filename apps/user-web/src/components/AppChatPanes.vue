@@ -110,6 +110,7 @@ watch([sideId, retry, () => props.activeKey, () => props.userId, () => props.mai
       @send="(payload) => actions.send(pane.key, payload)"
       @stop="actions.stop(pane.key)"
       @refresh-session="actions.refreshSession(pane.sessionId || '')"
+      @select-session="actions.selectSession($event)"
       @open-skills="actions.openSkills()"
       @open-tools="actions.openTools()"
       @open-knowledge="actions.openKnowledge()"

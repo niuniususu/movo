@@ -111,6 +111,12 @@ function handleRefresh(): void {
   void props.runtime.refreshSession(id, props.userId, props.mainId, props.authToken)
     .catch((error: unknown) => emit('error', errorMessage(error, 'Failed to refresh conversation')))
 }
+
+function handleSelectSession(id: string): void {
+  if (!id || id === sessionId.value) return
+  void props.runtime.selectSession(id, props.userId, props.mainId, props.authToken, true)
+    .catch((error: unknown) => emit('error', errorMessage(error, 'Failed to open conversation')))
+}
 </script>
 
 <template>
@@ -132,6 +138,7 @@ function handleRefresh(): void {
       @send="handleSend"
       @stop="handleStop"
       @refresh-session="handleRefresh"
+      @select-session="handleSelectSession"
     />
   </div>
 </template>

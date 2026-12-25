@@ -143,6 +143,7 @@ const emit = defineEmits<{
   (e: 'send', payload: { text: string; images: File[]; documents: PendingDocument[]; knowledgeQaEnabled: boolean; knowledgeReferences?: KnowledgeReference[]; selectedSkillId?: string; modelId?: string; onReasoningSession?: (id: string) => void; reasoningLevel?: string; onRejected?: () => void }): void
   (e: 'stop'): void
   (e: 'refresh-session'): void
+  (e: 'select-session', id: string): void
   (e: 'approval-decided'): void
   (e: 'choose-code-workspace'): void
   (e: 'start-local-code-task'): void
@@ -418,13 +419,21 @@ useChatWindowLifecycle({
     <div 
       class="chat-file-main relative flex h-full min-w-0 flex-1 flex-col"
     >
-    <!-- Agent-bound interaction pages: persistent manual entry + auto-opened right-hand drawer -->
+    <!-- Conversation tools: agent interaction pages + standard 产出物 / 对话历史 entries -->
     <InteractionDrawerHost
-      :messages="messages"
+      :key="props.sessionId || 'new'"
+      :messages="displayMessages"
       :session-id="props.sessionId"
       :agent-key="props.agentKey"
       :auth-token="props.authToken"
+      :user-id="props.userId"
+      :main-id="props.mainId"
       @send-interaction="text => emit('send', { text, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
+      @artifact-open="(artifact, message, index) => onArtifactOpen(artifact, message, index)"
+      @artifact-download="artifact => onArtifactDownload(artifact)"
+      @image-preview="(src, alt) => openImagePreview(src, alt)"
+      @select-session="id => emit('select-session', id)"
+      @jump-turn="index => scrollToTurn(index)"
     />
     <!-- T8: transient concurrent-send notice, in-flow at the top of the
          conversation (never covering messages, never a thread row). The store

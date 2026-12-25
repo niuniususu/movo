@@ -493,6 +493,7 @@ const chatPaneActions = {
   send: handlePaneSend,
   stop: handlePaneStop,
   refreshSession: refreshOpenSession,
+  selectSession: (id) => selectSession(id),
   openSkills: openSkillsPage,
   openTools: openToolsPage,
   openKnowledge: openKnowledgePage,

@@ -4,7 +4,10 @@ import type { KnowledgeReference } from '../../api/knowledgeReferences'
 import AnsweredQuestionMessage from './AnsweredQuestionMessage.vue'
 import UserMessageActions from './UserMessageActions.vue'
 import UserMessageAuthor from './UserMessageAuthor.vue'
+import { computed } from 'vue'
 import CollapsibleUserText from './CollapsibleUserText.vue'
+import InteractionSubmission from '../interaction/InteractionSubmission.vue'
+import { parseInteractionSubmission } from '../interaction/interactionSubmission'
 import type { QuestionAnswerEntry } from './questionAnswerHistory'
 import type { DocumentInfo } from './types'
 import { getDisplayDocuments } from './documentArtifacts'
@@ -23,7 +26,7 @@ type UserMessage = {
   documents?: DocumentInfo[]
   created_at?: string
 }
-defineProps<{
+const props = defineProps<{
   message: UserMessage
   shared: boolean
   own: boolean
@@ -38,6 +41,10 @@ const emit = defineEmits<{
   (e: 'document-preview', document: DocumentInfo): void
   (e: 'schedule', payload: { prompt: string; sessionId?: string }): void
 }>()
+// A drawer form submission is a machine-shaped contract (`[交互页提交] {json}`)
+// that the agent must receive verbatim; render it as a readable card instead
+// of a blue chat bubble full of raw JSON.
+const submission = computed(() => (props.message.question_answer ? null : parseInteractionSubmission(props.message.content)))
 function getDocPresentation(doc: DocumentInfo) {
   return resolveArtifactPresentation({ ...doc, kind: doc.type })
 }
@@ -61,7 +68,8 @@ function normalizeUserContent(content: string): string {
     :avatar-url="avatarUrl"
   />
   <div v-else-if="authorLabel" class="mb-1 px-1 text-xs font-medium text-slate-500">{{ authorLabel }}</div>
-  <div class="rounded-2xl rounded-br-sm bg-blue-50 p-4 shadow-sm">
+  <InteractionSubmission v-if="submission" :payload="submission" />
+  <div v-else class="rounded-2xl rounded-br-sm bg-blue-50 p-4 shadow-sm">
     <div v-if="message.trigger_source === 'scheduled'" class="mb-2 inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2 py-1 text-xs font-medium text-blue-700">
       <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
       {{ t('scheduled.autoSent') }}

@@ -8,6 +8,7 @@ export interface AppChatPaneActions {
   send(key: string, payload: PaneSendPayload): unknown
   stop(key: string): unknown
   refreshSession(sessionId: string): unknown
+  selectSession(sessionId: string): unknown
   openSkills(): unknown
   openTools(): unknown
   openKnowledge(): unknown

@@ -11,6 +11,7 @@
 import { computed, onUnmounted, reactive, watch } from 'vue'
 import { registerJob, streamJobEvents, type JobDirective, type JobState } from '../../api/interactionPages'
 import { readUiDirective } from './movoUi'
+import { rememberJobResult } from './jobResults'
 
 const props = defineProps<{
   store: { state: { order: string[]; items: Record<string, any> } }
@@ -59,6 +60,7 @@ async function start(job: JobDirective): Promise<void> {
         onState: (state) => {
           const previous = states[job.jobId] || { jobId: job.jobId, status: 'queued', percent: 0 }
           states[job.jobId] = { ...previous, ...state, jobId: job.jobId }
+          rememberJobResult(job.jobId, job.title || '生成结果', states[job.jobId])
         },
       })
       const status = states[job.jobId]?.status

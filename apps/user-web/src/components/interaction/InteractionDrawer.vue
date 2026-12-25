@@ -11,11 +11,66 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
-  (e: 'submit', payload: { pageId: string; action: string; values: Record<string, any> }): void
+  (e: 'submit', payload: { pageId: string; action: string; values: Record<string, any>; labels: Record<string, string>; optionKeys: string[] }): void
 }>()
 
 const frame = ref<HTMLIFrameElement | null>(null)
 let frameLoaded = false
+
+function cleanLabel(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim()
+}
+
+function selectorValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+/**
+ * Best-effort human labels for the submitted values, read from the page's own
+ * DOM: the `<label for>` of the element bound with `data-bind`, or the label
+ * card around the checked radio/select control. Pages may also send an
+ * explicit `labels` map with `movo:form-submit`; it wins over this fallback.
+ */
+function collectLabels(values: Record<string, any>): { labels: Record<string, string>; optionKeys: string[] } {
+  const out: Record<string, string> = {}
+  const optionKeys: string[] = []
+  let doc: Document | null = null
+  try { doc = frame.value?.contentDocument || null } catch { doc = null }
+  for (const key of Object.keys(values)) {
+    let label = ''
+    if (doc) {
+      try {
+        const bound = doc.querySelector(`[data-bind="${selectorValue(key)}"]`) as HTMLElement | null
+        if (bound) {
+          const id = bound.getAttribute('id') || ''
+          if (id) label = cleanLabel(doc.querySelector(`label[for="${selectorValue(id)}"]`)?.textContent)
+          if (!label) {
+            const host = bound.closest('label')
+            label = cleanLabel(host?.querySelector('.name, .label, strong, h3, h4')?.textContent || host?.textContent)
+          }
+          if (!label) label = cleanLabel(bound.getAttribute('aria-label') || bound.getAttribute('placeholder'))
+        }
+        if (!label) {
+          const names = [key]
+          if (key.endsWith('Id') && key.length > 2) names.push(key.slice(0, -2))
+          let control: HTMLElement | null = null
+          for (const name of names) {
+            control = (doc.querySelector(`input[name="${selectorValue(name)}"]:checked`)
+              || doc.querySelector(`select[name="${selectorValue(name)}"]`)) as HTMLElement | null
+            if (control) break
+          }
+          if (control) {
+            const host = control.closest('label')
+            label = cleanLabel(host?.querySelector('.t-name, .name, .label, strong, h3, h4')?.textContent || host?.textContent)
+            if (label) optionKeys.push(key)
+          }
+        }
+      } catch { label = '' }
+    }
+    out[key] = (label || key).slice(0, 60)
+  }
+  return { labels: out, optionKeys }
+}
 
 function postInit(): void {
   const win = frame.value?.contentWindow
@@ -42,7 +97,10 @@ function onMessage(event: MessageEvent): void {
   if (msg.type === 'movo:form-submit') {
     if (String(msg.pageId || '') !== props.page.id) return
     const values = msg.values && typeof msg.values === 'object' ? msg.values : {}
-    emit('submit', { pageId: props.page.id, action: String(msg.action || 'submit'), values })
+    const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
+    const derived = collectLabels(values)
+    const labels = { ...derived.labels, ...pageLabels }
+    emit('submit', { pageId: props.page.id, action: String(msg.action || 'submit'), values, labels, optionKeys: derived.optionKeys })
   }
 }
 

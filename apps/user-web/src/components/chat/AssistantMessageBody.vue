@@ -5,7 +5,6 @@ import ExecutionViewV3 from '../../features/execution-v3/components/ExecutionVie
 import ArtifactList from '../execution/ArtifactList.vue'
 import AssistantMarkdown from './AssistantMarkdown.vue'
 import AssistantMessageActions from './AssistantMessageActions.vue'
-import ToolCallTrace from './trace/ToolCallTrace.vue'
 import A2uiBlock from '../a2ui/A2uiBlock.vue'
 import { extractA2uiPayloads } from '../a2ui/extract'
 import JobCards from '../interaction/JobCards.vue'
@@ -76,7 +75,6 @@ const artifactPaths = computed(() => {
       @resolve-permission="(requestId, decision) => emit('resolve-permission', requestId, decision)"
     />
   </div>
-  <ToolCallTrace :store="store" :live="live" :locale="locale" />
   <A2uiBlock
     v-if="a2uiPayloads.length"
     :payloads="a2uiPayloads"
