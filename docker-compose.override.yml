@@ -1,0 +1,27 @@
+# Local overlay images — built from the repo by deploy/local-overlay/build.ps1.
+#
+# `docker compose` automatically merges this file with docker-compose.yml.
+# It switches the backend services from the ACR `latest` images to the locally
+# built `<prefix>-<service>:local` overlay images (ACR latest + the fork's
+# source delta). Everything else keeps using the ACR images from .env.
+#
+# See deploy/local-overlay/README.md for how the images are built and verified.
+#
+# To go back to the stock ACR images: `docker compose -f docker-compose.yml up -d`.
+services:
+  chat-api:
+    image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-chat-api:${MOVO_LOCAL_TAG:-local}
+  admin-api:
+    image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-admin-api:${MOVO_LOCAL_TAG:-local}
+  dsh-runtime-host:
+    image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-dsh-runtime-host:${MOVO_LOCAL_TAG:-local}
+
+  # Sandbox/plugin runtimes spawned by these services use the runtime-host
+  # image too. Point them at the same local overlay image so sandboxed turns
+  # see the fork's runtime changes (businessInstructions system prompt section).
+  sandbox-manager:
+    environment:
+      MOVO_SANDBOX_RUNTIME_IMAGE: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-dsh-runtime-host:${MOVO_LOCAL_TAG:-local}
+  deployment-observer:
+    environment:
+      MOVO_SANDBOX_RUNTIME_IMAGE: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-dsh-runtime-host:${MOVO_LOCAL_TAG:-local}
