@@ -22,3 +22,12 @@ WORKDIR /app
 # Container layout: app package lives at /app/app (WORKDIR /app, PYTHONPATH=/app).
 # COPY merges the staged delta files into the existing package directory.
 COPY app/ /app/app/
+
+# Persistent Job Hub fan-out (Mongo stays authoritative when Redis is down).
+# The overlay base image only gets app/ copied, so pip install explicitly here.
+# The base image ships python without pip (and without ensurepip's bundled
+# wheels), so bootstrap pip with the official get-pip script first.
+RUN curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py \
+    && python /tmp/get-pip.py --no-cache-dir --quiet \
+    && rm -f /tmp/get-pip.py \
+    && python -m pip install --no-cache-dir --disable-pip-version-check redis==5.0.8

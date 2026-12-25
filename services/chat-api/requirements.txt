@@ -66,3 +66,4 @@ xlrd>=2.0.1
 markdown-it-py>=4.0.0
 dashscope>=1.15.0
 pdfplumber==0.11.9
+redis==5.0.8

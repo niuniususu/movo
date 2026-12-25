@@ -206,6 +206,7 @@ services:
       OPENAI_API_KEY: ""
       MONGODB_URI: mongodb://mongo:27017
       MONGODB_DB: gragentic
+      MOVO_REDIS_URL: redis://redis:6379/0
       ALLOWED_ORIGINS: http://localhost:${MOVO_PORT:-${ASKAI_PORT:-3000}}
       STORAGE_BACKEND: local
       LOCAL_STORAGE_PATH: /app/storage

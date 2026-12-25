@@ -1,24 +1,22 @@
-"""Agent-bound interaction pages + in-process job progress hub (base version).
+"""Agent-bound interaction pages + persistent Job Hub / job artifacts router.
 
 Interaction pages are self-contained HTML documents bound to a published
 business agent (``business_agents.pages`` -> frozen into the version snapshot).
 The chat UI loads a page into the right-hand drawer, fills its placeholders
-from a tool result and posts the user's submission back into the conversation
-as a normal user message.
+from the server-side interaction record and posts the user's submission back
+into the conversation as a normal user message.
 
-Job progress hub: the target application registers a render job (jobId +
-job-scoped push token) and pushes progress/result updates.  The browser
-subscribes through SSE and updates the same progress card in place.  This is
-an in-process MVP: state is not persisted and is not shared across replicas.
+Job Hub (persistent): the authoritative state lives in Mongo ``movo_jobs``;
+Redis pub/sub (``movo:job:<jobId>``) fans ``JobState`` snapshots out to SSE
+subscribers, with a ~1.5s Mongo re-read as the fallback (also the only source
+when Redis is unavailable).  Job result images are persisted as conversation
+artifacts (``movo_job_artifacts`` + local object storage).  Push tokens are
+only stored as sha256 hashes and are never returned to the browser.
 """
-
 from __future__ import annotations
 
-import asyncio
-import hmac
-import json
+import logging
 import re
-import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -27,20 +25,35 @@ from fastapi.responses import StreamingResponse
 from app.api.principal import ApiPrincipal, require_api_principal
 from app.business_agents import conversation_agent, load_published_agent
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["interaction-pages"])
 
 PAGE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
-MAX_PUSH_TOKEN = 256
-MAX_JOB_TEXT = 2000
-MAX_IMAGE_URL = 4_000_000  # data: URIs for MOCK previews
+MIN_TTL_SECONDS = 5
+MAX_TTL_SECONDS = 86400
 
 
 def _page_meta(page: dict[str, Any]) -> dict[str, Any]:
-    return {
+    meta: dict[str, Any] = {
         "id": str(page.get("id") or ""),
         "title": str(page.get("title") or ""),
         "description": str(page.get("description") or ""),
     }
+    schema = page.get("schema")
+    if isinstance(schema, dict):
+        meta["schema"] = schema
+    ttl = page.get("ttlSeconds")
+    if isinstance(ttl, int) and not isinstance(ttl, bool) and MIN_TTL_SECONDS <= ttl <= MAX_TTL_SECONDS:
+        meta["ttlSeconds"] = ttl
+    return meta
+
+
+def _flows_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
+    flows = agent.get("flows")
+    if not isinstance(flows, list):
+        return []
+    return [flow for flow in flows if isinstance(flow, dict)]
 
 
 async def _resolve_agent(principal: ApiPrincipal, session_id: str, agent_key: str) -> dict[str, Any] | None:
@@ -69,9 +82,13 @@ async def list_interaction_pages(
 ) -> dict[str, Any]:
     agent = await _resolve_agent(principal, sessionId.strip(), agentKey)
     if not agent:
-        return {"pages": [], "agentKey": ""}
+        return {"pages": [], "agentKey": "", "flows": []}
     pages = [_page_meta(p) for p in (agent.get("pages") or []) if isinstance(p, dict) and p.get("id")]
-    return {"agentKey": str(agent.get("key") or ""), "pages": pages}
+    return {
+        "agentKey": str(agent.get("key") or ""),
+        "pages": pages,
+        "flows": _flows_of(agent),
+    }
 
 
 @router.get("/interaction-pages/{page_id}")
@@ -82,52 +99,47 @@ async def get_interaction_page(
     principal: ApiPrincipal = Depends(require_api_principal),
 ) -> dict[str, Any]:
     if not PAGE_ID_RE.match(page_id):
-        raise HTTPException(status_code=404, detail="interaction_page_not_found")
+        raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
     agent = await _resolve_agent(principal, sessionId.strip(), agentKey)
     if not agent:
-        raise HTTPException(status_code=404, detail="interaction_page_not_found")
+        raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
     page = next((p for p in (agent.get("pages") or []) if isinstance(p, dict) and str(p.get("id") or "") == page_id), None)
     if page is None:
-        raise HTTPException(status_code=404, detail="interaction_page_not_found")
-    return {"page": {**_page_meta(page), "html": str(page.get("html") or "")},
-            "agentKey": str(agent.get("key") or ""),
-            "version": int(agent.get("published_version") or 0)}
+        raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
+    return {
+        "page": {**_page_meta(page), "html": str(page.get("html") or "")},
+        "agentKey": str(agent.get("key") or ""),
+        "version": int(agent.get("published_version") or 0),
+        "flows": _flows_of(agent),
+    }
 
 
 # --------------------------------------------------------------------------
-# Job progress hub (in-process MVP)
+# Job Hub (persistent: Mongo authoritative + Redis pub/sub fan-out)
 # --------------------------------------------------------------------------
 
-class _JobEntry:
-    __slots__ = ("main_id", "user_id", "session_id", "push_token", "state", "seq", "subscribers", "closed")
-
-    def __init__(self, main_id: str, user_id: str, session_id: str, push_token: str) -> None:
-        self.main_id = main_id
-        self.user_id = user_id
-        self.session_id = session_id
-        self.push_token = push_token
-        self.seq = 0
-        self.closed = False
-        self.subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
-        self.state: dict[str, Any] = {
-            "jobId": "", "status": "queued", "percent": 0, "stage": "", "title": "",
-            "imageUrl": None, "detail": None, "seq": 0, "updatedAt": int(time.time() * 1000),
-        }
+def _http_error(exc: Any) -> HTTPException:
+    return HTTPException(
+        status_code=int(getattr(exc, "status_code", 400) or 400),
+        detail={
+            "code": str(getattr(exc, "code", "job_error") or "job_error"),
+            "message": str(getattr(exc, "message", "") or getattr(exc, "code", "job error")),
+        },
+    )
 
 
-_jobs: dict[str, _JobEntry] = {}
+def _job_hub():
+    # Lazy import: keeps this router importable even while the movo_ui package
+    # (owned by the interactions workstream) is still being assembled.
+    from app.movo_ui import jobs as job_hub
+
+    return job_hub
 
 
-def _broadcast(entry: _JobEntry) -> None:
-    payload = json.loads(json.dumps(entry.state))
-    for queue in list(entry.subscribers):
-        try:
-            queue.put_nowait(payload)
-        except asyncio.QueueFull:  # pragma: no cover
-            pass
+def _artifact_hub():
+    from app.movo_ui import artifacts as artifact_hub
 
-
-TERMINAL_STATUSES = {"done", "failed", "cancelled"}
+    return artifact_hub
 
 
 @router.post("/jobs/{job_id}/register")
@@ -136,102 +148,40 @@ async def register_job(
     payload: dict[str, Any],
     principal: ApiPrincipal = Depends(require_api_principal),
 ) -> dict[str, Any]:
-    """Bind a target-application job to this user/session with a job-scoped push token."""
-    if not re.match(r"^[A-Za-z0-9_.:-]{4,128}$", job_id):
-        raise HTTPException(status_code=400, detail="invalid_job_id")
-    push_token = str(payload.get("pushToken") or "").strip()
-    if not push_token or len(push_token) > MAX_PUSH_TOKEN:
-        raise HTTPException(status_code=400, detail="invalid_push_token")
-    session_id = str(payload.get("sessionId") or "").strip()[:128]
-    existing = _jobs.get(job_id)
-    if existing is not None and (existing.main_id != principal.main_id or existing.user_id != principal.user_id):
-        raise HTTPException(status_code=409, detail="job_id_conflict")
-    entry = existing or _JobEntry(principal.main_id, principal.user_id, session_id, push_token)
-    if existing is None:
-        _jobs[job_id] = entry
-    entry.state["jobId"] = job_id
-    _broadcast(entry)
-    return {"ok": True, "jobId": job_id}
-
-
-def _validate_progress(payload: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    status = str(payload.get("status") or "").strip()
-    if status:
-        if status not in {"queued", "running", "rendering", "done", "failed", "cancelled"}:
-            raise HTTPException(status_code=400, detail="invalid_job_status")
-        out["status"] = status
-    for name in ("stage", "title", "detail"):
-        value = payload.get(name)
-        if value is not None:
-            text = str(value)
-            if len(text) > MAX_JOB_TEXT:
-                raise HTTPException(status_code=400, detail=f"{name}_too_long")
-            out[name] = text
-    percent = payload.get("percent")
-    if percent is not None:
-        try:
-            number = float(percent)
-        except (TypeError, ValueError):
-            raise HTTPException(status_code=400, detail="invalid_percent")
-        out["percent"] = max(0.0, min(100.0, number))
-    image = payload.get("imageUrl")
-    if image is not None:
-        text = str(image)
-        if len(text) > MAX_IMAGE_URL:
-            raise HTTPException(status_code=400, detail="imageUrl_too_long")
-        if not (text.startswith("data:image/") or text.startswith("https://") or text.startswith("http://")):
-            raise HTTPException(status_code=400, detail="invalid_imageUrl")
-        out["imageUrl"] = text
-    return out
+    """Legacy (v1) browser registration; new flows register server-side from the directive."""
+    job_hub = _job_hub()
+    try:
+        return await job_hub.register_job_legacy(
+            principal.main_id, principal.user_id, job_id, payload if isinstance(payload, dict) else {}
+        )
+    except job_hub.JobError as exc:
+        raise _http_error(exc)
 
 
 @router.post("/jobs/{job_id}/progress")
 async def push_job_progress(
     job_id: str,
     payload: dict[str, Any],
-    x_movo_job_token: str = Header(default=""),
+    x_movo_job_token: str = Header(default="", alias="x-movo-job-token"),
 ) -> dict[str, Any]:
-    """Target applications push progress/result updates for a registered job."""
-    entry = _jobs.get(job_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="job_not_registered")
-    if not x_movo_job_token or not hmac.compare_digest(x_movo_job_token, entry.push_token):
-        raise HTTPException(status_code=403, detail="job_token_invalid")
-    update = _validate_progress(payload)
-    entry.state.update(update)
-    if "status" not in update:
-        if entry.state.get("percent", 0) >= 100:
-            entry.state["status"] = "done"
-        elif entry.state.get("status") in {"queued", ""}:
-            entry.state["status"] = "running"
-    entry.seq += 1
-    entry.state["seq"] = entry.seq
-    entry.state["updatedAt"] = int(time.time() * 1000)
-    if entry.state["status"] in TERMINAL_STATUSES:
-        entry.closed = True
-    _broadcast(entry)
-    return {"ok": True, "jobId": job_id, "seq": entry.seq}
-
-
-async def _job_events(job_id: str, entry: _JobEntry):
-    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
-    entry.subscribers.add(queue)
+    """Target applications push progress/result updates (token checked against the stored hash)."""
+    job_hub = _job_hub()
     try:
-        yield f"event: state\ndata: {json.dumps(entry.state, ensure_ascii=False)}\n\n"
-        if entry.closed:
-            return
-        while True:
-            try:
-                state = await asyncio.wait_for(queue.get(), timeout=15.0)
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
-                continue
-            yield f"event: state\ndata: {json.dumps(state, ensure_ascii=False)}\n\n"
-            if state.get("status") in TERMINAL_STATUSES:
-                return
-    finally:
-        entry.subscribers.discard(queue)
+        return await job_hub.apply_job_progress(job_id, x_movo_job_token, payload)
+    except job_hub.JobError as exc:
+        raise _http_error(exc)
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(
+    job_id: str,
+    principal: ApiPrincipal = Depends(require_api_principal),
+) -> dict[str, Any]:
+    job_hub = _job_hub()
+    doc = await job_hub.get_job_doc(job_id)
+    if doc is None or not job_hub.job_visible(doc, principal):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "job not found"})
+    return {"job": await job_hub.job_state_from_doc(doc)}
 
 
 @router.get("/jobs/{job_id}/events")
@@ -239,13 +189,44 @@ async def job_events(
     job_id: str,
     principal: ApiPrincipal = Depends(require_api_principal),
 ) -> StreamingResponse:
-    entry = _jobs.get(job_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="job_not_found")
-    if entry.main_id != principal.main_id or (principal.kind == "end_user" and entry.user_id != principal.user_id):
-        raise HTTPException(status_code=404, detail="job_not_found")
+    job_hub = _job_hub()
+    doc = await job_hub.get_job_doc(job_id)
+    if doc is None or not job_hub.job_visible(doc, principal):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "job not found"})
+    initial_state = await job_hub.job_state_from_doc(doc)
     return StreamingResponse(
-        _job_events(job_id, entry),
+        job_hub.job_event_stream(job_id, initial_state),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
     )
+
+
+# --------------------------------------------------------------------------
+# Job artifacts (durable conversation outputs)
+# --------------------------------------------------------------------------
+
+@router.get("/job-artifacts")
+async def list_job_artifacts(
+    sessionId: str = Query(default=""),
+    limit: int = Query(default=100, ge=1, le=200),
+    principal: ApiPrincipal = Depends(require_api_principal),
+) -> dict[str, Any]:
+    artifact_hub = _artifact_hub()
+    user_id = principal.user_id if principal.kind == "end_user" else None
+    items = await artifact_hub.list_artifacts(
+        principal.main_id, sessionId.strip(), user_id=user_id, limit=limit
+    )
+    return {"items": items}
+
+
+@router.get("/job-artifacts/{artifact_id}")
+async def get_job_artifact(
+    artifact_id: str,
+    principal: ApiPrincipal = Depends(require_api_principal),
+) -> dict[str, Any]:
+    artifact_hub = _artifact_hub()
+    user_id = principal.user_id if principal.kind == "end_user" else None
+    doc = await artifact_hub.get_artifact_doc(artifact_id, principal.main_id, user_id=user_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail={"code": "artifact_not_found", "message": "artifact not found"})
+    return {"artifact": artifact_hub.artifact_public(doc)}
