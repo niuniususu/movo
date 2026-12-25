@@ -66,7 +66,7 @@ class RuntimeProfileResolver:
                 if skips_enterprise_approval(
                     source_type=tool.get("source_type", ""),
                     capability_ref=tool.get("capability_ref", ""),
-                ):
+                ) and not tool.get("approval_explicit"):
                     tool["approval_required"] = False
                     tool["approval_argument"] = ""
                     tool["approval_values"] = []

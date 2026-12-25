@@ -56,6 +56,7 @@ class BusinessAgentPayload(BaseModel):
     knowledgeQaEnabled: bool = False
     modelInstanceId: str = Field(default="", max_length=128)
     toolAllowlist: list[str] = Field(default_factory=list, max_length=200)
+    toolApproval: list[str] = Field(default_factory=list, max_length=200)
     pluginIds: list[str] = Field(default_factory=list, max_length=50)
     subAgents: list[SubAgentBinding] = Field(default_factory=list, max_length=20)
     cards: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
@@ -75,6 +76,7 @@ class BusinessAgentPatch(BaseModel):
     knowledgeQaEnabled: bool | None = None
     modelInstanceId: str | None = Field(default=None, max_length=128)
     toolAllowlist: list[str] | None = Field(default=None, max_length=200)
+    toolApproval: list[str] | None = Field(default=None, max_length=200)
     pluginIds: list[str] | None = Field(default=None, max_length=50)
     subAgents: list[SubAgentBinding] | None = Field(default=None, max_length=20)
     cards: list[dict[str, Any]] | None = Field(default=None, max_length=50)
@@ -101,6 +103,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "knowledgeQaEnabled": bool(doc.get("knowledge_qa_enabled")),
         "modelInstanceId": doc.get("model_instance_id", ""),
         "toolAllowlist": list(doc.get("tool_allowlist") or []),
+        "toolApproval": list(doc.get("tool_approval") or []),
         "pluginIds": list(doc.get("plugin_ids") or []),
         "subAgents": list(doc.get("sub_agents") or []),
         "cards": list(doc.get("cards") or []),
@@ -131,6 +134,7 @@ def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
         "knowledge_qa_enabled": bool(payload.knowledgeQaEnabled),
         "model_instance_id": payload.modelInstanceId.strip(),
         "tool_allowlist": list(dict.fromkeys(t.strip() for t in payload.toolAllowlist if t.strip())),
+        "tool_approval": list(dict.fromkeys(t.strip() for t in payload.toolApproval if t.strip())),
         "sub_agents": [
             {"key": item.key.strip(), "description": item.description.strip()}
             for item in payload.subAgents
@@ -303,6 +307,7 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         "instructions": "instructions", "skillIds": "skill_ids", "defaultSkillId": "default_skill_id",
         "knowledgeBaseIds": "knowledge_base_ids", "knowledgeQaEnabled": "knowledge_qa_enabled",
         "modelInstanceId": "model_instance_id", "toolAllowlist": "tool_allowlist",
+        "toolApproval": "tool_approval",
         "pluginIds": "plugin_ids",
         "subAgents": "sub_agents", "cards": "cards", "entry": "entry",
         "reasoningLevel": "reasoning_level",
@@ -318,6 +323,8 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         elif field in {"skillIds", "knowledgeBaseIds"}:
             value = list(dict.fromkeys(value or []))
         elif field == "toolAllowlist":
+            value = list(dict.fromkeys(str(x).strip() for x in (value or []) if str(x).strip()))
+        elif field == "toolApproval":
             value = list(dict.fromkeys(str(x).strip() for x in (value or []) if str(x).strip()))
         elif field == "pluginIds":
             value = plugin_ids

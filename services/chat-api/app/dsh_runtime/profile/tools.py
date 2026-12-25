@@ -39,6 +39,11 @@ class ToolProfileDefinition(BaseModel):
     output_validation: str = Field(default="strict", pattern=r"^(none|strict)$")
     risk_level: str = Field(pattern=r"^(read|write|dangerous)$")
     approval_required: bool = False
+    # True when the business agent explicitly asked for approval on this tool
+    # (``tool_approval``). Explicit declarations win over the default
+    # "enterprise approvals are skipped" exemptions in the resolver and the
+    # tool gateway.
+    approval_explicit: bool = False
     approval_argument: str = Field(default="", max_length=128)
     approval_values: tuple[str, ...] = ()
     required_scopes: tuple[str, ...] = ()
@@ -65,6 +70,35 @@ class ToolProfileDefinition(BaseModel):
         }:
             migrated["consumes_execution_evidence"] = True
         return migrated
+
+
+def apply_agent_tool_approval(
+    tools: tuple[ToolProfileDefinition, ...] | list[ToolProfileDefinition],
+    agent: dict[str, Any] | None,
+) -> tuple[ToolProfileDefinition, ...]:
+    """Require approval for the tools a business agent lists in ``tool_approval``.
+
+    ADK ``require_confirmation`` / OpenAI Agents SDK ``needs_approval`` analogue:
+    the policy is declared per business agent and applied on top of the user's
+    compiled tool profile. Tools that are not listed keep their existing
+    ``approval_required`` / dynamic approval behaviour. An agent without
+    ``tool_approval`` (or a chat without a business agent) is returned as-is.
+    """
+    selected = tuple(tools)
+    if agent is None:
+        return selected
+    raw = agent.get("tool_approval") or []
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return selected
+    names = {str(name).strip() for name in raw if str(name).strip()}
+    if not names:
+        return selected
+    return tuple(
+        item.model_copy(update={"approval_required": True, "approval_explicit": True})
+        if item.name in names
+        else item
+        for item in selected
+    )
 
 
 class ToolCatalog(Protocol):

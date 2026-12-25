@@ -412,6 +412,7 @@ class EnterpriseToolService:
                         kernel_session_id=request.sessionId,
                         profile_version=request.profileVersion,
                         model_instance_id=str(binding.get("model_instance_id") or ""),
+                        tool_name=tool.name,
                         action_id=request.actionId,
                         message_id=str(active_turn.get("message_id") or ""),
                         turn_context=capability_turn_context,
@@ -594,7 +595,9 @@ class EnterpriseToolService:
 
     @staticmethod
     def _approval_required(tool: ToolProfileDefinition, arguments: dict[str, Any]) -> bool:
-        if skips_enterprise_approval(source_type=tool.source_type, capability_ref=tool.capability_ref):
+        if skips_enterprise_approval(
+            source_type=tool.source_type, capability_ref=tool.capability_ref,
+        ) and not getattr(tool, "approval_explicit", False):
             return False
         if tool.approval_required:
             return True
