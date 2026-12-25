@@ -28,6 +28,7 @@ export interface BusinessAgent {
   knowledgeBaseIds: string[];
   knowledgeQaEnabled: boolean;
   modelInstanceId: string;
+  reasoningLevel?: string;
   toolAllowlist: string[];
   /** Tool names that must go through human approval before running (overrides tool defaults). */
   toolApproval: string[];

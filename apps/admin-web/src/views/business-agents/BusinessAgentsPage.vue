@@ -24,7 +24,7 @@
           :row-key="rowKey"
           :bordered="false"
           size="small"
-          :scroll-x="1040"
+          :scroll-x="1150"
         />
         <div v-else class="empty-shell">
           <n-empty :description="loadError ? t('businessAgents.msg.loadFailed') : t('businessAgents.empty')">
@@ -39,12 +39,7 @@
       </n-spin>
     </n-card>
 
-    <BusinessAgentFormDrawer
-      v-model:show="formVisible"
-      :agent="editingAgent"
-      :agents="rows"
-      @saved="handleSaved"
-    />
+    <BusinessAgentCreateModal v-model:show="createVisible" @created="handleCreated" />
 
     <BusinessAgentVersionsDrawer
       v-model:show="versionsVisible"
@@ -74,6 +69,7 @@
 
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   NAlert,
   NButton,
@@ -99,7 +95,7 @@ import {
 } from '@/api/business-agents';
 import { t, useLocale } from '@/composables/i18n';
 import { formatAdminDateTime } from '@/composables/adminTimezone';
-import BusinessAgentFormDrawer from './BusinessAgentFormDrawer.vue';
+import BusinessAgentCreateModal from './BusinessAgentCreateModal.vue';
 import BusinessAgentVersionsDrawer from './BusinessAgentVersionsDrawer.vue';
 
 type ConfirmKind = 'publish' | 'disable' | 'enable' | 'delete';
@@ -110,6 +106,7 @@ interface ConfirmState {
 
 const message = useMessage();
 const { locale } = useLocale();
+const router = useRouter();
 
 const loading = ref(false);
 const loadError = ref('');
@@ -117,8 +114,7 @@ const rows = ref<BusinessAgent[]>([]);
 const keyword = ref('');
 let requestSequence = 0;
 
-const formVisible = ref(false);
-const editingAgent = ref<BusinessAgent | null>(null);
+const createVisible = ref(false);
 const versionsVisible = ref(false);
 const versionsAgent = ref<BusinessAgent | null>(null);
 const pending = ref<ConfirmState | null>(null);
@@ -174,13 +170,16 @@ async function load(): Promise<void> {
 }
 
 function openCreate(): void {
-  editingAgent.value = null;
-  formVisible.value = true;
+  createVisible.value = true;
 }
 
-function openEdit(row: BusinessAgent): void {
-  editingAgent.value = row;
-  formVisible.value = true;
+function handleCreated(created: BusinessAgent): void {
+  createVisible.value = false;
+  void router.push({ name: 'BusinessAgentConfig', params: { id: created.id } });
+}
+
+function handleConfigure(row: BusinessAgent): void {
+  void router.push({ name: 'BusinessAgentConfig', params: { id: row.id } });
 }
 
 function openVersions(row: BusinessAgent): void {
@@ -190,11 +189,6 @@ function openVersions(row: BusinessAgent): void {
 
 function ask(kind: ConfirmKind, agent: BusinessAgent): void {
   pending.value = { kind, agent };
-}
-
-async function handleSaved(saved: BusinessAgent): Promise<void> {
-  await load();
-  if (versionsAgent.value && versionsAgent.value.id === saved.id) versionsAgent.value = saved;
 }
 
 async function handleVersionChanged(): Promise<void> {
@@ -264,10 +258,15 @@ async function confirmAction(): Promise<void> {
   }
 }
 
-function actionButton(label: string, type: 'default' | 'primary' | 'warning' | 'error', onClick: () => void) {
+function actionButton(
+  label: string,
+  type: 'default' | 'primary' | 'warning' | 'error',
+  onClick: () => void,
+  solid = false,
+) {
   return h(
     NButton,
-    { size: 'tiny', secondary: true, type, onClick },
+    { size: 'tiny', secondary: !solid, type, onClick },
     { default: () => label },
   );
 }
@@ -284,7 +283,7 @@ const columns = computed<DataTableColumns<BusinessAgent>>(() => {
     {
       title: t('businessAgents.col.name'),
       key: 'name',
-      minWidth: 210,
+      width: 310,
       render: (row) =>
         h('div', { class: 'agent-name-cell' }, [
           h('strong', { class: 'agent-name' }, row.name || row.key),
@@ -320,11 +319,11 @@ const columns = computed<DataTableColumns<BusinessAgent>>(() => {
     {
       title: t('businessAgents.col.actions'),
       key: 'actions',
-      width: 330,
+      width: 310,
       fixed: 'right',
       render: (row) =>
         h('div', { class: 'business-agents-actions' }, [
-          actionButton(t('businessAgents.action.edit'), 'primary', () => openEdit(row)),
+          actionButton(t('businessAgents.action.configure'), 'primary', () => handleConfigure(row), true),
           actionButton(t('businessAgents.action.versions'), 'default', () => openVersions(row)),
           actionButton(t('businessAgents.action.publish'), 'primary', () => ask('publish', row)),
           row.status === 'disabled'
@@ -410,8 +409,13 @@ onMounted(() => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  max-width: 276px;
 }
 :deep(.agent-name) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
   line-height: 1.4;
 }
@@ -421,7 +425,7 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 420px;
+  max-width: 100%;
 }
 :deep(.agent-version) {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

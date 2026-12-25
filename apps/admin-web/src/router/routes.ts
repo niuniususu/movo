@@ -93,6 +93,12 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: 'businessAgents.title', icon: BusinessAgentsIcon },
       },
       {
+        path: '/business-agents/:id',
+        name: 'BusinessAgentConfig',
+        component: () => import('@/views/business-agents/BusinessAgentConfigPage.vue'),
+        meta: { title: 'businessAgents.config.title', hideInMenu: true },
+      },
+      {
         path: '/dsh-plugins',
         name: 'DshPlugins',
         component: () => import('@/views/dsh-plugins/DshPluginsPage.vue'),
