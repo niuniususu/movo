@@ -66,6 +66,7 @@ def _safe_bool(value: Any, default: bool = True) -> bool:
 def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
     lifecycle = OrganizationSkillLifecycle()
     doc = lifecycle.display(doc)
+    config = _safe_dict(doc.get("config"))
     return {
         "id": str(doc.get("_id") or ""),
         "mainId": str(doc.get("main_id") or "default"),
@@ -73,7 +74,11 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "description": str(doc.get("description") or ""),
         "scenario": str(doc.get("scenario") or ""),
         "type": str(doc.get("type") or "writing_style"),
-        "config": _safe_dict(doc.get("config")),
+        "config": config,
+        # The editable Markdown ("业务规范") for ordinary Skills. config keeps
+        # the admin-edited source; top-level skill_markdown is what chat-api's
+        # organization Skill adapter compiles into the runtime profile.
+        "skillMarkdown": str(config.get("skillMarkdown") or doc.get("skill_markdown") or ""),
         "enabled": _safe_bool(doc.get("enabled"), True),
         "environmentStatus": doc.get("environment_status"),
         "createdAt": _time_text(doc.get("created_at")),
@@ -141,7 +146,12 @@ def _normalize_writing_style_config(*, main_id: str, name: str, description: str
     return normalized
 
 
-def _normalize_payload(payload: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
+def _normalize_payload(
+    payload: dict[str, Any],
+    *,
+    partial: bool = False,
+    require_ordinary_markdown: bool = False,
+) -> dict[str, Any]:
     patch: dict[str, Any] = {}
     if not partial or "name" in payload:
         name = str(payload.get("name") or "").strip()
@@ -161,6 +171,16 @@ def _normalize_payload(payload: dict[str, Any], *, partial: bool = False) -> dic
         patch["config"] = _safe_dict(payload.get("config"))
     if not partial or "enabled" in payload:
         patch["enabled"] = _safe_bool(payload.get("enabled"), False)
+    if patch.get("type") == "ordinary":
+        # ordinary 技能的业务规范正文：config.skillMarkdown 是后台可编辑来源，
+        # 顶层 skill_markdown 供 chat-api 的组织技能适配器编译；config 其他键保留。
+        # writing_style / workflow 忽略该字段。
+        skill_markdown = str(payload.get("skillMarkdown") or "").strip()
+        if skill_markdown:
+            patch["skill_markdown"] = skill_markdown
+            patch["config"] = {**_safe_dict(patch.get("config")), "skillMarkdown": skill_markdown}
+        elif require_ordinary_markdown:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="业务规范内容不能为空")
     if patch.get("type") == "workflow":
         try:
             validate_workflow_config(_safe_dict(patch.get("config")))
@@ -175,6 +195,7 @@ class SkillPayload(BaseModel):
     scenario: str = ""
     type: str = Field(default="writing_style", pattern=r"^(writing_style|workflow|ordinary)$")
     config: dict[str, Any] = Field(default_factory=dict)
+    skillMarkdown: str = ""
     enabled: bool = False
 
 
@@ -262,7 +283,7 @@ async def list_skills(current_user: dict = Depends(get_current_admin_user)) -> l
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_skill(payload: SkillPayload, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     main_id = str(current_user.get("main_id") or "default")
-    normalized_payload = _normalize_payload(payload.model_dump())
+    normalized_payload = _normalize_payload(payload.model_dump(), require_ordinary_markdown=True)
     if str(normalized_payload.get("type") or "") == "writing_style":
         normalized_payload["config"] = _normalize_writing_style_config(
             main_id=main_id,
@@ -611,7 +632,7 @@ async def get_skill(skill_id: str, current_user: dict = Depends(get_current_admi
 async def update_skill(skill_id: str, payload: SkillPayload, current_user: dict = Depends(get_current_admin_user)) -> dict[str, Any]:
     main_id = str(current_user.get("main_id") or "default")
     db = get_db()
-    normalized_payload = _normalize_payload(payload.model_dump())
+    normalized_payload = _normalize_payload(payload.model_dump(), require_ordinary_markdown=True)
     if str(normalized_payload.get("type") or "") == "writing_style":
         normalized_payload["config"] = _normalize_writing_style_config(
             main_id=main_id,
