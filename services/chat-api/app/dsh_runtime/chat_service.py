@@ -171,6 +171,7 @@ class DshChatService:
         selected_command_id: str | None = None,
         reasoning_level: str | None = None,
         agent_key: str | None = None,
+        tool_auth: dict[str, Any] | None = None,
     ) -> PreparedTurn:
         if self._topic_admission is None:
             raise RuntimeError("topic admission is not configured")
@@ -214,6 +215,15 @@ class DshChatService:
             "initiator_user_id": user_id,
         }
         turn_context["language"] = turn_metadata["language"]
+        # Caller-supplied per-turn tool credentials (pass-through auth). Kept in
+        # the server-side turn context only: kernel_turn_context() drops it, it
+        # never reaches the model messages or tool results, and finish_turn()
+        # scrubs it. Tool Gateway reads it when executing external HTTP/MCP tools.
+        if tool_auth:
+            from app.enterprise_capabilities.tools.tool_auth import normalize_tool_auth
+            normalized_tool_auth = normalize_tool_auth(tool_auth)
+            if normalized_tool_auth:
+                turn_context["tool_auth"] = normalized_tool_auth
         # This argument is only supplied by internal authenticated endpoints
         # (for example browser resume). It is never copied from ChatRequest.
         if trusted_turn_context:

@@ -355,7 +355,10 @@ class KernelBindingRepository:
                     "active_turn.claim_state": "finished",
                     "active_turn.finished_at": now,
                     "updated_at": now,
-                }
+                },
+                # Pass-through tool credentials are single-turn: scrub them as
+                # soon as the turn is terminal so they are not retained at rest.
+                "$unset": {"active_turn.turn_context.tool_auth": ""},
             },
         )
         return result.matched_count > 0

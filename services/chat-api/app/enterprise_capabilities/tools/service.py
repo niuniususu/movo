@@ -420,6 +420,34 @@ class EnterpriseToolService:
                     ),
                 )
             else:
+                from .tool_auth import resolve_tool_auth_headers
+
+                runtime_headers: dict[str, str] = {}
+                try:
+                    auth_row = await external_tool_service.get(
+                        tool.external_tool_id, claims.tenant_id, scope="any"
+                    )
+                    auth_key = str(((auth_row or {}).get("config") or {}).get("authKey") or "")
+                    runtime_headers = resolve_tool_auth_headers(
+                        active_turn.get("turn_context") or {},
+                        tool_name=tool.name,
+                        external_tool_id=tool.external_tool_id,
+                        capability_ref=tool.capability_ref,
+                        auth_key=auth_key,
+                    )
+                except Exception:  # noqa: BLE001 - credential binding must never break tool policy
+                    runtime_headers = {}
+                if runtime_headers:
+                    await self._repository.audit(
+                        tenant_id=claims.tenant_id,
+                        user_id=claims.user_id,
+                        action_id=request.actionId,
+                        event="tool.auth.bound",
+                        details={
+                            "tool_name": tool.name,
+                            "header_names": sorted(runtime_headers.keys()),
+                        },
+                    )
                 execution = external_tool_service.execute_runtime(
                     main_id=claims.tenant_id,
                     external_tool_id=tool.external_tool_id,
@@ -427,6 +455,7 @@ class EnterpriseToolService:
                     mcp_tool_name=tool.mcp_tool_name,
                     arguments=request.arguments,
                     actor_user_id=claims.user_id,
+                    runtime_headers=runtime_headers or None,
                     language=str(dict(active_turn.get("turn_metadata") or {}).get("language") or dict(active_turn.get("turn_context") or {}).get("language") or "zh"),
                 )
             result = await execute_with_timeout(

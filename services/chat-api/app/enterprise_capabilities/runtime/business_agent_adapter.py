@@ -57,6 +57,9 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
         return {"success": False, "error": f"chaining depth limit ({MAX_CHAIN_DEPTH}) reached"}
 
     chat = dsh_runtime_application.require_chat()
+    # Pass-through tool credentials travel with the caller's turn; a chained
+    # sub-agent inherits them so its own external tools can authenticate too.
+    inherited_tool_auth = dict((context.turn_context or {}).get("tool_auth") or {}) or None
     try:
         turn = await chat.prepare_turn(
             tenant_id=context.tenant_id,
@@ -72,6 +75,7 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
             knowledge_base_ids=target.get("knowledge_base_ids") or None,
             selected_skill_id=str(target.get("default_skill_id") or "").strip() or None,
             agent_key=target_key,
+            tool_auth=inherited_tool_auth,
         )
     except Exception as exc:  # noqa: BLE001 - surface a bounded tool error, never crash the caller turn
         return {"success": False, "error": f"failed to start sub-agent turn: {str(exc)[:500]}"}

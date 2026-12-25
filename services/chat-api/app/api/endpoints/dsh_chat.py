@@ -135,6 +135,13 @@ class ChatRequest(BaseModel):
         description="Business sub-agent key. Applies the published agent profile defaults "
         "(model, knowledge scope, default skill, tool allowlist, business instructions).",
     )
+    tool_auth: dict[str, Any] | None = Field(
+        default=None,
+        alias="toolAuth",
+        description="Caller-supplied per-turn tool credentials (pass-through auth). "
+        "Map of tool authKey / external tool id / tool name to headers or bearer/api_key token. "
+        "Never sent to the model; applied to that turn's outbound HTTP/MCP tool calls only.",
+    )
 
 
 class CancelRequest(BaseModel):
@@ -338,6 +345,7 @@ async def _start_chat_completions(
             selected_command_id=skill_selection.selected_command_id,
             user_message_id=user_message_id,
             agent_key=str(agent.get("key") or "") if agent else None,
+            tool_auth=request.tool_auth,
         )
     except ConversationBusyError as exc:
         raise HTTPException(

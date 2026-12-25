@@ -456,6 +456,7 @@ class ExternalToolService:
         mcp_tool_name: str = "",
         arguments: Dict[str, Any] | None = None,
         actor_user_id: str = "",
+        runtime_headers: Dict[str, str] | None = None,
         language: str = "zh",
     ) -> Dict[str, Any]:
         """Execute an enabled enterprise tool from the runtime path.
@@ -497,6 +498,7 @@ class ExternalToolService:
                 "tools/call",
                 {"name": tool_name, "arguments": args},
                 runtime_headers={
+                    **{str(k): str(v) for k, v in dict(runtime_headers or {}).items() if str(k).strip() and str(v).strip()},
                     "X-MOVO-Main-ID": resolve_main_id(main_id),
                     "X-MOVO-User-ID": str(actor_user_id or "").strip(),
                     "X-AskAI-Main-ID": resolve_main_id(main_id),
@@ -515,7 +517,7 @@ class ExternalToolService:
             )
             return outcome
         resolved_input = self._build_http_runtime_input(tool, args)
-        result = await self._test_http(tool, resolved_input)
+        result = await self._test_http(tool, resolved_input, runtime_headers=runtime_headers)
         result["durationMs"] = int((time.monotonic() - started) * 1000)
         logger.info(
             "external_tool_runtime_execute_result main_id=%s tool_id=%s provider_type=http success=%s message=%s duration_ms=%s",
@@ -584,8 +586,28 @@ class ExternalToolService:
             },
         )
 
-    async def _test_http(self, tool: Dict[str, Any], test_input: Dict[str, Any]) -> Dict[str, Any]:
+    async def _test_http(
+        self,
+        tool: Dict[str, Any],
+        test_input: Dict[str, Any],
+        runtime_headers: Dict[str, str] | None = None,
+    ) -> Dict[str, Any]:
         resolved = self._resolve_http_request(tool, test_input)
+        if runtime_headers:
+            # Caller-supplied per-turn credentials (toolAuth) win over static
+            # config headers, but platform identity headers can never be spoofed.
+            merged = _safe_dict(resolved.get("headers"))
+            for key, value in dict(runtime_headers).items():
+                name = str(key).strip()
+                lowered = name.lower()
+                if not name or len(name) > 128 or not str(value or "").strip():
+                    continue
+                if lowered.startswith(("x-movo-", "x-askai-")) or lowered in {
+                    "host", "content-length", "transfer-encoding", "connection",
+                }:
+                    continue
+                merged[name] = str(value)
+            resolved["headers"] = merged
         if resolved["executionMode"] == "plugin_gateway":
             result = await self._test_http_via_plugin_gateway(tool, resolved)
         else:
