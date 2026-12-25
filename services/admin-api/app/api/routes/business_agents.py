@@ -13,6 +13,7 @@ behaviour: every enabled plugin is available to the agent's conversations.
 from __future__ import annotations
 
 import datetime
+import json
 import re
 import uuid
 from typing import Any
@@ -32,6 +33,15 @@ PLUGINS = "dsh_plugin_installations"
 
 KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 MAX_INSTRUCTIONS = 20000
+
+# Interaction page extensions + declarative flows (t95-design §2.4 / §7).
+PAGE_TTL_MIN, PAGE_TTL_MAX = 5, 86400
+FIELD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+FIELD_TYPES = frozenset({"text", "select", "textarea", "number", "date"})
+FLOW_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
+FLOW_STEP_TYPES = frozenset({"open_form", "job"})
+MAX_CONFIG_BYTES = 2_000_000  # pages + flows total (compact JSON, UTF-8 bytes)
+MAX_SCHEMA_BYTES = 64_000
 
 
 def _now() -> datetime.datetime:
@@ -64,6 +74,8 @@ class BusinessAgentPayload(BaseModel):
     # Agent-bound interaction pages: self-contained HTML surfaced in the chat
     # right-hand drawer (placeholder form -> submit -> agent turn).
     pages: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    # Declarative capability list: [{id, title, steps:[{type:"open_form",pageId}|{type:"job"}]}].
+    flows: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     reasoningLevel: str = Field(default="", max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
@@ -85,6 +97,7 @@ class BusinessAgentPatch(BaseModel):
     cards: list[dict[str, Any]] | None = Field(default=None, max_length=50)
     entry: dict[str, Any] | None = None
     pages: list[dict[str, Any]] | None = Field(default=None, max_length=20)
+    flows: list[dict[str, Any]] | None = Field(default=None, max_length=50)
     reasoningLevel: str | None = Field(default=None, max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
@@ -113,6 +126,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "cards": list(doc.get("cards") or []),
         "entry": dict(doc.get("entry") or {}),
         "pages": list(doc.get("pages") or []),
+        "flows": list(doc.get("flows") or []),
         "reasoningLevel": doc.get("reasoning_level", ""),
         "status": doc.get("status", "draft"),
         "draftRevision": int(doc.get("draft_revision") or 1),
@@ -147,6 +161,7 @@ def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
         "cards": list(payload.cards),
         "entry": dict(payload.entry),
         "pages": [dict(page) for page in payload.pages],
+        "flows": [dict(flow) for flow in payload.flows],
         "reasoning_level": payload.reasoningLevel.strip(),
     }
 
@@ -245,6 +260,92 @@ async def _resolve_skill_pins(db, main_id: str, doc: dict[str, Any]) -> list[dic
     return pins
 
 
+def _validate_page_schema(pid: str, schema: Any) -> None:
+    """Validate an optional page ``schema`` (field descriptors for submission checks)."""
+    if not isinstance(schema, dict):
+        raise HTTPException(status_code=400, detail=f"page {pid} schema must be an object")
+    fields = schema.get("fields")
+    if not isinstance(fields, list) or len(fields) > 200:
+        raise HTTPException(status_code=400, detail=f"page {pid} schema.fields must be an array (max 200)")
+    seen: set[str] = set()
+    for field in fields:
+        if not isinstance(field, dict):
+            raise HTTPException(status_code=400, detail=f"page {pid} schema fields must be objects")
+        name = field.get("name")
+        if not isinstance(name, str) or not FIELD_NAME_RE.match(name):
+            raise HTTPException(status_code=400, detail=f"page {pid} schema field name is invalid")
+        if name in seen:
+            raise HTTPException(status_code=400, detail=f"page {pid} has duplicate schema field: {name}")
+        seen.add(name)
+        label = field.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > 120:
+            raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} needs a label")
+        if field.get("type") not in FIELD_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"page {pid} schema field {name} type must be one of text|select|textarea|number|date",
+            )
+        if "required" in field and not isinstance(field.get("required"), bool):
+            raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} required must be boolean")
+        options = field.get("options")
+        if options is None:
+            options = []
+        if not isinstance(options, list) or len(options) > 200:
+            raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} options must be an array")
+        for option in options:
+            if not isinstance(option, dict):
+                raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} options must be objects")
+            value, opt_label = option.get("value"), option.get("label")
+            if not isinstance(value, str) or not value.strip() or len(value) > 200:
+                raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} option value is invalid")
+            if not isinstance(opt_label, str) or not opt_label.strip() or len(opt_label) > 120:
+                raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} option label is invalid")
+        if field.get("type") == "select" and not options:
+            raise HTTPException(status_code=400, detail=f"page {pid} schema select field {name} needs options")
+    try:
+        size = len(json.dumps(schema, ensure_ascii=False))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"page {pid} schema must be JSON serializable")
+    if size > MAX_SCHEMA_BYTES:
+        raise HTTPException(status_code=400, detail=f"page {pid} schema is too large (max {MAX_SCHEMA_BYTES} chars)")
+
+
+def _validate_flows(flows: Any, page_ids: set[str]) -> None:
+    """Validate the optional declarative ``flows`` capability list."""
+    if flows is None:
+        return
+    if not isinstance(flows, list) or len(flows) > 50:
+        raise HTTPException(status_code=400, detail="flows must be an array (max 50)")
+    seen: set[str] = set()
+    for flow in flows:
+        if not isinstance(flow, dict):
+            raise HTTPException(status_code=400, detail="each flow must be an object")
+        fid = flow.get("id")
+        if not isinstance(fid, str) or not FLOW_ID_RE.match(fid):
+            raise HTTPException(status_code=400, detail="flow id must match ^[a-z][a-z0-9_-]{1,47}$")
+        if fid in seen:
+            raise HTTPException(status_code=400, detail=f"duplicate flow id: {fid}")
+        seen.add(fid)
+        title = flow.get("title")
+        if not isinstance(title, str) or not title.strip() or len(title) > 120:
+            raise HTTPException(status_code=400, detail=f"flow {fid} needs a title")
+        steps = flow.get("steps")
+        if not isinstance(steps, list) or not steps or len(steps) > 50:
+            raise HTTPException(status_code=400, detail=f"flow {fid} steps must be a non-empty array (max 50)")
+        for step in steps:
+            if not isinstance(step, dict):
+                raise HTTPException(status_code=400, detail=f"flow {fid} steps must be objects")
+            step_type = step.get("type")
+            if step_type not in FLOW_STEP_TYPES:
+                raise HTTPException(status_code=400, detail=f"flow {fid} step type must be open_form or job")
+            if step_type == "open_form":
+                page_id = step.get("pageId")
+                if not isinstance(page_id, str) or not re.match(r"^[a-z][a-z0-9_-]{1,47}$", page_id):
+                    raise HTTPException(status_code=400, detail=f"flow {fid} open_form step needs a valid pageId")
+                if page_id not in page_ids:
+                    raise HTTPException(status_code=400, detail=f"flow {fid} references unknown page: {page_id}")
+
+
 async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
     if not KEY_RE.match(str(doc.get("key") or "")):
         raise HTTPException(status_code=400, detail="key must match ^[a-z][a-z0-9_-]{1,47}$")
@@ -277,6 +378,26 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
             raise HTTPException(status_code=400, detail=f"page {pid} needs html")
         if len(html) > 300_000:
             raise HTTPException(status_code=400, detail=f"page {pid} html is too long (max 300000 chars)")
+        # Optional schema (submission validation + field labels) and default TTL.
+        if "schema" in page and page.get("schema") is not None:
+            _validate_page_schema(pid, page.get("schema"))
+        if "ttlSeconds" in page and page.get("ttlSeconds") is not None:
+            ttl = page.get("ttlSeconds")
+            if isinstance(ttl, bool) or not isinstance(ttl, int) or not (PAGE_TTL_MIN <= ttl <= PAGE_TTL_MAX):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"page {pid} ttlSeconds must be an integer between {PAGE_TTL_MIN} and {PAGE_TTL_MAX}",
+                )
+    flows = doc.get("flows") or []
+    _validate_flows(flows, seen_pages)
+    try:
+        total_bytes = len(
+            json.dumps({"pages": doc.get("pages") or [], "flows": flows}, ensure_ascii=False).encode("utf-8")
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="pages and flows must be JSON serializable")
+    if total_bytes > MAX_CONFIG_BYTES:
+        raise HTTPException(status_code=400, detail="pages and flows exceed 2 MB")
     await _validate_graph(main_id, str(doc["key"]), [str(x.get("key")) for x in (doc.get("sub_agents") or [])])
 
 
@@ -333,6 +454,7 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         "toolApproval": "tool_approval",
         "pluginIds": "plugin_ids",
         "subAgents": "sub_agents", "cards": "cards", "entry": "entry", "pages": "pages",
+        "flows": "flows",
         "reasoningLevel": "reasoning_level",
     }
     plugin_ids = await _validate_plugin_ids(main_id, patch["pluginIds"] or []) if "pluginIds" in patch else None

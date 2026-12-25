@@ -9,6 +9,7 @@ from typing import Any
 
 from app.memory.turn import prepare_memory
 from app.memory.jobs import finish_memory
+from app.business_agents import conversation_agent
 from app.dsh_runtime.bindings import KernelBindingRepository
 from app.dsh_runtime.credential_lease import ActiveTurnCredentialLease
 from app.dsh_runtime.contracts import ContentBlock, SendMode, SendRequest, TemporalContext
@@ -40,6 +41,8 @@ from app.dsh_runtime.image_input import image_content_blocks
 from app.dsh_runtime.personal_inputs import stage_personal_inputs
 from app.knowledge_references.admission import reference_prompt
 from app.enterprise_capabilities.knowledge.usage_tracking import record_answer_usage
+from app.movo_ui.protocol import UiContext
+from app.movo_ui.service import handle_tool_ui, raw_tool_value
 
 
 logger = logging.getLogger(__name__)
@@ -130,6 +133,27 @@ class DshTurnRunner:
             profile = await self._profiles.get(str(binding["profile_version"]))
             session_plugins = tuple(dict(item) for item in (*profile.plugins, *profile.deferred_plugins))
             tool_ui = tool_presentations(profile)
+            # movo.ui v2: the business agent bound to this conversation decides
+            # page schema / default TTL for interactions created by tool results.
+            agent_key: str | None = None
+            agent_version: int | None = None
+            try:
+                agent_binding = await conversation_agent(
+                    str(binding["tenant_id"]), str(binding["conversation_id"])
+                )
+            except Exception:
+                logger.warning(
+                    "failed to resolve business agent for turn UI context",
+                    extra={"event": "movo.ui.agent_binding_failed", "message_id": message_id},
+                )
+                agent_binding = None
+            if isinstance(agent_binding, dict):
+                resolved_key = str(agent_binding.get("agent_key") or "").strip()
+                agent_key = resolved_key or None
+                try:
+                    agent_version = int(agent_binding.get("agent_version") or 0) or None
+                except (TypeError, ValueError):
+                    agent_version = None
             delivery_guard = AuthoritativeDeliveryGuard(
                 store=self._authoritative_deliveries,
                 tool_presentations=tool_ui,
@@ -195,6 +219,31 @@ class DshTurnRunner:
                     assistant_kind=assistant_kind,
                 )
                 projected = await delivery_guard.apply(event, projected)
+                # movo.ui v2: extract the public UI directive from the RAW tool
+                # result (never from the 1000-char result_summary) and attach it
+                # before live delivery and durable persistence. Any failure only
+                # logs and never blocks the turn.
+                if (
+                    projected is not None
+                    and projected.get("type") == "item.completed"
+                    and projected.get("item_kind") == "tool"
+                    and isinstance(projected.get("payload"), dict)
+                    and projected["payload"].get("ok") is True
+                ):
+                    ui_directive = await self._tool_ui_directive(
+                        event.payload,
+                        projected["payload"],
+                        binding=binding,
+                        message_id=message_id,
+                        user_id=str(image_owner_user_id or binding.get("user_id") or ""),
+                        agent_key=agent_key,
+                        agent_version=agent_version,
+                    )
+                    if ui_directive is not None:
+                        projected = {
+                            **projected,
+                            "payload": {**projected["payload"], "ui": ui_directive},
+                        }
                 if (
                     projected is not None
                     and projected.get("item_kind") == "tool"
@@ -383,6 +432,40 @@ class DshTurnRunner:
                 delta_count=delta_count,
             )
         return status
+
+    @staticmethod
+    async def _tool_ui_directive(
+        event_payload: dict[str, Any],
+        tool_payload: dict[str, Any],
+        *,
+        binding: dict[str, Any],
+        message_id: str,
+        user_id: str,
+        agent_key: str | None,
+        agent_version: int | None,
+    ) -> dict[str, Any] | None:
+        """movo.ui v2: normalized public directive for a successful tool item."""
+        try:
+            raw_value = raw_tool_value(event_payload)
+            if raw_value is None:
+                return None
+            ctx = UiContext(
+                main_id=str(binding.get("tenant_id") or ""),
+                user_id=user_id,
+                session_id=str(binding.get("conversation_id") or ""),
+                message_id=message_id,
+                tool_call_id=str(tool_payload.get("callId") or ""),
+                tool_name=str(tool_payload.get("name") or ""),
+                agent_key=agent_key,
+                agent_version=agent_version,
+            )
+            return await handle_tool_ui(ctx, raw_value)
+        except Exception:
+            logger.exception(
+                "failed to derive movo.ui directive from tool result",
+                extra={"event": "movo.ui.turn_directive_failed", "message_id": message_id},
+            )
+            return None
 
     async def _attach_cursor(self, binding: dict[str, Any], message_id: str) -> int:
         durable = int(binding.get("event_cursor") or 0)

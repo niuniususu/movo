@@ -455,6 +455,9 @@ _TOOL_PAYLOAD_KEYS = frozenset(
         "evidence_bundle",
         "artifacts",
         "browser_intervention",
+        # movo.ui v2: public UI directive extracted from the raw tool result
+        # (see app/movo_ui/service.py::handle_tool_ui); never carries data/pushToken.
+        "ui",
     }
 )
 

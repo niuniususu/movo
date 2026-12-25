@@ -128,6 +128,7 @@ from app.api.endpoints import (
     image_edits,
     dsh_chat,
     interaction_pages,
+    interaction_requests,
     events_v1,
     chat_file_preview,
     desktop_release,
@@ -173,6 +174,7 @@ from app.governance.suspensions import suspension_service
 
 app.include_router(dsh_chat.router, prefix="/api")
 app.include_router(interaction_pages.router, prefix="/api")
+app.include_router(interaction_requests.router, prefix="/api")
 app.include_router(events_v1.router, prefix="/api")
 app.include_router(themes.router, prefix="/api")
 app.include_router(chat_file_preview.router, prefix="/api")
@@ -281,6 +283,9 @@ async def startup_event() -> None:
     global _receipt_gc_task, _skill_environment_task, _plugin_compatibility_task, _task_cleanup_task
     init_db()
     db = get_db()
+    # movo.ui v2: payloads (main_id, session_id) + interactions state-machine indexes.
+    from app.movo_ui.interactions import ensure_indexes as ensure_movo_ui_indexes
+    await ensure_movo_ui_indexes(db)
     await db.sandbox_task_audits.create_index("cleanup_pending")
     # Keep session history list query fast: find by user_id and sort by updated_at desc.
     await db.chat_sessions.create_index([("user_id", 1), ("updated_at", -1)])
