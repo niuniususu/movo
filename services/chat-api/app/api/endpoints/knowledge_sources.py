@@ -7,6 +7,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, status
 
 from app.api.endpoints.auth import _resolve_session_user
 from app.core.db import get_db
+from app.governance.position_policy import MongoEmployeePolicyResolver
 from app.services.knowledge_preview_stream import preview_response
 from app.services.personal_knowledge.access import PersonalKnowledgeAccessService
 from app.product.extensions import get_product_extension
@@ -16,6 +17,7 @@ router = APIRouter()
 DOCUMENT_COLLECTION = "knowledge_documents"
 CHUNK_COLLECTION = "knowledge_document_chunks"
 OFFICE_EXTENSIONS = {"doc", "docx", "xls", "xlsx", "ppt", "pptx"}
+INTERNAL_KNOWLEDGE_CAPABILITY = "internal_knowledge"
 
 
 def _needs_preview_conversion(file_ext: str) -> bool:
@@ -39,10 +41,36 @@ def _serialize_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _require_internal_knowledge(main_id: str, user_id: str) -> None:
+    """Gate user-facing knowledge source reads on the position-role capability.
+
+    This is the same effective policy the chat runtime uses: the position roles
+    assigned to the user (``end_user_position_roles`` -> active ``position_roles``)
+    contribute their ``capabilities`` flags, capability overrides are applied,
+    and ``EffectiveEmployeePolicy.allows_internal`` maps the knowledge tool
+    capabilities (``knowledge.search@v1`` / ``knowledge.read_document@v1``) to
+    ``internal_knowledge``. The same snapshot is exposed to the web app as
+    ``agentPolicy.capabilities.internal_knowledge``.
+    """
+    policy = await MongoEmployeePolicyResolver().resolve(main_id, user_id)
+    if not policy.allows_capability(INTERNAL_KNOWLEDGE_CAPABILITY):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "position_role_denied",
+                "message": "当前岗位未开通内部知识能力，无法查看知识源内容",
+                "capability": INTERNAL_KNOWLEDGE_CAPABILITY,
+            },
+        )
+
+
 async def _current_scope(authorization: str | None) -> tuple[str, str]:
     resolved = await _resolve_session_user(authorization)
     user_id = str(resolved["user"].get("_id") or "")
     main_id = str(resolved.get("main_id") or resolved["user"].get("main_id") or "default")
+    # Every route in this module (document / chunk / preview) reads knowledge
+    # source content, so the capability gate lives at the shared scope lookup.
+    await _require_internal_knowledge(main_id, user_id)
     return user_id, main_id
 
 
