@@ -159,7 +159,7 @@
     </n-card>
   </div>
 
-  <n-modal v-model:show="createVisible" preset="card" :title="t('legacy.create_skill')" style="width: 640px">
+  <n-modal v-model:show="createVisible" preset="card" :title="t('legacy.create_skill')" style="width: min(760px, calc(100vw - 32px))">
     <n-form ref="createFormRef" :model="createForm" :rules="createRules" label-placement="left" label-width="92">
       <n-form-item :label="t('legacy.skill_name')" path="name">
         <n-input v-model:value="createForm.name" maxlength="120" :placeholder="t('legacy.please_enter_skill_name')" />
@@ -167,14 +167,25 @@
       <n-form-item :label="t('legacy.skill_description')" path="description">
         <n-input v-model:value="createForm.description" type="textarea" :rows="3" :placeholder="t('legacy.please_enter_skill_description')" />
       </n-form-item>
-      <n-form-item :label="t('legacy.usage_scenario')" path="scenario">
+      <n-form-item v-if="createForm.type !== 'ordinary'" :label="t('legacy.usage_scenario')" path="scenario">
         <n-input v-model:value="createForm.scenario" type="textarea" :rows="3" :placeholder="t('legacy.example_weekly_market_report_sales_review_summary')" />
+      </n-form-item>
+      <n-form-item v-if="createForm.type === 'ordinary'" :label="t('skillOrdinary.instructionsLabel')" path="skillMarkdown">
+        <n-input
+          v-model:value="createForm.skillMarkdown"
+          class="create-skill-markdown"
+          type="textarea"
+          :autosize="{ minRows: 10, maxRows: 22 }"
+          :placeholder="t('skillOrdinary.instructionsPlaceholder')"
+        />
+        <div class="create-skill-markdown-hint">{{ t('skillOrdinary.instructionsHint') }}</div>
       </n-form-item>
       <n-form-item :label="t('legacy.type')" path="type">
         <n-radio-group v-model:value="createForm.type">
           <n-space>
             <n-radio value="writing_style">{{ t('legacy.writing_guidelines') }}</n-radio>
             <n-radio value="workflow">{{ t('legacy.workflow') }}</n-radio>
+            <n-radio value="ordinary">{{ t('skillOrdinary.typeLabel') }}</n-radio>
           </n-space>
         </n-radio-group>
       </n-form-item>
@@ -349,6 +360,7 @@ const createForm = ref<SkillPayload>({
   type: 'writing_style',
   config: {},
   enabled: false,
+  skillMarkdown: '',
 });
 const editVisible = ref(false);
 const editFormRef = ref<FormInst | null>(null);
@@ -388,13 +400,20 @@ const typeOptions = computed(() => [
   { label: t('skills.type.expert_package'), value: 'expert_package' },
 ]);
 
-const createRules: FormRules = {
+const createRules = computed<FormRules>(() => ({
   name: [
     { required: true, message: t('legacy.please_enter_skill_name'), trigger: ['input', 'blur'] },
     { min: 1, max: 120, message: t('legacy.skill_name_length_must_be_between_1_and_120'), trigger: ['input', 'blur'] },
   ],
   type: [{ required: true, message: t('legacy.please_select_skill_type'), trigger: 'change' }],
-};
+  ...(createForm.value.type === 'ordinary'
+    ? {
+        skillMarkdown: [
+          { required: true, whitespace: true, message: t('skillOrdinary.instructionsRequired'), trigger: ['input', 'blur'] },
+        ],
+      }
+    : {}),
+}));
 const editRules: FormRules = {
   name: [
     { required: true, message: t('legacy.please_enter_skill_name'), trigger: ['input', 'blur'] },
@@ -441,6 +460,7 @@ function resetCreateForm() {
     type: 'writing_style',
     config: {},
     enabled: false,
+    skillMarkdown: '',
   };
 }
 
@@ -467,7 +487,11 @@ function goToConfig(skillId: string) {
 }
 
 function openSkill(row: SkillItem) {
-  if (row.type !== 'ordinary' && row.type !== 'expert_package') return goToConfig(row.id);
+  if (row.type === 'ordinary') {
+    router.push(`/skills/${row.id}/instructions`);
+    return;
+  }
+  if (row.type !== 'expert_package') return goToConfig(row.id);
   selectedPackage.value = row;
   detailsVisible.value = true;
 }
@@ -598,12 +622,41 @@ async function retryEnvironment(row: SkillItem) {
 }
 
 async function submitCreate() {
-  await createFormRef.value?.validate();
+  try {
+    await createFormRef.value?.validate();
+  } catch {
+    // Naive UI rejects with the rule errors; the form already shows them inline.
+    return;
+  }
   creating.value = true;
   try {
-    await createSkill({ ...createForm.value, enabled: false });
+    const form = createForm.value;
+    const isOrdinary = form.type === 'ordinary';
+    const payload: SkillPayload = isOrdinary
+      ? {
+          name: form.name,
+          description: form.description,
+          scenario: '',
+          type: 'ordinary',
+          config: {},
+          enabled: false,
+          skillMarkdown: form.skillMarkdown || '',
+        }
+      : {
+          name: form.name,
+          description: form.description,
+          scenario: form.scenario,
+          type: form.type,
+          config: form.config || {},
+          enabled: false,
+        };
+    const created = await createSkill(payload);
     message.success(t('legacy.skill_created_successfully_and_disabled_by_default'));
     createVisible.value = false;
+    if (isOrdinary && created?.id) {
+      router.push(`/skills/${created.id}/instructions`);
+      return;
+    }
     await loadRows();
   } catch (error: any) {
     message.error(error?.response?.data?.detail || t('legacy.failed_to_create_skill'));
@@ -1039,6 +1092,17 @@ onBeforeUnmount(() => { if (environmentTimer) clearInterval(environmentTimer); }
   align-items: center;
   padding: 0 12px;
   font-size: 13px;
+}
+
+.create-skill-markdown :deep(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.create-skill-markdown-hint {
+  color: #7a8797;
+  font-size: 12px;
 }
 
 @media (max-width: 1200px) {

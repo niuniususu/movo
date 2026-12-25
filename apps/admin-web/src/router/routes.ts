@@ -81,6 +81,12 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: 'legacy.skill_config', hideInMenu: true },
       },
       {
+        path: '/skills/:id/instructions',
+        name: 'SkillOrdinary',
+        component: () => import('@/views/skills/SkillOrdinaryPage.vue'),
+        meta: { title: 'skillOrdinary.title', hideInMenu: true },
+      },
+      {
         path: '/business-agents',
         name: 'BusinessAgents',
         component: () => import('@/views/business-agents/BusinessAgentsPage.vue'),

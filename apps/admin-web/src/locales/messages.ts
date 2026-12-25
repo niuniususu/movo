@@ -13,6 +13,7 @@ import { departmentImportMessages } from './modules/departmentImport';
 import { wikiMessages } from './modules/wiki';
 import { connectorMessages } from './modules/connectors';
 import { businessAgentMessages } from './modules/businessAgents';
+import { skillMessages } from './modules/skills';
 
 export type Locale = 'zh-CN' | 'en-US';
 export type MessageKey = keyof typeof messages;
@@ -24,6 +25,7 @@ export const messages = {
   ...previewMessages,
   ...wikiMessages,
   ...businessAgentMessages,
+  ...skillMessages,
   ...connectorMessages,
   ...departmentImportMessages,
   ...presentationAvailabilityMessages,

@@ -74,6 +74,8 @@ export interface SkillItem {
   environmentStatus?: 'preparing' | 'ready' | 'failed' | 'unavailable' | 'disabled' | null;
   createdAt: string;
   updatedAt: string;
+  /** Ordinary Skill ("业务规范") custom instructions in Markdown. */
+  skillMarkdown?: string;
   lifecycle?: { authoringMode: 'platform' | 'package'; publicationStatus: 'draft' | 'published' | 'package'; publishedVersion: string; publishedReleaseId: string; draftRevision: number; hasUnpublishedChanges: boolean };
   package?: SkillPackageInfo | null;
 }
@@ -85,6 +87,8 @@ export interface SkillPayload {
   type: SkillType;
   config: Record<string, any>;
   enabled: boolean;
+  /** Ordinary Skill ("业务规范") custom instructions in Markdown. */
+  skillMarkdown?: string;
 }
 
 export interface WorkflowStepDraft {
