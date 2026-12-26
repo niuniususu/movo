@@ -13,7 +13,7 @@ import logging
 from typing import Any
 
 from app.business_agents import conversation_agent, load_published_agent
-from app.movo_ui import interactions
+from app.movo_ui import interactions, runs
 from app.movo_ui.protocol import (
     DEFAULT_TTL_SECONDS,
     PAGE_ID_RE,
@@ -300,7 +300,23 @@ async def handle_tool_ui(ctx: UiContext, raw_tool_result: Any) -> dict[str, Any]
         if handler is None:
             logger.warning("movo.ui: no handler for type %r", directive.get("type"))
             return None
-        result = await handler(ctx, directive)
+        # T-0098 §3: movo_runs ledger + hard flow gate.  ``decision`` is None
+        # when no flow governs this directive (agents without flows keep their
+        # exact previous behaviour); a blocked directive is suppressed here and
+        # never reaches the handler (no interaction/job/artifact, no payload.ui).
+        decision = await runs.gate_directive(ctx, directive)
+        if decision is not None and not decision.allowed:
+            return None
+        try:
+            result = await handler(ctx, directive)
+        except Exception:
+            # The handler blew up: undo the in_progress mark this call added,
+            # then let the outer handler log and swallow the failure.
+            if decision is not None:
+                await runs.finish_dispatch(decision, None)
+            raise
+        if decision is not None:
+            await runs.finish_dispatch(decision, result)
         if not isinstance(result, dict):
             return None
         return result

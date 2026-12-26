@@ -513,6 +513,18 @@ async def apply_job_progress(job_id: str, token: str, payload: dict[str, Any]) -
         raise JobError("job_not_found", 404)
     state = await job_state_from_doc(updated)
     await _publish_state(job_id, state)
+    if new_status == "done":
+        # T-0098 §3: a job reaching ``done`` completes its flow step.  The hook
+        # is best-effort: ledger trouble must never fail the progress push.
+        try:
+            from app.movo_ui import runs as movo_runs
+
+            await movo_runs.on_job_done(updated)
+        except Exception:
+            logger.exception(
+                "movo.runs advance failed after job done",
+                extra={"event": "movo.runs.advance_failed", "job_id": job_id},
+            )
     return {"ok": True, "jobId": job_id, "seq": int(updated.get("seq") or 0)}
 
 

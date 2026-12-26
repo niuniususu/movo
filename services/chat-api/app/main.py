@@ -176,6 +176,8 @@ from app.governance.suspensions import suspension_service
 app.include_router(dsh_chat.router, prefix="/api")
 app.include_router(interaction_pages.router, prefix="/api")
 app.include_router(interaction_requests.router, prefix="/api")
+from app.api.endpoints import runs
+app.include_router(runs.router, prefix="/api")
 # T-0096: editable HTML artifacts (versions/comments REST API).
 app.include_router(artifact_documents.router, prefix="/api")
 app.include_router(events_v1.router, prefix="/api")
@@ -292,6 +294,9 @@ async def startup_event() -> None:
     # T-0096: editable HTML artifacts (artifacts / versions unique / comments).
     from app.movo_ui import artifact_docs as movo_artifact_docs
     await movo_artifact_docs.ensure_indexes(db)
+    # T-0098: movo_runs ledger (run_id unique, session_id, (session_id, flow_id)).
+    from app.movo_ui import runs as movo_runs
+    await movo_runs.ensure_indexes(db)
     await db.sandbox_task_audits.create_index("cleanup_pending")
     # Keep session history list query fast: find by user_id and sort by updated_at desc.
     await db.chat_sessions.create_index([("user_id", 1), ("updated_at", -1)])

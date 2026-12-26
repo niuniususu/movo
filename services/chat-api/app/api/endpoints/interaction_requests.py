@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.principal import ApiPrincipal, require_api_principal
 from app.movo_ui import interactions
+from app.movo_ui import runs as movo_runs
 from app.movo_ui.interactions import ERROR_CODES
 from app.movo_ui.protocol import (
     MAX_TTL_SECONDS,
@@ -274,6 +275,17 @@ async def submit_interaction(
         )
     if code != "ok" or updated is None:
         raise _conflict(code, updated)
+
+    # T-0098 §3: a submitted interaction completes its open_form flow step.
+    # Only the pending -> submitted transition reaches here, so expired or
+    # cancelled interactions never advance the run (the page can be reopened).
+    try:
+        await movo_runs.on_interaction_submitted(updated)
+    except Exception:
+        logger.exception(
+            "movo.runs advance failed after interaction submit",
+            extra={"event": "movo.runs.advance_failed", "interaction_id": interaction_id},
+        )
 
     submission = updated.get("submission") or {}
     return {
