@@ -46,7 +46,14 @@ MAX_FIELD_ACCEPT_ITEMS = 50
 _FIELD_ACCEPT_EXT_RE = re.compile(r"^\.[A-Za-z0-9]{1,16}$")
 _FIELD_ACCEPT_MIME_RE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/(\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$")
 FLOW_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
-FLOW_STEP_TYPES = frozenset({"open_form", "job", "artifact"})
+FLOW_STEP_TYPES = frozenset({"open_form", "job", "artifact", "custom"})
+# T-0099 §2.1: pages are either form pages (default, unchanged validation) or
+# reusable custom HTML components rendered inline by ``custom.<name>`` directives.
+PAGE_ID_PATTERN = r"^[a-z][a-z0-9_-]{1,47}$"
+PAGE_KINDS = ("form", "component")
+COMPONENT_HTML_MAX_CHARS = 250_000
+MAX_PAGE_TITLE_CHARS = 200
+MAX_STEP_TITLE_CHARS = 100
 MAX_CONFIG_BYTES = 2_000_000  # pages + flows total (compact JSON, UTF-8 bytes)
 MAX_SCHEMA_BYTES = 64_000
 
@@ -386,7 +393,7 @@ def _validate_page_schema(pid: str, schema: Any) -> None:
         raise HTTPException(status_code=400, detail=f"page {pid} schema is too large (max {MAX_SCHEMA_BYTES} chars)")
 
 
-def _validate_flows(flows: Any, page_ids: set[str]) -> None:
+def _validate_flows(flows: Any, page_ids: set[str], page_kinds: dict[str, str] | None = None) -> None:
     """Validate the optional declarative ``flows`` capability list."""
     if flows is None:
         return
@@ -413,13 +420,36 @@ def _validate_flows(flows: Any, page_ids: set[str]) -> None:
                 raise HTTPException(status_code=400, detail=f"flow {fid} steps must be objects")
             step_type = step.get("type")
             if step_type not in FLOW_STEP_TYPES:
-                raise HTTPException(status_code=400, detail=f"flow {fid} step type must be open_form or job")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"flow {fid} step type must be open_form, job, artifact or custom",
+                )
+            # T-0099: optional human-readable step title (badge "第 i/n 步 · 标题").
+            if "title" in step and step.get("title") is not None:
+                step_title = step.get("title")
+                if not isinstance(step_title, str) or len(step_title) > MAX_STEP_TITLE_CHARS:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"flow {fid} step title must be a string (max {MAX_STEP_TITLE_CHARS} chars)",
+                    )
             if step_type == "open_form":
                 page_id = step.get("pageId")
-                if not isinstance(page_id, str) or not re.match(r"^[a-z][a-z0-9_-]{1,47}$", page_id):
+                if not isinstance(page_id, str) or not re.match(PAGE_ID_PATTERN, page_id):
                     raise HTTPException(status_code=400, detail=f"flow {fid} open_form step needs a valid pageId")
                 if page_id not in page_ids:
                     raise HTTPException(status_code=400, detail=f"flow {fid} references unknown page: {page_id}")
+            if step_type == "custom":
+                # A custom component step names the component page it renders
+                # (``componentId``; ``pageId`` accepted as an alias).
+                component_id = step.get("componentId", step.get("pageId"))
+                if component_id is not None:
+                    if not isinstance(component_id, str) or not re.match(PAGE_ID_PATTERN, component_id):
+                        raise HTTPException(status_code=400, detail=f"flow {fid} custom step needs a valid componentId")
+                    if page_kinds is not None and page_kinds.get(component_id) != "component":
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"flow {fid} custom step must reference a component page: {component_id}",
+                        )
 
 
 def _validate_ui_path(path: Any, where: str) -> None:
@@ -450,7 +480,7 @@ def _validate_ui_template(value: Any, where: str) -> None:
             _validate_ui_path(value, where)
 
 
-def _validate_ui_bindings(bindings: Any) -> None:
+def _validate_ui_bindings(bindings: Any, page_kinds: dict[str, str] | None = None) -> None:
     """Validate the optional declarative ``uiBindings`` capability list."""
     if bindings is None:
         return
@@ -485,6 +515,20 @@ def _validate_ui_bindings(bindings: Any) -> None:
                 status_code=400,
                 detail=f"{where} ui.type must be open_form, job, artifact or custom.<name>",
             )
+        if ui_type.strip().startswith("custom."):
+            # T-0099 §2.1: a custom directive must render a configured component
+            # page; the reference is validated at publish time against pages[].
+            component_id = ui.get("componentId")
+            if not isinstance(component_id, str) or not re.match(PAGE_ID_PATTERN, component_id):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{where} custom ui.type requires componentId of a component page",
+                )
+            if page_kinds is not None and page_kinds.get(component_id) != "component":
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{where} componentId must reference a kind=component page: {component_id}",
+                )
         _validate_ui_template(ui, f"{where} ui")
         try:
             size = len(json.dumps(ui, ensure_ascii=False, separators=(",", ":")))
@@ -513,6 +557,7 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
         if not isinstance(card, dict) or not str(card.get("type") or "").strip():
             raise HTTPException(status_code=400, detail="each card needs a non-empty type")
     seen_pages: set[str] = set()
+    page_kinds: dict[str, str] = {}
     for page in doc.get("pages") or []:
         if not isinstance(page, dict):
             raise HTTPException(status_code=400, detail="each page must be an object")
@@ -524,23 +569,45 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
         seen_pages.add(pid)
         if not str(page.get("title") or "").strip():
             raise HTTPException(status_code=400, detail=f"page {pid} needs a title")
+        kind = page.get("kind")
+        if kind is None:
+            kind = "form"
+        if kind not in PAGE_KINDS:
+            raise HTTPException(status_code=400, detail=f"page {pid} kind must be 'form' or 'component'")
+        page_kinds[pid] = kind
         html = page.get("html")
         if not isinstance(html, str) or not html.strip():
             raise HTTPException(status_code=400, detail=f"page {pid} needs html")
-        if len(html) > 300_000:
-            raise HTTPException(status_code=400, detail=f"page {pid} html is too long (max 300000 chars)")
-        # Optional schema (submission validation + field labels) and default TTL.
-        if "schema" in page and page.get("schema") is not None:
-            _validate_page_schema(pid, page.get("schema"))
-        if "ttlSeconds" in page and page.get("ttlSeconds") is not None:
-            ttl = page.get("ttlSeconds")
-            if isinstance(ttl, bool) or not isinstance(ttl, int) or not (PAGE_TTL_MIN <= ttl <= PAGE_TTL_MAX):
+        if kind == "component":
+            # Custom HTML component (T-0099): no schema / ttlSeconds needed;
+            # title is mandatory and bounded, html is bounded to 250k chars.
+            if len(str(page.get("title") or "")) > MAX_PAGE_TITLE_CHARS:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"page {pid} ttlSeconds must be an integer between {PAGE_TTL_MIN} and {PAGE_TTL_MAX}",
+                    detail=f"page {pid} title is too long (max {MAX_PAGE_TITLE_CHARS} chars)",
                 )
+            if len(html) > COMPONENT_HTML_MAX_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"page {pid} component html is too long (max {COMPONENT_HTML_MAX_CHARS} chars)",
+                )
+        else:
+            # form page: existing validation unchanged.
+            if len(html) > 300_000:
+                raise HTTPException(status_code=400, detail=f"page {pid} html is too long (max 300000 chars)")
+            # Optional schema (submission validation + field labels) and default TTL.
+            if "schema" in page and page.get("schema") is not None:
+                _validate_page_schema(pid, page.get("schema"))
+            if "ttlSeconds" in page and page.get("ttlSeconds") is not None:
+                ttl = page.get("ttlSeconds")
+                if isinstance(ttl, bool) or not isinstance(ttl, int) or not (PAGE_TTL_MIN <= ttl <= PAGE_TTL_MAX):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"page {pid} ttlSeconds must be an integer between {PAGE_TTL_MIN} and {PAGE_TTL_MAX}",
+                    )
         # Optional presentation (T-0097): inline renders in the conversation stream,
-        # drawer keeps the right-side drawer. Absent means drawer (backward compatible).
+        # drawer keeps the right-side drawer. Absent means drawer for form pages
+        # (backward compatible) and inline for component pages (T-0099).
         if "display" in page and page.get("display") is not None:
             if page.get("display") not in ("inline", "drawer"):
                 raise HTTPException(
@@ -548,8 +615,8 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
                     detail=f"page {pid} display must be 'inline' or 'drawer'",
                 )
     flows = doc.get("flows") or []
-    _validate_flows(flows, seen_pages)
-    _validate_ui_bindings(doc.get("ui_bindings"))
+    _validate_flows(flows, seen_pages, page_kinds)
+    _validate_ui_bindings(doc.get("ui_bindings"), page_kinds)
     try:
         total_bytes = len(
             json.dumps({"pages": doc.get("pages") or [], "flows": flows}, ensure_ascii=False).encode("utf-8")
