@@ -12,6 +12,11 @@
  * submits with `POST /interactions/{id}/submit`; the returned
  * `continuation.text` is emitted upward so ChatWindow sends it as the next user
  * message. Submitting / cancelling / expiring flips the card in place.
+ *
+ * T-0098: the iframe runs in an opaque origin (`sandbox="allow-scripts
+ * allow-forms"`). The card can no longer read the frame document to measure
+ * its height or collect labels; the injected form bridge reports the height
+ * over postMessage and adds the standard file upload helper. See `./README.md`.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import {
@@ -23,6 +28,7 @@ import {
   type InteractionPage,
 } from '../../api/interactionPages'
 import { interactionRecords, mergeInteractionRecord } from './interactionStore'
+import { createFileUploadBridge, injectFormBridge, resolveFileFieldOptions } from './formBridge'
 
 const props = defineProps<{
   interactionId: string
@@ -47,13 +53,32 @@ const frameHeight = ref(640)
 let frameLoaded = false
 let clockTimer: number | undefined
 let lastProbe = 0
-let bodyObserver: ResizeObserver | null = null
 let windowBound = false
+/** Deferred `movo:form-submit` payload while an upload of the same form is still in flight. */
+let deferredSubmit: any = null
+/** Last height reported by the injected bridge (opaque-origin iframe → postMessage only). */
+let lastBridgeHeight = 0
 
 const record = computed(() => interactionRecords[props.interactionId] || null)
 const status = computed(() => String(record.value?.status || 'pending'))
 const isInline = computed(() => page.value?.display === 'inline')
 const pageTitle = computed(() => record.value?.pageTitle || page.value?.title || '交互页')
+const srcdoc = computed(() => (page.value ? injectFormBridge(page.value.html) : ''))
+
+function postToFrame(message: Record<string, any>): void {
+  try { frame.value?.contentWindow?.postMessage(message, '*') } catch { /* iframe gone */ }
+}
+
+/**
+ * Host half of the standard file-field helper: uploads with the host-held auth
+ * token (`POST /api/uploads`) on behalf of the opaque-origin page.
+ */
+const uploader = createFileUploadBridge({
+  getAuthToken: () => props.authToken || undefined,
+  getFieldOptions: (bind) => resolveFileFieldOptions(page.value?.schema, bind),
+  post: (message) => postToFrame(message),
+  onError: ({ message }) => { notice.value = message },
+})
 
 const visible = computed(() => pageChecked.value && isInline.value && !missing.value
   && ['pending', 'expired', 'cancelled'].includes(status.value))
@@ -175,40 +200,32 @@ function postInit(): void {
   win.postMessage({ type: 'movo:form-init', pageId: page.value?.id || props.pageId, data }, '*')
 }
 
-function measure(): void {
-  const doc = frame.value?.contentDocument
-  if (!doc) return
-  try {
-    const html = doc.documentElement
-    const body = doc.body
-    const height = Math.max(html?.scrollHeight || 0, body?.scrollHeight || 0, html?.offsetHeight || 0)
-    if (height <= 120) return
-    // Tall forms scroll inside the card (the page's own sticky submit bar stays
-    // pinned at the bottom of the iframe); cap the card so the whole header + form
-    // header stays visible in the conversation instead of pushing its top off-screen.
-    const viewport = typeof window !== 'undefined' ? window.innerHeight : 1000
-    const maxHeight = Math.max(360, Math.min(860, Math.round(viewport * 0.68)))
-    frameHeight.value = Math.min(Math.max(height + 2, 320), maxHeight)
-  } catch { /* keep the previous height */ }
-}
-
-function observeBody(): void {
-  const doc = frame.value?.contentDocument
-  if (!doc || !doc.body) return
-  try {
-    bodyObserver?.disconnect()
-    if (typeof ResizeObserver !== 'undefined') {
-      bodyObserver = new ResizeObserver(() => { measure() })
-      bodyObserver.observe(doc.body)
-    }
-  } catch { /* measurement is best effort */ }
+/**
+ * Apply a document height reported by the injected bridge (`movo:form-height`).
+ * Tall forms scroll inside the card (the page's own sticky submit bar stays
+ * pinned at the bottom of the iframe); cap the card so the whole header + form
+ * header stays visible in the conversation instead of pushing its top off-screen.
+ * The frame is opaque-origin, so this message is the only way to measure it.
+ */
+function applyFrameHeight(rawHeight: unknown): void {
+  const height = Number(rawHeight)
+  if (!Number.isFinite(height) || height <= 120 || height > 100000) return
+  lastBridgeHeight = height
+  const viewport = typeof window !== 'undefined' ? window.innerHeight : 1000
+  const maxHeight = Math.max(360, Math.min(860, Math.round(viewport * 0.68)))
+  frameHeight.value = Math.min(Math.max(height + 2, 320), maxHeight)
 }
 
 function onFrameLoad(): void {
   frameLoaded = true
+  // A freshly loaded document starts with no uploaded refs of its own.
+  uploader.reset()
+  deferredSubmit = null
+  lastBridgeHeight = 0
   postInit()
-  observeBody()
-  void nextTick(() => requestAnimationFrame(() => measure()))
+  void nextTick(() => requestAnimationFrame(() => {
+    if (lastBridgeHeight <= 0) applyFrameHeight(640)
+  }))
 }
 
 function cleanLabel(value: unknown): string {
@@ -261,29 +278,57 @@ function collectLabels(values: Record<string, any>): { labels: Record<string, st
   return { labels: out, optionKeys }
 }
 
+function emitSubmitMessage(msg: any): void {
+  // Re-read state at emit time: the page or submitting flag may have changed while waiting.
+  if (!page.value || submitting.value) return
+  if (String(msg.pageId || '') !== page.value.id) return
+  if (submitting.value) return
+  // Merge the helper's uploaded refs: values[bind] becomes [{fileId,name,size,mime}].
+  const values = uploader.mergeValues(msg.values && typeof msg.values === 'object' ? msg.values : {})
+  const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
+  const derived = collectLabels(values)
+  const labels = { ...derived.labels, ...pageLabels }
+  notice.value = ''
+  void doSubmit({
+    pageId: page.value.id,
+    action: String(msg.action || 'submit'),
+    values,
+    labels,
+    optionKeys: derived.optionKeys,
+  })
+}
+
 function onMessage(event: MessageEvent): void {
   if (event.source !== frame.value?.contentWindow) return
   const msg = event.data
   if (!msg || typeof msg !== 'object' || !page.value) return
+  // File helper protocol (movo:file-selection / movo:file-upload-request): handled here,
+  // never treated as form events.
+  if (uploader.handleMessage(msg)) return
+  if (msg.type === 'movo:form-height') {
+    if (status.value === 'pending') applyFrameHeight(msg.height)
+    return
+  }
   if (msg.type === 'movo:form-ready') {
     postInit()
-    measure()
     return
   }
   if (msg.type === 'movo:form-submit') {
     if (String(msg.pageId || '') !== page.value.id) return
     if (submitting.value) return
-    const values = msg.values && typeof msg.values === 'object' ? msg.values : {}
-    const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
-    const derived = collectLabels(values)
-    const labels = { ...derived.labels, ...pageLabels }
-    void doSubmit({
-      pageId: page.value.id,
-      action: String(msg.action || 'submit'),
-      values,
-      labels,
-      optionKeys: derived.optionKeys,
-    })
+    if (uploader.isBusy()) {
+      // Submitted while a file is still uploading: wait for uploads to settle,
+      // then submit with the refs that actually succeeded.
+      deferredSubmit = msg
+      void uploader.waitIdle().then(() => {
+        if (deferredSubmit !== msg) return
+        deferredSubmit = null
+        emitSubmitMessage(msg)
+      })
+      return
+    }
+    deferredSubmit = null
+    emitSubmitMessage(msg)
   }
 }
 
@@ -351,7 +396,9 @@ function tick(): void {
   void refreshRecord()
 }
 
-function onWindowResize(): void { measure() }
+function onWindowResize(): void {
+  if (lastBridgeHeight > 0) applyFrameHeight(lastBridgeHeight)
+}
 
 onMounted(() => {
   clockTimer = window.setInterval(tick, 1000)
@@ -365,8 +412,6 @@ onUnmounted(() => {
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
   if (windowBound) window.removeEventListener('message', onMessage)
   window.removeEventListener('resize', onWindowResize)
-  bodyObserver?.disconnect()
-  bodyObserver = null
 })
 </script>
 
@@ -394,8 +439,8 @@ onUnmounted(() => {
         :key="page.id + ':' + (page.version || 0) + ':' + interactionId"
         ref="frame"
         class="movo-inline-frame"
-        :srcdoc="page.html"
-        sandbox="allow-scripts allow-same-origin allow-forms"
+        :srcdoc="srcdoc"
+        sandbox="allow-scripts allow-forms"
         referrerpolicy="no-referrer"
         :title="pageTitle"
         :style="{ height: frameHeight + 'px' }"

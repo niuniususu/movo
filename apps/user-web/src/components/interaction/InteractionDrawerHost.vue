@@ -476,6 +476,11 @@ async function onSubmit(payload: { pageId: string; action: string; values: Recor
   }
 }
 
+/** File uploads happen in the drawer's bridge; surface its failure in the drawer status bar too. */
+function onUploadError(message: string): void {
+  notice.value = message
+}
+
 async function onCancel(): Promise<void> {
   const current = activeInteraction.value
   if (!current || busy.value) return
@@ -775,9 +780,11 @@ onUnmounted(() => {
     :remaining-ms="remainingMs"
     :submitting="busy"
     :error="notice"
+    :auth-token="props.authToken || null"
     @submit="onSubmit"
     @cancel="onCancel"
     @reopen="onReopen"
+    @upload-error="onUploadError"
   />
   <ConversationArtifactsDrawer
     v-model:show="artifactsOpen"

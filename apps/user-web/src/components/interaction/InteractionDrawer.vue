@@ -10,10 +10,18 @@
  * 等待确认 / 已提交 / 已过期 / 已取消 with the remaining time and a cancel action.
  * For legacy v1 messages without a server interaction (`interactionId` absent)
  * the drawer stays editable and the host falls back to the local submit text.
+ *
+ * T-0098: the iframe runs in an opaque origin (`sandbox="allow-scripts
+ * allow-forms"`, no `allow-same-origin`). Form messaging stays on
+ * postMessage (source-checked only — `event.origin` is `'null'` for an opaque
+ * sandbox); the injected form bridge adds the standard file-field upload
+ * helper (`<input type="file" data-bind="...">`) and the host uploads with its
+ * own auth token. See `./README.md`.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { InteractionPage } from '../../api/interactionPages'
+import { createFileUploadBridge, injectFormBridge, resolveFileFieldOptions } from './formBridge'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -25,6 +33,7 @@ const props = withDefaults(defineProps<{
   remainingMs?: number | null
   submitting?: boolean
   error?: string | null
+  authToken?: string | null
 }>(), {
   data: null,
   interactionId: null,
@@ -33,6 +42,7 @@ const props = withDefaults(defineProps<{
   remainingMs: null,
   submitting: false,
   error: null,
+  authToken: null,
 })
 
 const emit = defineEmits<{
@@ -40,10 +50,31 @@ const emit = defineEmits<{
   (e: 'submit', payload: { pageId: string; action: string; values: Record<string, any>; labels: Record<string, string>; optionKeys: string[] }): void
   (e: 'cancel'): void
   (e: 'reopen'): void
+  (e: 'upload-error', message: string): void
 }>()
 
 const frame = ref<HTMLIFrameElement | null>(null)
 let frameLoaded = false
+/** Deferred `movo:form-submit` payload while an upload of the same form is still in flight. */
+let deferredSubmit: any = null
+
+const srcdoc = computed(() => (props.page ? injectFormBridge(props.page.html) : ''))
+
+function postToFrame(message: Record<string, any>): void {
+  try { frame.value?.contentWindow?.postMessage(message, '*') } catch { /* iframe gone */ }
+}
+
+/**
+ * Host half of the standard file-field helper. The iframe has an opaque origin;
+ * the page never sees the auth token — it posts the chosen File here and the
+ * host uploads it to `POST /api/uploads` with its own Authorization header.
+ */
+const uploader = createFileUploadBridge({
+  getAuthToken: () => props.authToken || undefined,
+  getFieldOptions: (bind) => resolveFileFieldOptions(props.page?.schema, bind),
+  post: (message) => postToFrame(message),
+  onError: ({ message }) => emit('upload-error', message),
+})
 
 const normalizedStatus = computed(() => String(props.status || ''))
 
@@ -140,13 +171,31 @@ function postInit(): void {
 
 function onFrameLoad(): void {
   frameLoaded = true
+  // A freshly loaded document starts with no uploaded refs of its own.
+  uploader.reset()
+  deferredSubmit = null
   postInit()
+}
+
+function emitSubmitMessage(msg: any): void {
+  // Re-read props at emit time: the page or submitting flag may have changed while waiting.
+  if (!props.page || props.submitting) return
+  if (String(msg.pageId || '') !== props.page.id) return
+  // Merge the helper's uploaded refs: values[bind] becomes [{fileId,name,size,mime}].
+  const values = uploader.mergeValues(msg.values && typeof msg.values === 'object' ? msg.values : {})
+  const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
+  const derived = collectLabels(values)
+  const labels = { ...derived.labels, ...pageLabels }
+  emit('submit', { pageId: props.page.id, action: String(msg.action || 'submit'), values, labels, optionKeys: derived.optionKeys })
 }
 
 function onMessage(event: MessageEvent): void {
   if (event.source !== frame.value?.contentWindow) return
   const msg = event.data
   if (!msg || typeof msg !== 'object' || !props.page) return
+  // File helper protocol (movo:file-selection / movo:file-upload-request): handled here,
+  // never treated as form events. Height reports are for the inline card only.
+  if (uploader.handleMessage(msg) || msg.type === 'movo:form-height') return
   if (msg.type === 'movo:form-ready') {
     postInit()
     return
@@ -157,11 +206,19 @@ function onMessage(event: MessageEvent): void {
     // then refreshes the status from the server record. Only guard double-clicks
     // while a submit request is already in flight.
     if (props.submitting) return
-    const values = msg.values && typeof msg.values === 'object' ? msg.values : {}
-    const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
-    const derived = collectLabels(values)
-    const labels = { ...derived.labels, ...pageLabels }
-    emit('submit', { pageId: props.page.id, action: String(msg.action || 'submit'), values, labels, optionKeys: derived.optionKeys })
+    if (uploader.isBusy()) {
+      // The page pressed submit while its file is still uploading: wait for the
+      // uploads to settle, then submit with the refs that actually succeeded.
+      deferredSubmit = msg
+      void uploader.waitIdle().then(() => {
+        if (deferredSubmit !== msg) return
+        deferredSubmit = null
+        emitSubmitMessage(msg)
+      })
+      return
+    }
+    deferredSubmit = null
+    emitSubmitMessage(msg)
   }
 }
 
@@ -186,6 +243,8 @@ watch(() => [props.show, props.page?.id, props.page?.version, props.interactionI
     return
   }
   frameLoaded = false
+  uploader.reset()
+  deferredSubmit = null
   void nextTick(() => postInit())
 })
 
@@ -244,8 +303,8 @@ watch(() => props.data, () => {
           :key="page.id + ':' + (page.version || 0) + ':' + (interactionId || 'legacy')"
           ref="frame"
           class="movo-interaction-frame"
-          :srcdoc="page.html"
-          sandbox="allow-scripts allow-same-origin allow-forms"
+          :srcdoc="srcdoc"
+          sandbox="allow-scripts allow-forms"
           referrerpolicy="no-referrer"
           :title="page.title || '交互页'"
           @load="onFrameLoad"
