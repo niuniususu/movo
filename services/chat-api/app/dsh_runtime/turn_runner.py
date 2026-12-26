@@ -42,7 +42,7 @@ from app.dsh_runtime.image_input import image_content_blocks
 from app.dsh_runtime.personal_inputs import stage_personal_inputs
 from app.knowledge_references.admission import reference_prompt
 from app.enterprise_capabilities.knowledge.usage_tracking import record_answer_usage
-from app.movo_ui.protocol import UiContext
+from app.movo_ui.protocol import UiContext, extract_directive
 from app.movo_ui.service import handle_tool_ui, raw_tool_value
 
 
@@ -319,7 +319,11 @@ class DshTurnRunner:
                     and isinstance(projected.get("payload"), dict)
                     and projected["payload"].get("ok") is True
                 ):
-                    ui_directive = await self._tool_ui_directive(
+                    # RACE-01: the turn-start binding read is a fast path only.
+                    # _tool_ui_directive lazily re-resolves the business agent
+                    # binding (bounded retries) when a tool result actually
+                    # carries a movo.ui directive and the turn had no agent yet.
+                    ui_directive, resolved_key, resolved_version = await self._tool_ui_directive(
                         event.payload,
                         projected["payload"],
                         binding=binding,
@@ -328,6 +332,10 @@ class DshTurnRunner:
                         agent_key=agent_key,
                         agent_version=agent_version,
                     )
+                    if resolved_key is not None and agent_key is None:
+                        # Remember the late-resolved binding for the rest of the turn.
+                        agent_key = resolved_key
+                        agent_version = resolved_version
                     if ui_directive is not None:
                         projected = {
                             **projected,
@@ -534,6 +542,56 @@ class DshTurnRunner:
             )
         return status
 
+    # RACE-01: dsh_chat.py prepares (and the worker starts) the turn BEFORE it
+    # awaits bind_conversation_agent, so the first turn of a new agent
+    # conversation can read no binding at turn start. A turn-start read stays
+    # the fast path (no delay when already bound); when it came back empty and
+    # a tool result really carries a movo.ui directive, the binding is re-read
+    # lazily with a bounded short retry.
+    _LATE_BINDING_ATTEMPTS = 5
+    _LATE_BINDING_DELAY_SECONDS = 0.1
+
+    @staticmethod
+    def _agent_identity(agent_binding: Any) -> tuple[str | None, int | None]:
+        if not isinstance(agent_binding, dict):
+            return None, None
+        key = str(agent_binding.get("agent_key") or "").strip() or None
+        try:
+            version = int(agent_binding.get("agent_version") or 0) or None
+        except (TypeError, ValueError):
+            version = None
+        return key, version
+
+    @classmethod
+    async def _late_agent_binding(
+        cls, binding: dict[str, Any], *, message_id: str | None = None
+    ) -> tuple[str | None, int | None]:
+        """Re-read ``conversation_agent`` with a bounded retry (only after an empty turn-start read)."""
+        main_id = str(binding.get("tenant_id") or "")
+        conversation_id = str(binding.get("conversation_id") or "")
+        attempts = max(1, int(cls._LATE_BINDING_ATTEMPTS))
+        delay = float(cls._LATE_BINDING_DELAY_SECONDS)
+        for attempt in range(attempts):
+            try:
+                row = await conversation_agent(main_id, conversation_id)
+            except Exception:
+                logger.warning(
+                    "failed to re-read business agent binding for turn UI context",
+                    extra={"event": "movo.ui.agent_binding_reread_failed", "message_id": message_id, "attempt": attempt + 1},
+                )
+                row = None
+            key, version = cls._agent_identity(row)
+            if key is not None:
+                if attempt > 0:
+                    logger.info(
+                        "movo.ui business agent binding appeared after turn start",
+                        extra={"event": "movo.ui.agent_binding_late", "message_id": message_id, "attempt": attempt + 1, "agent_key": key},
+                    )
+                return key, version
+            if attempt + 1 < attempts:
+                await asyncio.sleep(delay)
+        return None, None
+
     @staticmethod
     async def _tool_ui_directive(
         event_payload: dict[str, Any],
@@ -544,12 +602,21 @@ class DshTurnRunner:
         user_id: str,
         agent_key: str | None,
         agent_version: int | None,
-    ) -> dict[str, Any] | None:
-        """movo.ui v2: normalized public directive for a successful tool item."""
+    ) -> tuple[dict[str, Any] | None, str | None, int | None]:
+        """movo.ui v2: normalized public directive for a successful tool item.
+
+        Returns ``(directive, agent_key, agent_version)``; when the directive
+        needed a business agent but the turn started without one (RACE-01),
+        the binding is re-resolved here before the handler runs.
+        """
         try:
             raw_value = raw_tool_value(event_payload)
-            if raw_value is None:
-                return None
+            if raw_value is None or extract_directive(raw_value) is None:
+                return None, agent_key, agent_version
+            if agent_key is None:
+                agent_key, agent_version = await DshTurnRunner._late_agent_binding(
+                    binding, message_id=message_id
+                )
             ctx = UiContext(
                 main_id=str(binding.get("tenant_id") or ""),
                 user_id=user_id,
@@ -560,13 +627,13 @@ class DshTurnRunner:
                 agent_key=agent_key,
                 agent_version=agent_version,
             )
-            return await handle_tool_ui(ctx, raw_value)
+            return await handle_tool_ui(ctx, raw_value), agent_key, agent_version
         except Exception:
             logger.exception(
                 "failed to derive movo.ui directive from tool result",
                 extra={"event": "movo.ui.turn_directive_failed", "message_id": message_id},
             )
-            return None
+            return None, agent_key, agent_version
 
     async def _attach_cursor(self, binding: dict[str, Any], message_id: str) -> int:
         durable = int(binding.get("event_cursor") or 0)
