@@ -175,11 +175,15 @@ function openCreate(): void {
 
 function handleCreated(created: BusinessAgent): void {
   createVisible.value = false;
-  void router.push({ name: 'BusinessAgentConfig', params: { id: created.id } });
+  void router.push({ name: 'BusinessAgentPipeline', params: { id: created.id } });
 }
 
 function handleConfigure(row: BusinessAgent): void {
   void router.push({ name: 'BusinessAgentConfig', params: { id: row.id } });
+}
+
+function handlePipeline(row: BusinessAgent): void {
+  void router.push({ name: 'BusinessAgentPipeline', params: { id: row.id } });
 }
 
 function openVersions(row: BusinessAgent): void {
@@ -324,6 +328,7 @@ const columns = computed<DataTableColumns<BusinessAgent>>(() => {
       render: (row) =>
         h('div', { class: 'business-agents-actions' }, [
           actionButton(t('businessAgents.action.configure'), 'primary', () => handleConfigure(row), true),
+          actionButton(t('businessAgents.action.pipeline'), 'primary', () => handlePipeline(row)),
           actionButton(t('businessAgents.action.versions'), 'default', () => openVersions(row)),
           actionButton(t('businessAgents.action.publish'), 'primary', () => ask('publish', row)),
           row.status === 'disabled'

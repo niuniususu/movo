@@ -35,6 +35,12 @@ export interface BusinessAgent {
   subAgents: BusinessAgentSubAgent[];
   cards: Array<Record<string, any>>;
   entry: BusinessAgentEntry;
+  /** Declarative interactive pages (form / component snapshots) exposed by this agent. */
+  pages?: BusinessAgentPage[];
+  /** Declarative flows. The pipeline wizard never edits them (advanced editor / API only). */
+  flows?: Array<Record<string, any>>;
+  /** Declarative UI bindings. The pipeline wizard never edits them (advanced editor / API only). */
+  uiBindings?: Array<Record<string, any>>;
   status: 'draft' | 'active' | 'disabled' | string;
   draftRevision: number;
   publishedVersion: number;
@@ -43,6 +49,33 @@ export interface BusinessAgent {
   updatedAt: string;
   createdBy: string;
   updatedBy: string;
+}
+
+/** One action declared on a `kind=component` page (T-0099 / T-0101). */
+export interface BusinessAgentPageAction {
+  name: string;
+  label: string;
+  fields?: Record<string, string>;
+}
+
+/**
+ * A declarative interactive page stored in `agent.pages[]`.
+ *
+ * The backend only accepts `kind: 'form' | 'component'` (a UI-library component with
+ * `kind: 'html'` cannot be stored as an agent page) and requires a non-empty `html`.
+ */
+export interface BusinessAgentPage {
+  id: string;
+  kind: 'form' | 'component' | string;
+  title: string;
+  /** Display name copied from the UI component library (optional, kept for traceability). */
+  name?: string;
+  display?: 'inline' | 'drawer' | string;
+  html?: string;
+  schema?: Record<string, any> | null;
+  actions?: BusinessAgentPageAction[];
+  ttlSeconds?: number;
+  [key: string]: any;
 }
 
 export interface BusinessAgentPayload {
@@ -250,4 +283,146 @@ export async function enableBusinessAgent(agent: BusinessAgent): Promise<Busines
 export async function deleteBusinessAgent(id: string): Promise<BusinessAgentDeleteResult> {
   const { data } = await apiClient.delete<BusinessAgentDeleteResult>(agentPath(id));
   return data;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pipeline wizard (#26 / T-0106c): partial managed-field PATCH, AI suggestion  */
+/* and the read-only tool catalog that backs step ② of the wizard.             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The only fields the pipeline wizard writes. Everything else on the agent
+ * (`flows`, `uiBindings`, `icon`, `cards`, `entry`, `toolApproval`, ...) is left
+ * for the advanced editor and is never part of this PATCH payload.
+ */
+export interface BusinessAgentPipelinePatch {
+  name?: string;
+  description?: string;
+  instructions?: string;
+  modelInstanceId?: string;
+  toolAllowlist?: string[];
+  /** Empty array = inherit every enabled organization plugin; non-empty = only those installation ids. */
+  pluginIds?: string[];
+  skillIds?: string[];
+  defaultSkillId?: string;
+  subAgents?: BusinessAgentSubAgent[];
+  pages?: BusinessAgentPage[];
+}
+
+/**
+ * Partial PATCH: send only the managed fields that changed so the backend's
+ * `exclude_unset` update path keeps every other stored field untouched.
+ */
+export async function patchBusinessAgent(id: string, payload: BusinessAgentPipelinePatch): Promise<BusinessAgent> {
+  const { data } = await apiClient.patch<BusinessAgent>(agentPath(id), payload);
+  return data;
+}
+
+export interface BusinessAgentAiSuggestion {
+  name: string;
+  key: string;
+  description: string;
+  instructions: string;
+  /** Catalog keys (`external_search`, `tool:<toolId>`), never plugin tools. */
+  recommendedTools?: string[];
+  /** Display names of installed organization plugins. */
+  recommendedPlugins?: string[];
+  /** Plugin installation ids matching recommendedPlugins, directly usable as `pluginIds`. */
+  recommendedPluginIds?: string[];
+  /** Allowlist names (compiled tool names) matching recommendedTools. */
+  recommendedToolAllowlist?: string[];
+  /** UI kinds the model thinks fit the intent (`form` / `component`). */
+  recommendedUiKinds?: string[];
+  rationale?: string;
+  questions?: string[];
+}
+
+export interface BusinessAgentAiSuggestResult {
+  ok: boolean;
+  source: 'model' | 'heuristic';
+  suggestion: BusinessAgentAiSuggestion;
+  model?: { name?: string; displayName?: string; instanceId?: string } | null;
+  warning?: string;
+}
+
+/**
+ * `POST /api/business-agents/ai-suggest` — ask the platform model (or the
+ * deterministic heuristic fallback) for a configuration proposal.
+ *
+ * Generous timeout: a model call is much slower than the client's 10s default.
+ */
+export async function aiSuggest(intent: string, agentId?: string): Promise<BusinessAgentAiSuggestResult> {
+  const body: Record<string, string> = { intent };
+  if (agentId) body.agentId = agentId;
+  const { data } = await apiClient.post<BusinessAgentAiSuggestResult>('/api/business-agents/ai-suggest', body, {
+    timeout: 180000,
+  });
+  // Defensive unwrap for `{ code, data }` envelopes used by a few admin proxies.
+  const raw = data as any;
+  const result = raw && !raw.suggestion && raw.data && raw.data.suggestion ? raw.data : raw;
+  return result as BusinessAgentAiSuggestResult;
+}
+
+export type ToolCatalogLayer = 'base' | 'plugin' | 'business';
+
+export interface ToolCatalogItem {
+  /** Catalog identity: internal tool name (base), `<plugin>:<tool>` (plugin), `tool:<toolId>` (business). */
+  key: string;
+  name: string;
+  label?: string;
+  description?: string;
+  category: string;
+  layer: ToolCatalogLayer | string;
+  /** `platform`, `plugin:<pluginName>` or `external`. */
+  source: string;
+  enabled: boolean;
+  deletable?: boolean;
+  toggleable?: boolean;
+  configurable?: boolean;
+  configUrl?: string | null;
+  configKind?: string | null;
+  controlName?: string | null;
+  /** Name to write into `agent.toolAllowlist` (base / HTTP business tools). */
+  allowlistName?: string | null;
+  compiledName?: string | null;
+  /** MCP business tools may compile to several names; write every one of them. */
+  compiledNames?: string[];
+  icon?: string | null;
+  pluginId?: string;
+  pluginName?: string;
+  pluginVersion?: string;
+  toolId?: string;
+  toolType?: string;
+}
+
+export interface ToolCatalogSummary {
+  total: number;
+  base: number;
+  plugin: number;
+  business: number;
+  enabled: number;
+}
+
+export interface ToolCatalogResponse {
+  items: ToolCatalogItem[];
+  categories: string[];
+  summary?: ToolCatalogSummary;
+}
+
+/**
+ * `GET /api/tools/catalog` — read-only view over platform controls, plugin
+ * tools and business (external) tools. Accepts either the documented
+ * `{ items, categories, summary }` object or a bare array.
+ */
+export async function fetchToolCatalog(): Promise<ToolCatalogResponse> {
+  const { data } = await apiClient.get<ToolCatalogResponse | ToolCatalogItem[]>('/api/tools/catalog');
+  if (Array.isArray(data)) {
+    return { items: data, categories: [] };
+  }
+  const raw = (data || {}) as Partial<ToolCatalogResponse>;
+  return {
+    items: Array.isArray(raw.items) ? raw.items : [],
+    categories: Array.isArray(raw.categories) ? raw.categories : [],
+    summary: raw.summary,
+  };
 }

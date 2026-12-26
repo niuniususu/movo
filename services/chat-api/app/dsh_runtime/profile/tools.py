@@ -127,6 +127,7 @@ class ToolProfileCompiler:
         search_availability: Callable[[str], Awaitable[bool]] | None = None,
         presentation_availability: Callable[[str], Awaitable[bool]] | None = None,
         internal_availability: Any = None,
+        tool_controls_provider: Callable[[str], Awaitable[set[str]]] | None = None,
     ) -> None:
         self._catalog = catalog
         self._internal_catalog = internal_catalog
@@ -134,6 +135,37 @@ class ToolProfileCompiler:
         self._search_availability = search_availability
         self._presentation_availability = presentation_availability
         self._internal_availability = internal_availability
+        # T-0106a: optional injectable source of admin-configured tool-control
+        # keys (``tool_controls`` collection, ``enabled: false``). Production
+        # reads Mongo directly; tests can pass a fake async provider.
+        self._tool_controls_provider = tool_controls_provider
+
+    async def _disabled_tool_keys(self, tenant_id: str) -> set[str]:
+        """Return the tenant's disabled control keys (best effort, never fatal).
+
+        Keys are either internal compiled tool names (``external_search``) or
+        ``tool:<external_tool_id>`` for organization business tools. Plugin
+        tools are managed by the plugin installation row, not here.
+        """
+        try:
+            if self._tool_controls_provider is not None:
+                raw = await self._tool_controls_provider(tenant_id)
+                return {str(key).strip() for key in (raw or ()) if str(key).strip()}
+            from app.core.db import get_db
+
+            cursor = get_db()["tool_controls"].find(
+                {"main_id": str(tenant_id), "enabled": False}, {"key": 1}
+            )
+            return {
+                str(row.get("key") or "").strip()
+                async for row in cursor
+                if str(row.get("key") or "").strip()
+            }
+        except Exception:
+            # A control-plane read failure must not remove every tool from the
+            # profile: fail open and keep the pre-existing behaviour.
+            logger.warning("tool_controls_read_failed tenant_id=%s", tenant_id, exc_info=True)
+            return set()
 
     async def compile(self, *, tenant_id: str, user_id: str) -> tuple[ToolProfileDefinition, ...]:
         rows = await self._catalog.list_enabled(tenant_id, user_id)
@@ -198,13 +230,32 @@ class ToolProfileCompiler:
                     delivery_mode=capability.delivery_mode,
                     consumes_execution_evidence=capability.consumes_execution_evidence,
                 ))
+        # T-0106a: admin tool switches from ``tool_controls``. Internal tools
+        # match by compiled name; organization business tools match either the
+        # compiled name or the ``tool:<external_tool_id>`` control key. This
+        # runs before the agent allowlist policy so a disabled tool can never
+        # be re-enabled by listing it in ``tool_allowlist``.
+        disabled_keys = await self._disabled_tool_keys(tenant_id)
+        if disabled_keys:
+            disabled_external_ids = {
+                key[len("tool:"):] for key in disabled_keys if key.startswith("tool:")
+            }
+            definitions = [
+                item
+                for item in definitions
+                if item.name not in disabled_keys
+                and not (
+                    item.source_type in {"http", "mcp"}
+                    and item.external_tool_id in disabled_external_ids
+                )
+            ]
         names = [item.name for item in definitions]
         if len(names) != len(set(names)):
             raise ValueError("compiled Tool Profile contains duplicate names")
         logger.info(
             "tool_profile_compiled tenant_id=%s user_id=%s external_candidates=%d "
-            "external_allowed=%d total_count=%d mcp_tools=%s",
-            tenant_id, user_id, candidate_count, len(rows), len(definitions),
+            "external_allowed=%d disabled_controls=%d total_count=%d mcp_tools=%s",
+            tenant_id, user_id, candidate_count, len(rows), len(disabled_keys), len(definitions),
             [(item.external_tool_id, item.mcp_tool_name, item.name)
              for item in definitions if item.source_type == "mcp"],
         )

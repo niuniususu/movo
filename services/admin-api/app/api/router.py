@@ -6,6 +6,9 @@ from app.api.routes import knowledge_wiki
 from app.api.routes import knowledge_usage
 from app.api.routes import knowledge_graph
 from app.api.routes import knowledge_wiki_tree
+from app.api.routes import tool_catalog
+from app.api.routes import ui_components
+from app.api.routes import business_agent_ai
 
 api_router = APIRouter()
 api_router.include_router(knowledge_usage.router, prefix="/knowledge/usage", tags=["knowledge-usage"])
@@ -41,7 +44,11 @@ api_router.include_router(skills.router, prefix="/skills", tags=["skills"])
 api_router.include_router(skill_preparation_records.router, prefix="/skills", tags=["skills"])
 api_router.include_router(dsh_plugins.router, prefix="/dsh-plugins", tags=["dsh-plugins"])
 api_router.include_router(skill_lifecycle.router, prefix="/skills", tags=["skills"])
+# T-0106a: register the unified catalog before the legacy /tools router so
+# GET /tools/catalog is not captured by GET /tools/{tool_id}.
+api_router.include_router(tool_catalog.router, prefix="/tools", tags=["tools"])
 api_router.include_router(tools.router, prefix="/tools", tags=["tools"])
+api_router.include_router(ui_components.router, prefix="/ui-components", tags=["ui-components"])
 api_router.include_router(external_search.router, prefix="/settings/external-search", tags=["external-search"])
 api_router.include_router(page_collection.router, prefix="/settings/page-collection", tags=["page-collection"])
 api_router.include_router(presentation_settings.router, prefix="/settings/presentation", tags=["presentation-settings"])
@@ -50,4 +57,5 @@ api_router.include_router(topic_admission.router, prefix="/settings/topic-admiss
 api_router.include_router(sandbox_settings.router, prefix="/settings/sandbox", tags=["sandbox-settings"])
 
 from app.api.routes import business_agents
+api_router.include_router(business_agent_ai.router, prefix="/business-agents", tags=["business-agents"])
 api_router.include_router(business_agents.router, prefix="/business-agents", tags=["business-agents"])

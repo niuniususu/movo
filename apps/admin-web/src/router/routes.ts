@@ -13,7 +13,7 @@ import { DshPluginsIcon } from '@/icons/DshPluginsIcon';
 import { SettingsIcon } from '@/icons/SettingsIcon';
 import { PositionRolesIcon } from '@/icons/PositionRolesIcon';
 import { SystemAuditIcon } from '@/icons/SystemAuditIcon';
-import { ArchiveOutline, BookOutline, GitNetworkOutline, LinkOutline, PulseOutline } from '@vicons/ionicons5';
+import { ArchiveOutline, BookOutline, ExtensionPuzzleOutline, GitNetworkOutline, LinkOutline, PulseOutline } from '@vicons/ionicons5';
 import adminProductUiExtension from '@movo-admin-product-extension';
 
 const productRoutes = adminProductUiExtension.routes ?? [];
@@ -93,10 +93,24 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: 'businessAgents.title', icon: BusinessAgentsIcon },
       },
       {
+        // Must be declared before `/business-agents/:id`: the static `pipeline` segment wins over `:id`,
+        // and keeping the order explicit protects against future reuse of the detail route.
+        path: '/business-agents/:id/pipeline',
+        name: 'BusinessAgentPipeline',
+        component: () => import('@/views/business-agents/BusinessAgentPipelinePage.vue'),
+        meta: { title: 'legacy.business_agent_pipeline', hideInMenu: true },
+      },
+      {
         path: '/business-agents/:id',
         name: 'BusinessAgentConfig',
         component: () => import('@/views/business-agents/BusinessAgentConfigPage.vue'),
         meta: { title: 'businessAgents.config.title', hideInMenu: true },
+      },
+      {
+        path: '/ui-components',
+        name: 'UiComponents',
+        component: () => import('@/views/ui-components/UiComponentsPage.vue'),
+        meta: { title: 'legacy.ui_components', icon: ExtensionPuzzleOutline },
       },
       {
         path: '/dsh-plugins',
@@ -108,7 +122,7 @@ export const appRoutes: RouteRecordRaw[] = [
         path: '/tools',
         name: 'Tools',
         component: () => import('@/views/tools/ToolsPage.vue'),
-        meta: { title: 'legacy.tools_mcp', icon: ToolsMcpIcon },
+        meta: { title: 'legacy.tools_center', icon: ToolsMcpIcon },
       },
       {
         path: '/tools/new',

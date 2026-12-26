@@ -40,6 +40,18 @@
             <n-button
               secondary
               size="small"
+              class="config-pipeline-btn"
+              :disabled="saving || publishing || statusBusy || loading"
+              @click="openPipeline"
+            >
+              <template #icon>
+                <n-icon :component="GitNetworkOutline" />
+              </template>
+              {{ t('businessAgents.config.switchToPipeline') }}
+            </n-button>
+            <n-button
+              secondary
+              size="small"
               class="config-history-btn"
               :disabled="saving || publishing || statusBusy"
               @click="openVersions"
@@ -901,6 +913,12 @@ function goBack(): void {
 function openVersions(): void {
   if (!agent.value || confirmBusy.value) return;
   versionsVisible.value = true;
+}
+
+function openPipeline(): void {
+  if (saving.value || publishing.value || statusBusy.value || loading.value) return;
+  if (isDirty.value && !window.confirm('当前有未保存的修改，切换到流水线向导后会丢失，确定继续？')) return;
+  void router.push({ name: 'BusinessAgentPipeline', params: { id: String(route.params.id || '') } });
 }
 
 async function handleVersionChanged(): Promise<void> {
