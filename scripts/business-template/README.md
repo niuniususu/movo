@@ -369,6 +369,23 @@ $node = 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\
 - allowlist 约定：`toolAllowlist` 非空时只过滤**平台编译工具**（`askai_http_*`、`external_search` 等），**不过滤 DSH 插件工具**；`pluginIds: []` 的 Agent 自动看到全部已启用 org 插件（`movo-web-tools` 的 `file_export` / `file_read` / `notify_send`）。pack 仍把这三个插件工具写进 allowlist 作为依赖约定（无害）；要用 `external_search` 这类平台工具必须显式在 allowlist 里。依据 `compiler.py::_apply_agent_tool_policy` 与 `session-composer.mjs::enterpriseToolNames`，详见 [capability-packs/README.md §7](../capability-packs/README.md)。
 - 撤销：删 instructions 里 marker 起的片段，并从 allowlist 移除不再使用的 pack 工具名，PATCH + publish（无 uninstall 命令）。
 
+### 5.9 复用 DSH 插件自带的 skills（plugin-skills-bridge）
+
+DSH 桌面插件包（`%USERPROFILE%\.dsh\profiles\desktop\node_modules\<包名>`）里常带纯文本 Agent Skills（`SKILL.md` + `references/` 等）。业务 Agent 看不到桌面 profile；[`../plugin-skills-bridge/README.md`](../plugin-skills-bridge/README.md) 的脚本把选中的 skill 导入为 MOVO ordinary Skill（写文档 / 传资源 / `publish` / `enabled`），再把 skill id 并集进测试 Agent 的 `skillIds` 并 publish。不需要装 DSH 插件本体，也不改任何容器 env。
+
+```powershell
+$node = 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
+& $node scripts/plugin-skills-bridge/import.mjs --from-desktop dsh-expert --list
+& $node scripts/plugin-skills-bridge/import.mjs --from-desktop dsh-expert --skill analytics-reporting --skill marketing-review --out D:\movo-poc\poc\t110-evidence\skills-bridge-map.json
+& $node scripts/plugin-skills-bridge/attach.mjs --agent t106-e2e-pipeline --map D:\movo-poc\poc\t110-evidence\skills-bridge-map.json --dry-run
+& $node scripts/plugin-skills-bridge/attach.mjs --agent t106-e2e-pipeline --map D:\movo-poc\poc\t110-evidence\skills-bridge-map.json
+```
+
+- 只导入 `SKILL.md` + `references/|scripts/|assets/` 下的 UTF-8 文本（单文件 ≤8MiB、总计 ≤16MiB）；frontmatter `name`/`description` → MOVO Skill 字段，正文 → `skillMarkdown`，marker 在 `config.pluginSkillsBridge`。幂等（无变化不 PUT / 不 publish）；`attach` 只 PATCH `skillIds`（并集），不动 `defaultSkillId` 等其它字段，skill 或 pin 有变化才 publish 新 Agent 版本。
+- 已实测（T-0110b）：`dsh-expert` 的 `analytics-reporting`（skill `4484756b893f416ea5178768340348f3`）与 `marketing-review`（`88c0f3bdf6934e11bf0d0ec04894fbed`）绑到 `t106-e2e-pipeline`（Agent pv2→3）；chat-api 编译的 `skillProfile.skills` 含两项，真实模型会话自动加载了两个 skill，只加载 marketing-review 时还读到了 `references/marketing-copy-playbook.md`。详见 `D:\movo-poc\poc\t110-evidence\skills-bridge-*.json`。
+- 限制：多 skill 同会话时 `skill_resource_read` 只读最近调用的 active skill 的资源（既有平台行为，读较早 skill 的 references 会报 `Skill has no package resources`）；依赖 DSH 专属工具的 skill（如 office-kit）缺工具不要直接导入。撤销：`PATCH /business-agents/{id}` 去掉 skill id → `publish`，再 `DELETE /admin-api/api/skills/{id}`。
+- **on-demand deferred 尚未启用**：`sandbox-manager` 的 `runtime_mode=on_demand`，但 chat-api 进程没有 `MOVO_SANDBOX_MANAGER_URL` / `MOVO_SANDBOX_MANAGER_TOKEN`（`uses_on_demand_runtime()==false`），当前插件仍随 profile 常驻、无 `deferredPlugins`。启用需 lead 注入 env 并重建 chat-api；那会把 `plugins` 清空、改走按需容器（影响现有业务，本次只评估未启用，也不是桥接的前提）。
+
 ## 6. 自定义组件契约
 
 `pages[]` 里加一条 `kind:"component"` 的页面，再由 `uiBindings` 产出 `custom.<name>` 指令触发它。组件 HTML 由平台管理员（你的 setup 脚本）配置，与交互页同一信任级；运行在 `sandbox="allow-scripts allow-forms"`、`referrerpolicy="no-referrer"` 的 opaque origin iframe 里。
@@ -426,3 +443,13 @@ $node = 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\
 - 不引入 DSH 插件、不改平台源码 / 部署 / compose；业务侧需要的任何平台能力缺口，回报给项目负责人并记为平台缺口。
 - 真实模型编排仍由 Agent 的 instructions + 工具驱动；`movo_runs` 台账只落库 + API，不提供用户可见的流程 UI。
 - 「AI 生成组件」只发生在作者阶段；运行时不自动生成/发布组件，组件随 Agent 版本冻结。
+
+## 9. MCP 工具接入（平台已有能力）
+
+业务 Agent 可以直接调用工具中心里的 MCP 工具，不需要改模板或平台代码（T-0110c 已实测，见 [`../mcp-demo/README.md`](../mcp-demo/README.md)）：
+
+- **前提**：MCP 服务必须是 **Streamable HTTP** 端点，且能从 `chat-api` 容器访问到（宿主机用 `host.docker.internal`）。
+- **接入**：Admin API `POST /admin-api/api/tools` 新建 `type=mcp` 外部工具（`config.endpoint`，可选 `headers` / `authType=bearer|api_key` / `authToken` / `apiKeyHeader` / `timeoutSeconds`）→ `POST .../tools/{id}/discover` 拉回 `discoveredTools` → 把工具名写入 `config.enabledToolNames` 并 `PATCH status=active`（MCP 工具至少启用 1 个工具才能激活）→ 把编译名 `askai_mcp_<标签>_<hash>` 写进 Agent 的 `toolAllowlist` → `publish` 出新版本。
+- **审批与风险**：`readOnlyHint` / `destructiveHint` 只决定风险等级（read / dangerous）；是否要审批由 Agent 的 `toolApproval` 决定。写操作建议声明 `destructiveHint`、设 `config.restricted=true` 或配审批。
+- **限制**：仅 Streamable HTTP（不支持 stdio / 旧 SSE）；认证仅静态 header、Bearer、API Key，不支持 OAuth。`outputSchema` 会被严格校验，`structuredContent` 必须与之一致。
+- **插件自带 `mcpServers`**：目前没有消费者、不会自动透传，属于后续平台改动。
