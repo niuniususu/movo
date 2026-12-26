@@ -237,3 +237,20 @@ document.getElementById('submit').addEventListener('click', function () {
 - **LABELS-01**（日志 `D:\movo-poc\poc\t99-t12-selftest\labels\labels-selftest.log`）：真实 t93 海报页 opaque 沙箱选模板提交，
   详情为中文标签 + `所选项：白纸编辑`；动态模板卡改选后更新为 `暖阳市集`；travel / 新式表单 / select 组 / 优先级单测 PASS。
 - 最终 live E2E（投诉处理单 / t95 / t97 回归）由 verifier 执行。
+
+## 6. 步骤徽标与自定义组件（T-0099 §2.3，t12）
+
+- **步骤徽标** `StepBadge`（`../component/StepBadge.vue`）：指令带 `ui.run`（`{runId,flowId,flowTitle,stepIndex,stepCount,stepTitle}`，
+  `stepIndex` 0 基）时显示 `第 {stepIndex+1}/{stepCount} 步 · {stepTitle||flowTitle}`（两标题都空则只显示 `第 i/n 步`）；无 run 不渲染，旧卡片外观不变。
+  - `InteractionInlineCard.vue`：新增可选 `run` prop，徽标在 `.movo-inline-head`（状态行）与终态行；`AssistantMessageBody` 从 `open_form` 指令透传。
+  - `InteractionDrawer.vue`：新增可选 `run` prop，徽标在 `.movo-interaction-status` 状态行；无 `interactionId` 的 legacy 抽屉用 `[data-interaction-runbar]` 小条。
+    `InteractionDrawerHost.vue` 从实时 `open_form` 指令按 `interactionId` 建 `runByInteraction` 映射 → `activeRun`，透传给抽屉（手工打开且无指令时无徽标）。
+  - `JobCards.vue`：`run: normalizeUiRun(directive.run)`，徽标在 `.movo-job-card__head`（标题与状态徽标之间）。
+  - `ArtifactCard.vue`：新增可选 `run` prop，徽标在 `.movo-artifact-card__head`；`AssistantMessageBody` 从创建该 artifact 的指令透传。
+  - DOM：`[data-movo-step-badge]` + `data-step-index` / `data-step-count`。
+- **自定义 HTML 组件**（`CustomComponentCard` / `componentBridge.ts` / `api/uiComponents.ts` / `component/README.md`）：
+  `payload.ui.type` 以 `custom.` 开头且带 `componentId` → `movoUi.ts` 的 `isCustomComponentDirective` 识别，`AssistantMessageBody` 内联渲染（不再记 unsupported）；
+  无 `componentId` 的 `custom.*` 仍未知、安全忽略。组件桥与交互页互不影响：独立的 `movo:component-ready / init / action / action-result / height` 协议。
+  页面契约（`window.MovoComponent.emit / onInit / getData`、init 形状、8000 字符上限、`[组件操作]` 消息、示例）见 `../component/README.md`。
+- 自测（`D:\movo-poc\poc\t99-t12-selftest\`）：`t12-browser.mjs`（真实 Vue 组件 + headless Chrome + mock API）与 `node-bridge.test.mjs`；
+  `labels\run.mjs` 为 LABELS-01；`t12-browser.log` / `t12-result.json` / `node-selftest.log` 为输出。

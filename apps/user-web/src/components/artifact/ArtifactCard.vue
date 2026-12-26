@@ -11,6 +11,8 @@
 import { computed, ref } from 'vue'
 import { artifactMetaMap } from './artifactStore'
 import { downloadArtifactFile, ArtifactHttpError } from '../../api/artifactDocs'
+import StepBadge from '../component/StepBadge.vue'
+import type { MovoUiRun } from '../interaction/movoUi'
 
 const props = withDefaults(defineProps<{
   artifactId: string
@@ -20,6 +22,8 @@ const props = withDefaults(defineProps<{
   kind?: string
   summary?: string
   authToken?: string
+  /** T-0099: flow step metadata from the directive that created this artifact (no run → no badge). */
+  run?: MovoUiRun | Record<string, any> | null
 }>(), {
   title: '',
   version: 0,
@@ -27,6 +31,7 @@ const props = withDefaults(defineProps<{
   kind: 'html',
   summary: '',
   authToken: '',
+  run: null,
 })
 
 const emit = defineEmits<{
@@ -92,6 +97,7 @@ async function download(): Promise<void> {
     <div class="movo-artifact-card__body">
       <div class="movo-artifact-card__head">
         <span class="movo-artifact-card__title" :title="effectiveTitle" data-artifact-card-title>{{ effectiveTitle }}</span>
+        <StepBadge :run="run" />
         <span class="movo-artifact-card__badge" data-artifact-card-badge>v{{ effectiveVersion }}</span>
         <span class="movo-artifact-card__author" data-artifact-card-author-label>{{ authorLabel }}</span>
       </div>

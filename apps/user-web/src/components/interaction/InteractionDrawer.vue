@@ -23,6 +23,8 @@ import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { InteractionPage } from '../../api/interactionPages'
 import { createFileUploadBridge, injectFormBridge, mergeFormLabels, normalizeFormMeta, resolveFileFieldOptions } from './formBridge'
 import type { InteractionFormMeta } from './formBridge'
+import type { MovoUiRun } from './movoUi'
+import StepBadge from '../component/StepBadge.vue'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -35,6 +37,8 @@ const props = withDefaults(defineProps<{
   submitting?: boolean
   error?: string | null
   authToken?: string | null
+  /** T-0099: flow step metadata from the `open_form` directive (no run → no badge). */
+  run?: MovoUiRun | Record<string, any> | null
 }>(), {
   data: null,
   interactionId: null,
@@ -44,6 +48,7 @@ const props = withDefaults(defineProps<{
   submitting: false,
   error: null,
   authToken: null,
+  run: null,
 })
 
 const emit = defineEmits<{
@@ -292,6 +297,7 @@ watch(() => props.data, () => {
         >
           <span class="movo-interaction-status__dot" aria-hidden="true"></span>
           <span class="movo-interaction-status__label">{{ statusLabel }}</span>
+          <StepBadge :run="run" />
           <span v-if="remainingText" class="movo-interaction-status__time" data-interaction-remaining>{{ remainingText }}</span>
           <span v-if="error" class="movo-interaction-status__error" data-interaction-error>{{ error }}</span>
           <span class="movo-interaction-status__spacer"></span>
@@ -311,6 +317,9 @@ watch(() => props.data, () => {
             :disabled="submitting"
             @click="emit('reopen')"
           >{{ normalizedStatus === 'submitted' ? '重新填写' : '重新打开' }}</button>
+        </div>
+        <div v-else-if="run" class="movo-interaction-runbar" data-interaction-runbar>
+          <StepBadge :run="run" />
         </div>
 
         <iframe
@@ -382,6 +391,15 @@ watch(() => props.data, () => {
 .movo-interaction-status__btn:disabled { opacity: .6; cursor: default; }
 .movo-interaction-status__btn--primary { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
 .movo-interaction-status__btn--primary:hover:not(:disabled) { background: #dbeafe; }
+.movo-interaction-runbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
 .movo-interaction-frame {
   display: block;
   flex: 1;

@@ -40,7 +40,8 @@ import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import InteractionDrawer from './InteractionDrawer.vue'
 import ConversationArtifactsDrawer, { type ConversationArtifactEntry } from './ConversationArtifactsDrawer.vue'
 import ConversationHistoryDrawer from './ConversationHistoryDrawer.vue'
-import { noteUnknownUiDirective, readUiDirective } from './movoUi'
+import { noteUnknownUiDirective, normalizeUiRun, readUiDirective } from './movoUi'
+import type { MovoUiRun } from './movoUi'
 import { jobResultRevision } from './jobResults'
 import { listArtifacts, type ArtifactSummary } from '../../api/artifactDocs'
 import { collectArtifactDirectives } from '../artifact/artifactStore'
@@ -64,12 +65,14 @@ const emit = defineEmits<{
   (e: 'jump-turn', index: number): void
 }>()
 
-interface OpenFormDirective { key: string; pageId: string; interactionId?: string; data: Record<string, any> }
+interface OpenFormDirective { key: string; pageId: string; interactionId?: string; data: Record<string, any>; run?: MovoUiRun | null }
 
 const pages = ref<InteractionPageMeta[]>([])
 const activePage = ref<InteractionPage | null>(null)
 const activeData = ref<Record<string, any>>({})
 const activeInteraction = ref<InteractionPublic | null>(null)
+/** T-0099: run metadata for a legacy (no interactionId) drawer page opened from a directive. */
+const legacyRun = ref<MovoUiRun | null>(null)
 const show = ref(false)
 const artifactsOpen = ref(false)
 const historyOpen = ref(false)
@@ -355,12 +358,13 @@ function tick(): void {
 /* Manual toolbar button                                               */
 /* ------------------------------------------------------------------ */
 
-async function openLegacyPage(pageId: string, data: Record<string, any>): Promise<void> {
+async function openLegacyPage(pageId: string, data: Record<string, any>, run?: MovoUiRun | null): Promise<void> {
   activeInteraction.value = null
   const page = await loadPage(pageId)
   if (!page) { notice.value = '交互页不可用。'; return }
   activePage.value = page
   activeData.value = data && typeof data === 'object' ? data : {}
+  legacyRun.value = normalizeUiRun(run)
   notice.value = ''
   show.value = true
 }
@@ -558,10 +562,27 @@ const openFormDirectives = computed<OpenFormDirective[]>(() => {
         pageId: directive.pageId ? String(directive.pageId) : '',
         interactionId,
         data: directive.data && typeof directive.data === 'object' ? directive.data : {},
+        run: normalizeUiRun(directive.run),
       })
     }
   }
   return out
+})
+
+/** T-0099: step metadata (`ui.run`) of the live open_form directives, keyed by interaction id. */
+const runByInteraction = computed<Map<string, MovoUiRun>>(() => {
+  const out = new Map<string, MovoUiRun>()
+  for (const item of openFormDirectives.value) {
+    if (item.interactionId && item.run) out.set(item.interactionId, item.run)
+  }
+  return out
+})
+
+/** Run metadata shown as a step badge in the drawer; null → no badge (legacy cards unchanged). */
+const activeRun = computed<MovoUiRun | null>(() => {
+  const current = activeInteraction.value
+  if (current) return runByInteraction.value.get(current.id) || null
+  return legacyRun.value
 })
 
 watch(openFormDirectives, (list) => {
@@ -590,7 +611,7 @@ watch(openFormDirectives, (list) => {
         } catch { /* the inline card / manual open will surface the server state */ }
       })()
     } else if (item.pageId) {
-      void openLegacyPage(item.pageId, item.data)
+      void openLegacyPage(item.pageId, item.data, item.run)
     }
   }
 }, { immediate: true })
@@ -610,6 +631,7 @@ watch(() => [props.sessionId, props.agentKey, props.authToken] as const, ([sessi
     activeInteraction.value = null
     activePage.value = null
     activeData.value = {}
+    legacyRun.value = null
     show.value = false
     notice.value = ''
     jobArtifacts.value = []
@@ -781,6 +803,7 @@ onUnmounted(() => {
     :submitting="busy"
     :error="notice"
     :auth-token="props.authToken || null"
+    :run="activeRun"
     @submit="onSubmit"
     @cancel="onCancel"
     @reopen="onReopen"

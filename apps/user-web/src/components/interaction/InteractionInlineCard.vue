@@ -30,12 +30,16 @@ import {
 import { interactionRecords, mergeInteractionRecord } from './interactionStore'
 import { createFileUploadBridge, injectFormBridge, mergeFormLabels, normalizeFormMeta, resolveFileFieldOptions } from './formBridge'
 import type { InteractionFormMeta } from './formBridge'
+import type { MovoUiRun } from './movoUi'
+import StepBadge from '../component/StepBadge.vue'
 
 const props = defineProps<{
   interactionId: string
   pageId?: string
   authToken?: string
   sessionId?: string
+  /** T-0099: flow step metadata from the `open_form` directive (no run → no badge). */
+  run?: MovoUiRun | Record<string, any> | null
 }>()
 
 const emit = defineEmits<{
@@ -437,6 +441,7 @@ onUnmounted(() => {
       <div class="movo-inline-head" role="status">
         <span class="movo-inline-dot" aria-hidden="true"></span>
         <span class="movo-inline-status">{{ statusLabel }}</span>
+        <StepBadge :run="run" />
         <span v-if="remainingText" class="movo-inline-time" data-interaction-remaining>{{ remainingText }}</span>
         <span v-if="notice" class="movo-inline-error" data-interaction-error>{{ notice }}</span>
         <span class="movo-inline-spacer"></span>
@@ -464,6 +469,7 @@ onUnmounted(() => {
     <div v-else class="movo-inline-terminal" :data-inline-terminal="status">
       <span class="movo-inline-dot" aria-hidden="true"></span>
       <span class="movo-inline-terminal__label">{{ statusLabel }}「{{ pageTitle }}」</span>
+      <StepBadge :run="run" />
       <span class="movo-inline-terminal__hint">可在顶部「交互页」入口重新打开</span>
       <span v-if="notice" class="movo-inline-error" data-interaction-error>{{ notice }}</span>
     </div>

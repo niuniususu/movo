@@ -9,7 +9,9 @@ import A2uiBlock from '../a2ui/A2uiBlock.vue'
 import { extractA2uiPayloads } from '../a2ui/extract'
 import JobCards from '../interaction/JobCards.vue'
 import InteractionInlineCard from '../interaction/InteractionInlineCard.vue'
-import { readUiDirective } from '../interaction/movoUi'
+import { normalizeUiRun, readUiDirective, isCustomComponentDirective } from '../interaction/movoUi'
+import type { MovoUiRun } from '../interaction/movoUi'
+import CustomComponentCard from '../component/CustomComponentCard.vue'
 import ArtifactCard from '../artifact/ArtifactCard.vue'
 import { readArtifactDirective } from '../artifact/artifactStore'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
@@ -64,21 +66,23 @@ const a2uiPayloads = computed(() => extractA2uiPayloads(store.value.state))
 // version/author/summary from the reactive artifact registry.
 const artifactCards = computed(() => {
   const state = store.value.state
-  const out: Array<{ key: string; artifactId: string; title: string; version: number; author: string; kind: string; summary: string }> = []
+  const out: Array<{ key: string; artifactId: string; title: string; version: number; author: string; kind: string; summary: string; run: MovoUiRun | null }> = []
   const seen = new Map<string, number>()
   for (const id of state.order || []) {
     const item = state.items?.[id]
     if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
     const directive = readArtifactDirective(item.payload, item)
     if (!directive) continue
+    // T-0099: run metadata rides on the directive that created the artifact.
+    const run = normalizeUiRun(readUiDirective(item.payload, item)?.run)
     const index = seen.get(directive.artifactId)
     if (index !== undefined) {
       // Same artifact reported more than once in one turn: keep the highest version.
-      if (directive.version >= out[index].version) out[index] = { ...directive, key: out[index].key }
+      if (directive.version >= out[index].version) out[index] = { ...directive, key: out[index].key, run: run || out[index].run }
       continue
     }
     seen.set(directive.artifactId, out.length)
-    out.push({ key: `${item.id}:${directive.artifactId}`, ...directive })
+    out.push({ key: `${item.id}:${directive.artifactId}`, ...directive, run })
   }
   return out
 })
@@ -89,7 +93,7 @@ const intlLocale = computed(() => (props.locale === 'en' ? 'en-US' : 'zh-CN'))
 // existing drawer behaviour.
 const inlineForms = computed(() => {
   const state = store.value.state
-  const out: Array<{ key: string; interactionId: string; pageId?: string }> = []
+  const out: Array<{ key: string; interactionId: string; pageId?: string; run: MovoUiRun | null }> = []
   const seen = new Set<string>()
   for (const id of state.order || []) {
     const item = state.items?.[id]
@@ -103,6 +107,35 @@ const inlineForms = computed(() => {
       key: `${item.id}:${interactionId}`,
       interactionId,
       pageId: directive.pageId ? String(directive.pageId) : undefined,
+      run: normalizeUiRun(directive.run),
+    })
+  }
+  return out
+})
+// Custom HTML components (T-0099 §2.3, t12): completed tool directives whose
+// `payload.ui.type` starts with `custom.` and carries a `componentId`.
+// `custom.*` without componentId stays unknown and is ignored.
+const customComponents = computed(() => {
+  const state = store.value.state
+  const out: Array<{ key: string; componentId: string; title: string; dataRef?: string; data?: any; run: MovoUiRun | null }> = []
+  const seen = new Set<string>()
+  for (const id of state.order || []) {
+    const item = state.items?.[id]
+    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
+    const directive = readUiDirective(item.payload, item)
+    if (!directive || !isCustomComponentDirective(directive)) continue
+    const componentId = String(directive.componentId).trim()
+    const dataRef = typeof directive.dataRef === 'string' && directive.dataRef ? directive.dataRef : undefined
+    const dedupeKey = `${componentId}:${dataRef || item.id}`
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    out.push({
+      key: `${item.id}:${componentId}`,
+      componentId,
+      title: directive.title ? String(directive.title) : '',
+      dataRef,
+      data: !dataRef && directive.data !== undefined ? directive.data : undefined,
+      run: normalizeUiRun(directive.run),
     })
   }
   return out
@@ -145,6 +178,7 @@ const artifactPaths = computed(() => {
       :author="card.author"
       :kind="card.kind"
       :summary="card.summary"
+      :run="card.run"
       :auth-token="authToken"
       @open="id => emit('artifact-doc-open', id)"
     />
@@ -169,7 +203,23 @@ const artifactPaths = computed(() => {
       :page-id="form.pageId"
       :auth-token="authToken"
       :session-id="sessionId"
+      :run="form.run"
       @send-continuation="text => emit('interaction-continuation', text)"
+    />
+  </div>
+  <!-- T-0099 custom HTML components: opaque iframe + component bridge; actions are sent as [组件操作] user messages through the existing chat send path (ChatWindow's @a2ui-action handler). -->
+  <div v-if="customComponents.length" class="movo-custom-components" data-movo-custom-components>
+    <CustomComponentCard
+      v-for="card in customComponents"
+      :key="card.key"
+      :component-id="card.componentId"
+      :title="card.title"
+      :data-ref="card.dataRef"
+      :data="card.data"
+      :run="card.run"
+      :session-id="sessionId"
+      :auth-token="authToken"
+      @action="text => emit('a2ui-action', text)"
     />
   </div>
   <CodeTaskChangeCard

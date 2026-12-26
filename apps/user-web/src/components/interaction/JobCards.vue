@@ -13,7 +13,8 @@
 import { computed, onUnmounted, reactive, watch } from 'vue'
 import { getJob, registerJob, streamJobEvents, type JobArtifactRef, type JobDirective, type JobState } from '../../api/interactionPages'
 import { notifyJobResultChange } from './jobResults'
-import { noteUnknownUiDirective, readUiDirective } from './movoUi'
+import { noteUnknownUiDirective, normalizeUiRun, readUiDirective } from './movoUi'
+import StepBadge from '../component/StepBadge.vue'
 
 const props = defineProps<{
   store: { state: { order: string[]; items: Record<string, any> } }
@@ -39,6 +40,8 @@ const jobs = computed<JobDirective[]>(() => {
       jobId,
       pushToken: directive.pushToken ? String(directive.pushToken) : undefined,
       title: directive.title || directive.pageTitle ? String(directive.title || directive.pageTitle) : undefined,
+      // T-0099: flow step metadata (`ui.run`); null for agents without flows → no badge.
+      run: normalizeUiRun(directive.run),
     })
   }
   return out
@@ -187,6 +190,7 @@ function stageText(jobId: string): string {
           </span>
           {{ jobTitle(job) }}
         </div>
+        <StepBadge :run="job.run" />
         <span class="movo-job-card__badge">{{ statusLabel(states[job.jobId]?.status) }}</span>
       </div>
 
