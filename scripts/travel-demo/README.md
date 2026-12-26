@@ -10,7 +10,7 @@
 |---|---|
 | `plugin/package/package.json` | `movo-travel-tools@0.1.0` 包清单（`dsh.bundle.patch` → `cordis.patch.yml`） |
 | `plugin/package/cordis.patch.yml` | 注册 host-only 行 `movo-travel-tools` |
-| `plugin/package/index.js` | 三个工具：`travel_plan_form` / `travel_search` / `travel_save_roadbook` |
+| `plugin/package/index.js` | 三个工具：`travel_plan_form` / `travel_search` / `travel_save_roadbook`（`travel_search` 已降级为遗留工具，见「迁移到平台原生搜索（T-0108b）」） |
 | `search-bridge.py` | 宿主机搜索桥（`0.0.0.0:17890`，`/health`、`/search?q=&n=`），调 `@liustack/modsearch` CLI（keenable，免 key） |
 | `travel-form.html` | 行程需求表单页（自包含，`movo:form-init` / `movo:form-submit` 桥；对话内联渲染，`display: inline`） |
 | `instructions.md` | 业务 Agent `travel-roadbook` 的 instructions（setup 读取后写入 Agent） |
@@ -58,6 +58,16 @@ Invoke-RestMethod ('http://127.0.0.1:17890/search?q=' + [uri]::EscapeDataString(
 - 因部署中的 admin-api 仍是旧枚举（`interests type must be one of text|select|textarea|number|date`），本次走了回退：`degraded=true`（`schema.interests: checkbox -> select`、`flows.roadbook: dropped step type "artifact"`）。t9 部署后重跑即可用 A 路径（设计字面量）且无降级。
 - 当时 `/askai-api/api/ui/manifest` 的 `protocol.types` 为 `["job","open_form","custom.*"]`（t9 的 `artifact` 尚未部署）。
 
+## 迁移到平台原生搜索（T-0108b）
+
+`travel-roadbook` 的联网搜索已从旧插件工具 `travel_search` 迁到**平台原生 `web_search` + 插件 `web_extract`**：
+
+- `web_search`：平台内部能力 `external_search` 经 nativeReplacements 暴露（runtime 编译名是 `web_search`）；参数 `queries: string[]`（一次可传多条，≤8）；返回纯文本 `External web content follows…Sources:`（标题 / URL / 摘要），**不是**旧插件的 `{items:[...]}` JSON。
+- `web_extract`：来自 `movo-web-tools`（`pluginIds` 含 `6b2fc688df4c5cecf8dce9cc`），参数 `{url}`；返回 markdown 正文（最多约 20000 字）。
+- live `toolAllowlist` 为 `travel_plan_form, travel_save_roadbook, external_search`。**不要写 `web_search`**：allowlist 里是内部能力名 `external_search`，`web_search` 只是 runtime 编译后的工具名；插件工具（`travel_plan_form` / `travel_save_roadbook` / `web_extract`）经 `pluginIds` 暴露。
+- `travel_search` 降级为**遗留工具**：`movo-travel-tools` 插件本体未改，仍注册该工具（`selftest.mjs` 仍覆盖它），但 live instructions 与 allowlist 已不再使用它。
+- `instructions.md` 已同步为新文本（`web_search` 的 `queries` 数组 + `web_extract({url})`）。**注意**：`setup.mjs` 的工具常量与 `pluginIds` 尚未迁移，重跑 setup 仍会写新 instructions，但会把 allowlist 改回含 `travel_search` 的旧值、并丢掉 `movo-web-tools`（`web_extract` 不可用）。重跑 setup 前需另票更新 setup 常量；本次迁移直接 PATCH live 配置并 publish（pv 5 → 6）。
+
 ## 插件工具契约（`movo-travel-tools@0.1.0`）
 
 插件无状态（每次调用独立），重启/多副本安全。`__movo_ui` 随工具返回对象一起渲染为 JSON 文本，平台从工具结果里提取。
@@ -65,7 +75,7 @@ Invoke-RestMethod ('http://127.0.0.1:17890/search?q=' + [uri]::EscapeDataString(
 | 工具 | 参数 | 返回 |
 |---|---|---|
 | `travel_plan_form` | `data?`：预填对象（`destination`/`startDate`/`days`/`travelers`/`budget`/`interests[]`/`pace`/`transport`/`notes`） | `{ok:true, opened:true, __movo_ui:{v:2,type:"open_form",pageId:"travel-form",title:"确认行程需求",ttlSeconds:1800,data:{…预填}}}` |
-| `travel_search` | `query`（必填）、`maxResults?`（1–8，默认 5） | 成功 `{ok:true, query, fetchedAt, items:[{title,url,snippet,source,publishedAt}]}`；失败 `{ok:false, query, fetchedAt, items:[], error}`（**不抛异常**）。请求 `GET {MOVO_TRAVEL_SEARCH_BRIDGE:-http://host.docker.internal:17890}/search?q=<enc>&n=<n>`，`AbortSignal.timeout(70000)` |
+| `travel_search`（遗留） | `query`（必填）、`maxResults?`（1–8，默认 5） | 成功 `{ok:true, query, fetchedAt, items:[{title,url,snippet,source,publishedAt}]}`；失败 `{ok:false, query, fetchedAt, items:[], error}`（**不抛异常**）。请求 `GET {MOVO_TRAVEL_SEARCH_BRIDGE:-http://host.docker.internal:17890}/search?q=<enc>&n=<n>`，`AbortSignal.timeout(70000)`。T-0108b 后 instructions/allowlist 不再使用，仅保留插件注册 |
 | `travel_save_roadbook` | `title`（≤200）、`html`（非空，≤250000 字符，原样透传）、`summary?`、`artifactId?`（修订必带） | 成功 `{ok:true, title, chars, artifactId: artifactId||null, __movo_ui:{v:2,type:"artifact",title,kind:"html",artifactId?(仅修订),data:{html,summary}}}`；校验失败 `{ok:false, title, chars, artifactId, error}`（无 `__movo_ui`，不产生指令） |
 
 > DSH 工具 schema 只接受受支持子集：`type` 必须是**单个字符串**（`type: ['string','null']` 会让整个插件行在 runtime host 激活失败——实测踩过），联合类型用 `oneOf`。`selftest.mjs` 会检查这一点。
@@ -88,11 +98,11 @@ Invoke-RestMethod ('http://127.0.0.1:17890/search?q=' + [uri]::EscapeDataString(
 
 ## 业务 Agent `travel-roadbook`（路书规划师）
 
-- `key=travel-roadbook`，`name=路书规划师`，`pluginIds=[movo-travel-tools 行 id]`，`toolAllowlist=[travel_plan_form, travel_search, travel_save_roadbook]`。
+- `key=travel-roadbook`，`name=路书规划师`，`pluginIds=[movo-travel-tools 行 id, movo-web-tools 行 id]`，`toolAllowlist=[travel_plan_form, travel_save_roadbook, external_search]`（`external_search` → 原生 `web_search`；`web_extract` 来自 `movo-web-tools`）。
 - `pages=[{id:"travel-form", title:"确认行程需求", html:<travel-form.html>, ttlSeconds:1800, schema:{fields:[…见下]}}]`。
 - `schema.fields`：`destination(text,required)`、`startDate(date,required)`、`days(number,required)`、`travelers(number,required)`、`budget(select, options)`、`interests(checkbox, options)`、`pace(select, options)`、`transport(select, options)`、`notes(textarea)`。
 - `flows=[{id:"roadbook", title:"行程规划与路书", steps:[{type:"open_form",pageId:"travel-form"},{type:"artifact"}]}]`（旧 admin-api 回退时仅去掉 artifact 步骤）。
-- `instructions`（`instructions.md`，setup 读取）要点：提出行程 → **只调** `travel_plan_form`（可预填已知字段，不用文字追问、不先搜索）；收到 `[交互页提交]` → 从 `values` 取字段 → `travel_search` 3–5 次（天气穿衣/门票开放时间/交通/近期活动）→ 生成自包含 HTML 路书（inline CSS、无外链/字体/脚本、无 `<script>`；封面、行程总览、`<section id="day-1">…` 每日上午/下午/晚上、交通与门票贴士、预算估算表、天气与行李、**信息来源**列实际用到的 URL + 「信息截至 <搜索日期>，票价/开放时间/车次以官方最新公告为准」）→ `travel_save_roadbook`（首版不带 `artifactId`）→ 简短摘要并提示打开卡片；收到 `[路书批注] {...}` → 按 `anchor.selector`/`text` 逐条定位只改需要改的部分 → 带原 `artifactId` 再调 `travel_save_roadbook({title, html, summary:"按 N 条批注修订", artifactId})` → 回复改动点；不编造票价/时刻，不确定标「以官方为准」。
+- `instructions`（`instructions.md`，setup 读取）要点：提出行程 → **只调** `travel_plan_form`（可预填已知字段，不用文字追问、不先搜索）；收到 `[交互页提交]` → 从 `values` 取字段 → `web_search` 3–5 条查询（`queries` 字符串数组，可一次多条；天气穿衣/门票开放时间/交通/近期活动）→ 需要细读正文时对最有价值的 1–3 个 URL 调 `web_extract({url})`（`ok:false` / `not_html` 不编造）→ 生成自包含 HTML 路书（inline CSS、无外链/字体/脚本、无 `<script>`；封面、行程总览、`<section id="day-1">…` 每日上午/下午/晚上、交通与门票贴士、预算估算表、天气与行李、**信息来源**列实际用到的 `web_search` / `web_extract` URL + 「信息截至 <搜索日期>，票价/开放时间/车次以官方最新公告为准」）→ `travel_save_roadbook`（首版不带 `artifactId`）→ 简短摘要并提示打开卡片；收到 `[路书批注] {...}` → 按 `anchor.selector`/`text` 逐条定位只改需要改的部分 → 带原 `artifactId` 再调 `travel_save_roadbook({title, html, summary:"按 N 条批注修订", artifactId})` → 回复改动点；不编造票价/时刻，不确定标「以官方为准」。
 
 ## 自测（离线，无需 Docker/网络）
 

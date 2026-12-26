@@ -1,4 +1,4 @@
-﻿# 标准业务模板 · 参考实现 + 清单（T-0098）
+# 标准业务模板 · 参考实现 + 清单（T-0098）
 
 > 给「新增一个业务」用的**可复制参考实现 + 文档清单**。不是生成器、不包含任何平台代码、**不依赖 DSH 插件**。
 > 业务能力全部来自：现有 external HTTP 工具 + 业务 Agent 版本配置（`pages / flows / uiBindings / toolAllowlist`）+ 一份表单 HTML + 一个返回业务 JSON 的 HTTP 服务 + 一个 setup 脚本。
@@ -325,8 +325,9 @@ run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepInd
 
 平台已安装并启用 org 级 DSH 插件 `movo-web-tools@0.2.0`（安装 id `6b2fc688df4c5cecf8dce9cc`，与 0.1.0 相同），所有业务 Agent 都可以用，不必各写一套。**0.2.0 移除了插件的 `web_search`**；搜索用平台内置的 `external_search`（见下）。可见性规则：
 
-- `pluginIds: []` → 自动看到全部已启用的 org 插件（其余 active Agent 属于这种）。
-- `pluginIds` 非空 → 只看绑定的插件；要用这些工具就把 `6b2fc688df4c5cecf8dce9cc` 追加进 `pluginIds` 再 publish（`travel-roadbook` / `poster-demo-mock` / `a2ui-demo` / `web-scout` 已绑定）。
+- `pluginIds: []` → **继承全部已启用的 org 插件**（连同 travel / poster / A2UI 等无关工具一起拿到）。**不推荐这样配**：权限面远大于表面。T-0108 起所有 active Agent 都改为**显式最小集合**。
+- 最小集合约定：普通业务 Agent = `["6b2fc688df4c5cecf8dce9cc"]`（只绑 `movo-web-tools`）；`travel-roadbook` = `movo-travel-tools + movo-web-tools`；`poster-demo-mock` = `movo-poster-mock-tools + movo-web-tools`；`a2ui-demo` = `dsh-a2ui + movo-web-tools`；`web-scout` = `movo-web-tools`。要用某插件的工具就把该插件 id 加进 `pluginIds` 再 publish。插件 id 可在 后台「工具中心」的 L2 分组或 `GET /admin-api/api/dsh-plugins` 查到（movo-web-tools = `6b2fc688df4c5cecf8dce9cc`、movo-travel-tools = `6b2f420cdf4c5cecf8d895db`、movo-poster-mock-tools = `6b2e9997e3068194a8f36a1e`、dsh-a2ui = `6b2e8739e3068194a8f2d9ca`）。
+- 三层关系（后台配置时别混淆）：**工具** = 模型调用的动作（平台基础工具 23 个不可增删改但可启停/绑定；业务 HTTP 工具在「工具中心 → 新建/编辑」里配连接与中文显示名；插件工具随插件而来）；**插件** = 运行时能力包（一个 DSH/Cordis 插件，可带若干工具，也可带 skills/命令/客户端模块/路由等；在「工具中心 → 插件工具 → 插件管理」= `/dsh-plugins` 安装/启停，业务 Agent 通过 `pluginIds` 绑定）；**UI 组件** = 对话里给人看的界面（表单/看板/结果卡），**不是工具**、也不属于 A2UI 插件——在「UI 组件库」`/ui-components` 创建/编辑/预览，到 业务 Agent 流水线第 ③ 步「绑定 UI」写进该 Agent 的 `pages[]`；工具返回后展示哪个界面由「高级编辑」的 `flows`/`uiBindings` 配（如 `open_form`→bid-form、`custom.bidReview`→bid-review、`artifact`→投标书）。
 - `toolAllowlist` 只过滤平台编译的工具，**不过滤 DSH 插件工具**；空数组 = 不限制。插件工具由 DSH runtime host 容器通过与宿主机桥 `http://host.docker.internal:17896` 调用，宿主机桥未启动时先执行 `scripts/web-infra/README.md` 的启动命令（`venv\Scripts\python.exe scripts/web-infra/bridge.py 17896`）。
 - `toolAllowlist` 非空时是白名单：平台内置的 `external_search`（在 runtime 中替换为原生 `web_search`）以及 `web_collect`、`image_extract_facts` 等基础工具，也必须按需写进该列表才会对该 Agent 可见；例如要用免费联网搜索就追加 `external_search`（不是 `web_search`），改完要 publish 新版本。
 
