@@ -4,8 +4,9 @@
 > 业务能力全部来自：现有 external HTTP 工具 + 业务 Agent 版本配置（`pages / flows / uiBindings / toolAllowlist`）+ 一份表单 HTML + 一个返回业务 JSON 的 HTTP 服务 + 一个 setup 脚本。
 > 全程只调现有 admin-api / user-api；**不改 `services/`、`apps/`、`deploy/`**。平台缺什么，记成平台缺口，不算进业务搭建。
 
-完整可运行的三步示例（open_form → job → artifact，含真实上传凭证、进度推送、可编辑回复与批注修订）在
-[`../complaint-demo/`](../complaint-demo/README.md)。这里的 [`reference/`](reference/README.md) 是去掉业务细节的最小骨架，复制后改写即可。
+完整可运行的示例（open_form → job → artifact，含真实上传凭证、进度推送、可编辑回复与批注修订）在
+[`../complaint-demo/`](../complaint-demo/README.md)；「表单 → job → 自定义比选组件 → artifact」四步、由组件动作驱动后续 artifact 的实例在
+[`../trip-demo/`](../trip-demo/README.md)。这里的 [`reference/`](reference/README.md) 是去掉业务细节的最小骨架，复制后改写即可。
 
 ## 1. 目录
 
@@ -21,10 +22,11 @@
 | [examples/result-card.component.html](examples/result-card.component.html) | 可直接复制的**自定义组件**示例（接收 `movo:component-init` 数据、`MovoComponent.emit` 发动作、自包含无外链） |
 | [examples/ai-generate-component-prompt.md](examples/ai-generate-component-prompt.md) | 「让 AI 生成组件」的提示模板 + 审核清单 + 业务侧接线片段 |
 
-两个完整走通的实例（都只用 external HTTP 工具 + 本模板的配置方式，不写 DSH 插件）：
+三个完整走通的实例（都只用 external HTTP 工具 + 本模板的配置方式，不写 DSH 插件）：
 
 - [`../complaint-demo/`](../complaint-demo/README.md)：`open_form`（内联表单 + 真实上传 `file`）→ `job`（进度推送）→ `artifact`（可编辑回复 + 批注修订）。
 - [`../poster-demo/`](../poster-demo/README.md)：用户在对话输入框上传方案文档（平台解析卡）→ `open_form`（抽屉确认表单，无 file）→ `job`（进度卡）→ `custom.posterResult`（自定义结果组件：图 + 下载 / 再来一张 / 我要修改），并有对话改稿与问答分支。
+- [`../trip-demo/`](../trip-demo/README.md)：`open_form`（内联出行需求表单，无 file）→ `job`（8 阶段进度）→ `custom.tripOptions`（三套方案比较卡：choose / revise）→ `artifact`（选定方案后的出团确认书）；组件页带 `actions` 元数据，流程见 §5.5 / §5.6。
 
 运行模板自检（离线，不需要 Docker / 模型；其中的 `node --check` 语法检查由 `selftest.mjs` 对每个参考脚本执行）：
 
@@ -112,6 +114,7 @@ digest = sha256("http:{tool_id}:{name}").hex[:10]
   - `schema.fields[]` 类型：`text / select / textarea / number / date / checkbox / file`；`select`、`checkbox` 需要 `options:[{value,label}]`。
   - **`file` 字段**：`{name, label, type:"file", required, options:{maxFiles(默认1,≤10), maxSizeMb(默认10,≤50), accept:["image/*","application/pdf",".pdf"]}}`（平台上传硬上限 20MB）。提交时缺字段 / 空数组会被交互提交拒（400）。
   - `display:"inline"` 让表单卡片渲染在对话消息流里；`drawer` 是右侧抽屉。
+  - `kind:"component"` 的自定义组件页还可以声明 `actions` 动作元数据（T-0101 F1，形状、约束与消息卡片渲染见 §5.5）；**只有 component 页能带**，表单页不要写；组件页不需要 `schema` / `ttlSeconds`。
 - **`flows[]`**：`[{id, title, steps:[{type:"open_form", pageId}, {type:"job"}, {type:"artifact"}]}]`。步骤顺序就是硬门禁顺序；某步加 `"optional": true` 表示可跳过。没有 `flows` 的 Agent 完全不受影响。
 - **`uiBindings[]`**：见 §2。通常每个「会产生界面」的工具一条；纯查询工具（如查进度）不配绑定，不会产出 UI。
 - **`toolAllowlist`**：只放本业务要用的编译名（模板：5 个工具 → 5 个编译名）。空 allowlist 表示不加限制，标准业务不要留空。
@@ -181,6 +184,9 @@ window.MovoForm.onChange('vouchers', fn) // 上传状态变化时回调；也可
 | 表单里上传按钮没反应 / 提交后没有文件 | 页面自己写了 `fetch` 上传或 `localStorage`（opaque origin 下不可用）；只需 `type="file" data-bind`，上传交给 `MovoForm` helper |
 | 业务接口「被要求」返回 UI | 不需要也不应该。业务接口只返回业务 JSON，`uiBindings` 负责 UI |
 | 改完 Agent 草稿没生效 | 只 `PATCH` 了草稿、没 `publish`；或发布后再改草稿（旧快照保持冻结）。重新 `publish` 出新版本 |
+| `[组件操作]` 卡标题只显示「组件操作」、字段是英文 key | 组件页没有 `actions` 元数据（旧栈读回丢失 / 没发布 / 没写）或 `action` 不在 `actions` 里；前端静默回退（标题、徽标用原 `action`、字段用原 key），不报错。按 §5.5 声明并断言 `page.actions` 读回与公共页输出 |
+| 发布 400：`flow … custom step needs componentId` / `actions must be an array` / `actions are only allowed on kind=component pages` | T-0101 F1 校验：`custom` 步骤必须带指向 component 页的 `componentId`；`actions` 只放 component 页、≤20 项、`name/label/fields` 约束见 §5.5。当前部署若还是旧 admin-api，需要重建/部署新栈，不要删字段降级 |
+| `[组件操作]` 用户消息又变回一长串 JSON 蓝气泡 | 消息前缀后的 JSON 不合法或 `componentId` 为空 / `action` 不匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`（组件 `emit` 的 action 必须满足该正则）；修组件与 actions 名字，历史消息也会按同一规则重新渲染 |
 
 ## 5. 流程 / 组件 / 工具怎么编排
 
@@ -252,6 +258,68 @@ run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepInd
 - `when` 为假 / 路径取不到 / 类型不符 → 不产出 UI + warning，工具结果照常回给模型（`ok:false` 的业务失败因此天然不会出组件）。
 - `custom` 指令的 `data` 建议只放组件需要的字段；平台对 `data` 有 256K 字符上限、消息流里不要塞巨型 data URL（示例海报 SVG 约 10KB，安全）。
 
+### 5.5 结构化消息与页面 actions 元数据（T-0101 F1）
+
+用户消息里的「机器形状」文本**存储内容和发给模型的文本都不变**（仍是 `[组件操作] {…}` 等），前端只在展示层把它们换成友好卡片（实现与解析规则见 `apps/user-web/src/components/chat/structured/README.md`；失败会退回原气泡/原字段，不影响模型看到的协议文本）：
+
+| 用户消息前缀 | 展示（`apps/user-web/src/components/chat/structured/`） |
+|---|---|
+| `[交互页提交] {…}` | 交互提交卡（既有，不变） |
+| `[组件操作] {"componentId","action","data"}` | **组件动作卡**：标题 = 组件页 `title`（取不到时先显示「组件操作」）；徽标 = `actions` 里 `name === action` 的 `label`（否则原 `action`）；摘要 = `data.instruction / message / summary / text / reason / comment` 里第一个非空字符串（≤100 字），否则「N 个字段」；展开按 `actions.fields` 声明顺序列出「中文 label: 值」，其余键用原 key；顶层与嵌套的敏感键（token / secret / password / authorization / 中文「密码」「令牌」等）不展示；详情 / 收起 |
+| `[路书批注] {…}` / `[A2UI action] …` | 各自卡片（批注正文常显，A2UI 保留原名） |
+
+组件页用 `actions` 声明「这个组件会发哪些动作、怎么给用户看」——**只有 `kind:"component"` 的 page 允许**（admin-api `_validate_page_actions`，发布时校验并随版本冻结）：
+
+```jsonc
+// pages[] 里的一条 component 页（trip-options 实际配置）
+{ "id": "trip-options", "kind": "component", "display": "inline", "title": "出行方案比选", "html": "<!doctype html>…",
+  "actions": [
+    { "name": "choose", "label": "选择此方案", "fields": { "optionId": "方案" } },
+    { "name": "revise", "label": "再改一改", "fields": { "instruction": "修改要求" } }
+  ] }
+```
+
+- **形状**：`actions` 是数组（≤20 项）；每项只允许 `name` / `label` / `fields` 三个键；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且在同一页内唯一（与 `componentBridge` 发来的 `[组件操作].action` 同一正则）；`label` 非空 ≤60（动作按钮/徽标的中文名）；`fields` 可省略，object ≤30 键，key 与 value 都是非空字符串 ≤120，value 是用户看到的字段标签（如 `optionId` → 「方案」）；对象键顺序即卡片详情里字段的展示顺序。
+- **必须与组件实际动作同名同字段**：`name` = 组件 HTML 里 `MovoComponent.emit(name, payload)` 的 name，= instructions 里约定要处理的 `[组件操作].action`；`fields` 的 key 是 emit 的 `data` 字段。业务自检要断言三者一致（参考 `trip-demo/selftest.mjs` 的 C 组）。`actions` 只是展示元数据，**不会**替你发送动作：发送仍由组件 HTML 自己调 `MovoComponent.emit`（§6.2）。
+- **读取路径**：公共 `GET /askai-api/api/interaction-pages/{componentId}?agentKey=…`（或列表）的 `page.actions`；前端只在挂载 `[组件操作]` 卡时懒加载，并按 `componentId + agentKey + sessionId` 缓存。拿不到 / 老页面 / `action` 没声明 → 静默回退：标题「组件操作」或组件页 title、徽标原 `action`、字段原 key。**回退不是报错，但说明元数据没生效**。
+- **不降级**：旧栈（未含 T-0101 F1）admin 读回会丢 `actions`、公共页也不返回 `actions`；`setup.mjs` 要显式断言读回与公共页的 `actions`，失败提示「需要本轮新栈 pages actions 支持」，不要删 `actions` 适配旧栈。表单页不要带 `actions`（会被 400 拒绝）。
+
+### 5.6 编排示例：中途自定义组件选择 → 后续 artifact
+
+[`../trip-demo/`](../trip-demo/README.md)（`group-trip-desk`）是「表单 → 异步进度 → **自定义比选组件** → 用户选方案后出 artifact」的完整实例。和 poster-demo（`custom` 是最后一步）不同，这里的 `custom` 是**中间步**：它的动作决定下一步是哪份 artifact。flow 四步：
+
+```jsonc
+"flows": [{ "id": "trip", "title": "团队出行方案比选", "steps": [
+  { "type": "open_form", "pageId": "trip-form", "title": "确认出行需求" },
+  { "type": "job", "title": "生成备选方案" },
+  { "type": "custom", "componentId": "trip-options", "title": "比选方案" },   // T-0101：custom 必须带 componentId
+  { "type": "artifact", "title": "出团确认书" }
+] }]
+```
+
+四个工具各配一条 `uiBindings`（全部 `when:"$.ok"`；`tool` 为编译名）：
+
+| 工具 | 绑定（关键字段） | 之后 |
+|---|---|---|
+| `trip_open_form`（预填） | `{type:"open_form", pageId:"trip-form", title:"$.title", data:"$.formData"}` | 只认 `[交互页提交]` 的 `values` 才进下一步 |
+| `trip_propose`（建单，异步） | `{type:"job", jobId:"$.ticketId", pushToken:"$.callbackToken", title:"$.jobTitle"}` | 8 阶段进度 5→100（`x-movo-job-token`） |
+| `trip_options`（取 3 套方案） | `{type:"custom.tripOptions", componentId:"trip-options", title:"$.title", data:{ticketId:"$.ticketId", title:"$.title", subtitle:"$.subtitle", options:"$.options", version:"$.version", feedback:"$.feedback"}}` | `options` 整对象路径 `$.options`；组件 init 的 `data` 收到渲染好的三套方案 |
+| `trip_confirm`（按已选方案出确认书） | `{type:"artifact", title:"$.title", data:{html:"$.html", summary:"$.summary"}}`（**html/summary 在 data 里**） | 确认书 HTML 由服务端生成，自包含、无 script / 外链，动态文本转义 |
+
+动作闭环（instructions 必须写清楚；trip-demo 的写法可直接参考）：
+
+1. 组件卡每套方案一个「选择此方案」按钮 → `emit('choose', {optionId:'A'|'B'|'C'})` → 宿主发回 `[组件操作] {"componentId":"trip-options","action":"choose","data":{"optionId":"B"}}`（展示为友好卡，见 §5.5；模型收到的仍是文本，按 `action` + `data` 解析）。instructions：用**当前卡最近一次 `trip_propose` 的 `ticketId`** + `data.optionId` 调 `trip_confirm` → 出团确认书 artifact；**没选方案不能出确认书**，也不要按旧版 ticket 确认。
+2. 「再改一改」（`emit('revise',{instruction})`）或用户在对话里提修改 → 再次 `trip_propose`：`form` = 最近一次提交的 `values`，`feedback` = 用户原话 / `data.instruction`，`previousTicketId` = 当前卡 `ticketId` → 新 ticket → 进度 → `trip_options` → **新一张** `custom.tripOptions`（`version` 递增、`feedback` 回显），instructions 明确「最新卡才是当前有效版本」。
+3. 问答（某方案含什么 / 为什么推荐 / 总价多少）直接基于已有 `options` 数据回答，不调生成工具、不编造价格；没填表 → 先开表单；ticketId 失效 → 重走 `propose → options`。
+
+三条经验（容易踩）：
+
+- **`custom` 步骤必须带 `componentId`**（T-0101 F1 新校验；`pageId` 只是 admin 兼容别名）；比选/确认类组件的 `actions`（§5.5）里 action 名必须与组件 emit 同名。
+- **Job `done` 不会自动唤醒模型**：平台只把 flow 的 job 步骤标 done。所以 result 工具要带可选 `waitSeconds` 长轮询（0–25；工具 `timeoutSeconds` 留到 45）：`trip_propose` 返回后模型**立刻** `trip_options(ticketId, waitSeconds:25)`；返回 `{ok:false,pending:true,message:"方案生成中，请稍候"}` 再带 `waitSeconds` 重试（最多再 2 次），仍 pending 就请用户说「继续」再取。没有这一步模型会抢在 job done 前取结果（失败）或无限追问。
+- **组件动作驱动的是后续步骤，不是只刷新自己**：`[组件操作] choose` 要触发确认书工具（artifact），`revise` 要触发重新生成（job → custom）；`instructions` 里写清「收到哪个 action → 调哪个工具 → 传哪些字段从哪来」。中间 `custom` 之后还有 `artifact` 时，`artifact` 步骤只有等前面的 `custom` 指令成功处理后才会放行；确认书工具必须放在「用户已选定」之后由 instructions 管住，不能由模型自动连调。
+
+旧栈限制同 §5.5：`pages[].actions` 的校验/读回/公共输出属于 T-0101 F1 新栈；旧栈上 `setup.mjs` 会在 actions 检查失败（预期），离线自检（selftest）与业务冒烟（e2e-smoke）不依赖新栈。
+
 ## 6. 自定义组件契约
 
 `pages[]` 里加一条 `kind:"component"` 的页面，再由 `uiBindings` 产出 `custom.<name>` 指令触发它。组件 HTML 由平台管理员（你的 setup 脚本）配置，与交互页同一信任级；运行在 `sandbox="allow-scripts allow-forms"`、`referrerpolicy="no-referrer"` 的 opaque origin iframe 里。
@@ -294,11 +362,14 @@ run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepInd
 
 - 只读示例：[`examples/result-card.component.html`](examples/result-card.component.html)（通用结果卡：标题/摘要/键值列表 + 「确认无误」`emit('accept')` + 「我要修改」`emit('revise',{instruction})`）。
 - 带图片与多动作的实例：[`../poster-demo/poster-result.html`](../poster-demo/poster-result.html)（海报图 + 下载 + 「再来一张」`emit('regenerate',{ticketId,templateId,variant})` + 「我要修改」`emit('modify',{ticketId,instruction})`）。
+- 比较 + 选择 + 修改的中途组件实例：[`../trip-demo/trip-options.html`](../trip-demo/trip-options.html)（三套方案对比卡，每卡「选择此方案」`emit('choose',{optionId})`，底部「再改一改」`emit('revise',{instruction})`；配套 `pages[].actions` 与 `../trip-demo/README.md` §3.3 / §5）。
 - 自检参考：`../poster-demo/selftest.mjs` 用最小 DOM shim 验证 ready / init 渲染 / 各按钮 emit 的 action 与 payload / 无图兜底；发布后由 verifier 在真实 E2E 中点按钮验证 `[组件操作]` 回到会话并由模型调用工具出新结果。
 
 ## 7. 让 AI 生成组件
 
 「AI 现场生成组件」是**作者阶段**能力：把 [`examples/ai-generate-component-prompt.md`](examples/ai-generate-component-prompt.md) 里的提示模板连同你的数据形状、动作清单交给 AI，产出一个自包含 HTML；你审核、改写进 `pages[]`、配好 `uiBindings` 与 `instructions`，再 `publish`（版本冻结）。运行时不自动发布组件。提示模板已包含：运行环境与硬性约束（自包含 / opaque / 安全写入 / emit 8000 字符上限 / 高度）、init 数据形状、界面与交互、代码要求、输出格式，以及一份「审核清单」和业务侧接线片段。生成后至少过一遍审核清单并用无头测试或真实验收点一遍按钮。
+
+组件交付后还要在 `pages[].actions` 里声明它的动作元数据（§5.5）：`actions[].name` 与组件 `MovoComponent.emit` 的 action 一一对应，`fields` 的 key 对应 emit 的 `data` 字段；否则 `[组件操作]` 友好卡片只能显示原 `action` 与英文 key（功能不受影响，但体验回退）。
 
 ## 8. 边界
 

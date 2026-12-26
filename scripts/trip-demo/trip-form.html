@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>确认出行需求</title>
+<!--
+  交互表单（T-0101 trip-demo）：pages[].kind = "form", display = "inline"，无 file 字段。
+  契约：
+   1. 自包含单文件 HTML：无外链脚本/样式/字体/图片；不使用 localStorage/sessionStorage；不 fetch 宿主接口；不校验 event.origin。
+   2. 启动后 postMessage({type:'movo:form-ready', pageId:'trip-form'}, '*')。
+   3. 监听 movo:form-init：e.data.data 是 open_form 指令的 data（trip_open_form 的 formData），据此预填。
+   4. 提交：postMessage({type:'movo:form-submit', pageId:'trip-form', action:'submit_trip_form', values, labels}, '*')。
+      普通字段只靠 data-bind 收集；本页没有 file 字段（不涉及 MovoForm 上传 helper）。
+   5. 提交后按钮禁用防重复；再次收到 movo:form-init 时重置。
+-->
+<style>
+  :root { --ink:#182625; --muted:#64736f; --line:#dce4df; --brand:#0d7a66; --brand-ink:#095d4e; --brand-soft:#e3f3ef; --paper:#fff; --bg:#f6f8f5; --warn:#a15c12; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 20px 22px 106px; }
+  .hero { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .eyebrow { margin: 0 0 4px; color: var(--brand); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+  .hero h1 { margin: 0 0 4px; font-size: 21px; line-height: 1.3; letter-spacing: -.01em; }
+  .hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .badge { margin-left: auto; flex: none; font-size: 12px; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid #bfe3d9; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .steps li { font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  .steps li b { color: var(--brand-ink); margin-right: 4px; }
+  .steps li.on { color: var(--brand-ink); background: var(--brand-soft); border-color: #bfe3d9; }
+  h2 { font-size: 13px; margin: 20px 0 10px; display: flex; align-items: center; gap: 8px; letter-spacing: .01em; }
+  h2 .no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; font-weight: 700; }
+  h2 .tip { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  label { color: #465652; font-size: 12px; font-weight: 600; }
+  .req { color: #d43c2f; margin-left: 2px; }
+  input[type="text"], input[type="number"], input[type="date"], textarea { width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font: inherit; color: var(--ink); background: var(--paper); outline: none; transition: border-color .15s, box-shadow .15s; }
+  input::placeholder, textarea::placeholder { color: #9aa8a3; }
+  input:focus, textarea:focus { border-color: #5fb9a7; box-shadow: 0 0 0 3px rgba(13, 122, 102, .13); }
+  textarea { resize: vertical; min-height: 76px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { position: relative; cursor: pointer; user-select: none; }
+  .chip input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .chip span { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); background: #fff; color: #465652; border-radius: 999px; padding: 5px 13px; font-size: 13px; font-weight: 500; transition: background .15s, border-color .15s, color .15s; }
+  .chip span::before { content: "+"; margin-right: 5px; font-weight: 600; opacity: .55; }
+  .chip input:checked + span { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .chip input:checked + span::before { content: "✓"; opacity: .95; }
+  .chip input:focus-visible + span { outline: 2px solid #0d7a66; outline-offset: 2px; }
+  .hintline { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .foot { margin-top: 16px; padding: 10px 12px; border-radius: 9px; background: var(--bg); color: var(--muted); font-size: 12px; line-height: 1.7; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96); border-top: 1px solid var(--line); padding: 11px 22px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .bar .hint { color: var(--muted); font-size: 12px; }
+  .bar .hint.bad { color: var(--warn); }
+  button.primary { border: 0; border-radius: 10px; padding: 9px 20px; font: inherit; font-weight: 700; color: #fff; background: var(--brand); cursor: pointer; box-shadow: 0 2px 8px rgba(13, 122, 102, .25); white-space: nowrap; }
+  button.primary:hover:not(:disabled) { background: var(--brand-ink); }
+  button.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  @media (max-width: 660px) { .grid { grid-template-columns: 1fr; } .hero { flex-wrap: wrap; } .badge { margin-left: 0; } .wrap { padding: 16px 16px 104px; } .bar { padding-left: 16px; padding-right: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <p class="eyebrow">MOVO · 团队出行</p>
+      <h1>确认出行需求</h1>
+      <p>核对一下出发时间、人数和预算，提交后为你生成三套可对比的出行方案。</p>
+    </div>
+    <span class="badge">三套方案 · 一次比较</span>
+  </div>
+
+  <ul class="steps" aria-label="流程">
+    <li class="on"><b>1</b>确认需求</li>
+    <li><b>2</b>生成方案</li>
+    <li><b>3</b>比选与确认</li>
+  </ul>
+
+  <h2><span class="no">1</span>基本行程<span class="tip">带 <span class="req">*</span> 为必填</span></h2>
+  <div class="grid">
+    <div class="field">
+      <label for="f-departureCity">出发城市<span class="req">*</span></label>
+      <input id="f-departureCity" data-bind="departureCity" name="departureCity" type="text" autocomplete="off" required aria-required="true" placeholder="例如：上海" />
+    </div>
+    <div class="field">
+      <label for="f-destination">目的地</label>
+      <input id="f-destination" data-bind="destination" name="destination" type="text" autocomplete="off" placeholder="例如：杭州（不填由顾问推荐）" />
+    </div>
+    <div class="field">
+      <label for="f-startDate">出发日期<span class="req">*</span></label>
+      <input id="f-startDate" data-bind="startDate" name="startDate" type="date" required aria-required="true" />
+    </div>
+    <div class="field">
+      <label for="f-days">天数<span class="req">*</span></label>
+      <input id="f-days" data-bind="days" name="days" type="number" inputmode="numeric" min="1" max="30" step="1" required aria-required="true" placeholder="例如：3" />
+    </div>
+    <div class="field">
+      <label for="f-people">人数<span class="req">*</span></label>
+      <input id="f-people" data-bind="people" name="people" type="number" inputmode="numeric" min="1" max="60" step="1" required aria-required="true" placeholder="例如：6" />
+    </div>
+    <div class="field">
+      <label for="f-budget">人均预算（元）</label>
+      <input id="f-budget" data-bind="budget" name="budget" type="number" inputmode="numeric" min="0" step="50" placeholder="例如：2000" aria-describedby="budget-tip" />
+      <div class="hintline" id="budget-tip">可留空；填了会用来控制方案报价。</div>
+    </div>
+  </div>
+
+  <h2><span class="no">2</span>兴趣偏好<span class="tip">可多选，不选也可以</span></h2>
+  <div class="chips" role="group" aria-label="兴趣偏好">
+    <label class="chip" for="f-interest-nature"><input id="f-interest-nature" data-bind="interests" name="interests" type="checkbox" value="自然风光" /><span>自然风光</span></label>
+    <label class="chip" for="f-interest-hotspring"><input id="f-interest-hotspring" data-bind="interests" name="interests" type="checkbox" value="温泉康养" /><span>温泉康养</span></label>
+    <label class="chip" for="f-interest-heritage"><input id="f-interest-heritage" data-bind="interests" name="interests" type="checkbox" value="人文古迹" /><span>人文古迹</span></label>
+    <label class="chip" for="f-interest-food"><input id="f-interest-food" data-bind="interests" name="interests" type="checkbox" value="美食体验" /><span>美食体验</span></label>
+    <label class="chip" for="f-interest-family"><input id="f-interest-family" data-bind="interests" name="interests" type="checkbox" value="亲子" /><span>亲子</span></label>
+  </div>
+
+  <h2><span class="no">3</span>特殊要求<span class="tip">选填</span></h2>
+  <div class="field full">
+    <label for="f-notes">还有什么想让我们照顾到的？</label>
+    <textarea id="f-notes" data-bind="notes" name="notes" maxlength="500" placeholder="例如：有老人同行，节奏别太赶；想住得离景区近一点；尽量安排包车…"></textarea>
+  </div>
+
+  <div class="foot">提交后你会收到三套方案，可在比选卡里点「选择此方案」生成出团确认书，或点「再改一改」继续调整。方案与报价为 mock 演示数据，仅供参考。</div>
+</div>
+
+<div class="bar">
+  <span class="hint" id="hint" role="status" aria-live="polite">请填写必填项</span>
+  <button class="primary" id="submit" type="button" data-action="submit_trip_form" disabled>提交需求，生成方案</button>
+</div>
+
+<script>
+(function () {
+  var PAGE_ID = 'trip-form';
+  var ACTION = 'submit_trip_form';
+  var submitted = false;
+  var INTERESTS = ['自然风光', '温泉康养', '人文古迹', '美食体验', '亲子'];
+  var INTEREST_IDS = ['f-interest-nature', 'f-interest-hotspring', 'f-interest-heritage', 'f-interest-food', 'f-interest-family'];
+  var LABELS = {
+    departureCity: '出发城市',
+    destination: '目的地',
+    startDate: '出发日期',
+    days: '天数',
+    people: '人数',
+    budget: '人均预算（元）',
+    interests: '兴趣偏好',
+    notes: '特殊要求'
+  };
+  var TEXT_IDS = {
+    departureCity: 'f-departureCity',
+    destination: 'f-destination',
+    startDate: 'f-startDate',
+    notes: 'f-notes'
+  };
+  var NUMBER_IDS = { days: 'f-days', people: 'f-people', budget: 'f-budget' };
+
+  function byId(id) { return document.getElementById(id); }
+  function valueOf(node) { return node ? String(node.value == null ? '' : node.value).trim() : ''; }
+  function numberOrEmpty(raw) {
+    var s = raw === undefined || raw === null ? '' : String(raw).trim();
+    if (!s) return '';
+    var n = Number(s);
+    return isFinite(n) ? n : s;
+  }
+  function isWholeInRange(value, min, max) {
+    if (value === '' || value === null || value === undefined || typeof value === 'boolean') return false;
+    var n = Number(value);
+    return isFinite(n) && Math.floor(n) === n && n >= min && n <= max;
+  }
+
+  function collect() {
+    var values = {
+      departureCity: valueOf(byId('f-departureCity')),
+      destination: valueOf(byId('f-destination')),
+      startDate: valueOf(byId('f-startDate')),
+      days: numberOrEmpty(valueOf(byId('f-days'))),
+      people: numberOrEmpty(valueOf(byId('f-people'))),
+      budget: numberOrEmpty(valueOf(byId('f-budget'))),
+      interests: [],
+      notes: valueOf(byId('f-notes'))
+    };
+    for (var i = 0; i < INTEREST_IDS.length; i += 1) {
+      var box = byId(INTEREST_IDS[i]);
+      if (box && box.checked) values.interests.push(INTERESTS[i]);
+    }
+    return values;
+  }
+
+  function problemOf(v) {
+    v = v || {};
+    if (!String(v.departureCity || '').trim()) return '请填写出发城市';
+    if (!String(v.startDate || '').trim()) return '请选择出发日期';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v.startDate || '').trim())) return '出发日期格式应为 YYYY-MM-DD';
+    if (!isWholeInRange(v.days, 1, 30)) return '请填写天数（1–30 的整数）';
+    if (!isWholeInRange(v.people, 1, 60)) return '请填写出行人数（1–60 的整数）';
+    if (v.budget !== '' && v.budget !== null && v.budget !== undefined) {
+      var budget = Number(v.budget);
+      if (!isFinite(budget) || budget < 0) return '人均预算请填写不小于 0 的数字';
+    }
+    return '';
+  }
+
+  function refresh() {
+    var submit = byId('submit');
+    var hint = byId('hint');
+    if (submitted) {
+      if (submit) submit.disabled = true;
+      if (hint) { hint.textContent = '已提交，正在把出行需求发回对话…'; hint.className = 'hint'; }
+      return;
+    }
+    var problem = problemOf(collect());
+    if (submit) submit.disabled = Boolean(problem);
+    if (hint) {
+      hint.textContent = problem || '信息齐全，提交后开始生成三套方案';
+      hint.className = problem ? 'hint bad' : 'hint';
+    }
+  }
+
+  function fill(data) {
+    data = data && typeof data === 'object' ? data : {};
+    var prefill = data.prefill && typeof data.prefill === 'object' ? data.prefill : {};
+    var source = {};
+    Object.keys(data).forEach(function (k) { source[k] = data[k]; });
+    Object.keys(prefill).forEach(function (k) { if (source[k] === undefined || source[k] === null || source[k] === '') source[k] = prefill[k]; });
+
+    Object.keys(TEXT_IDS).forEach(function (key) {
+      var node = byId(TEXT_IDS[key]);
+      if (!node) return;
+      var value = source[key];
+      node.value = value === undefined || value === null ? '' : String(value);
+    });
+    Object.keys(NUMBER_IDS).forEach(function (key) {
+      var node = byId(NUMBER_IDS[key]);
+      if (!node) return;
+      var value = source[key];
+      node.value = value === undefined || value === null || value === '' ? '' : String(value);
+    });
+
+    var wanted = source.interests;
+    if (typeof wanted === 'string') wanted = wanted.split(/[、,，;；\s]+/);
+    if (!Array.isArray(wanted)) wanted = [];
+    for (var i = 0; i < INTEREST_IDS.length; i += 1) {
+      var box = byId(INTEREST_IDS[i]);
+      if (box) box.checked = wanted.indexOf(INTERESTS[i]) >= 0;
+    }
+    refresh();
+  }
+
+  function submit() {
+    if (submitted) return;
+    var values = collect();
+    var problem = problemOf(values);
+    if (problem) { refresh(); return; }
+    submitted = true;
+    refresh();
+    window.parent.postMessage({
+      type: 'movo:form-submit',
+      pageId: PAGE_ID,
+      action: ACTION,
+      values: values,
+      labels: LABELS
+    }, '*');
+  }
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:form-init') {
+      submitted = false;
+      fill(msg.data || {});
+    }
+  });
+  document.addEventListener('input', function () { refresh(); });
+  document.addEventListener('change', function () { refresh(); });
+  var clickNode = byId('submit');
+  if (clickNode && clickNode.addEventListener) clickNode.addEventListener('click', submit);
+
+  // 无头自测钩子（selftest.mjs 通过它驱动纯逻辑；不依赖真实 DOM 事件）。
+  window.__tripForm = {
+    PAGE_ID: PAGE_ID,
+    ACTION: ACTION,
+    LABELS: LABELS,
+    INTERESTS: INTERESTS,
+    collect: collect,
+    problemOf: problemOf,
+    refresh: refresh,
+    fill: fill,
+    submit: submit,
+    get submitted() { return submitted; }
+  };
+
+  refresh();
+  window.parent.postMessage({ type: 'movo:form-ready', pageId: PAGE_ID }, '*');
+})();
+</script>
+</body>
+</html>

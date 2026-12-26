@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>出行方案比选</title>
+<!--
+  自定义 HTML 组件（T-0101 trip-demo）：pages[].kind = "component", display = "inline"。
+  契约要点（T-0099 §6 / T-0101 F1 actions）：
+   1. 自包含单文件 HTML：无外链脚本/样式/字体/图片；不使用 localStorage/sessionStorage；不 fetch 宿主接口；
+      不校验 event.origin（opaque origin iframe），不用 100vh 撑满。
+   2. 启动后 window.parent.postMessage({type:'movo:component-ready', componentId:'trip-options'}, '*')。
+   3. 监听 movo:component-init：e.data.data = uiBindings 里 custom.tripOptions 的 data（ticketId/options/version/feedback）。
+   4. 用户动作：MovoComponent.emit(action, payload) → 宿主发用户消息
+      [组件操作] {"componentId":"trip-options","action":"choose","data":{"optionId":"B"}}
+      或 [组件操作] {... "action":"revise","data":{"instruction":"…"}}。
+      emit 返回 Promise<{ok,error?,message?}>；成功/失败都要让按钮可继续操作（成功选择后锁定等待确认书）。
+   5. 所有动态文本用 textContent 写入；不在 HTML 里嵌 token、不自己发业务请求。
+-->
+<style>
+  :root { --ink:#1b2a28; --muted:#67756f; --line:#e4e0d4; --paper:#fffdf8; --card:#ffffff; --brand:#0d7a66; --brand-ink:#095d4e; --brand-soft:#e7f4ef; --sand:#f5efe2; --warn:#a15c12; --bad:#b42318; --ok:#047857; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); font: 13px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 8px 26px rgba(24, 42, 38, .07); }
+  .hero { display: flex; align-items: flex-start; gap: 12px; padding: 17px 18px 13px; background: linear-gradient(155deg, #eff8f3 0%, #fbf7ed 62%, #fbf9f3 100%); }
+  .eyebrow { margin: 0 0 3px; color: var(--brand); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+  h2 { margin: 0; font-size: 18px; line-height: 1.35; letter-spacing: -.01em; word-break: break-word; }
+  .lead { margin: 5px 0 0; color: #52625d; font-size: 12px; line-height: 1.6; }
+  .meta { margin-left: auto; display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; flex: none; max-width: 48%; }
+  .chip { display: inline-flex; align-items: center; font-size: 11px; line-height: 1.5; color: #2e5f52; background: #eef7f2; border: 1px solid #cbe6dc; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .chip.gray { color: var(--muted); background: #f6f4ee; border-color: var(--line); }
+  .chip.warm { color: #8a5511; background: #fbf2df; border-color: #eed9ae; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 14px 14px 0; align-items: stretch; }
+  .empty { margin: 14px; padding: 18px 14px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; background: #fbfaf5; }
+  .option { display: flex; flex-direction: column; gap: 7px; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 13px; padding: 11px; box-shadow: 0 2px 8px rgba(24, 42, 38, .035); }
+  .option-top { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+  .option-id { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; font-size: 12px; font-weight: 800; background: var(--brand-soft); color: var(--brand-ink); letter-spacing: 0; }
+  .tone-0 .option-id { background: #e2f1ec; color: #0b5f4f; }
+  .tone-1 .option-id { background: #e8eef9; color: #2c4f86; }
+  .tone-2 .option-id { background: #f8ecdc; color: #8a5511; }
+  .option-head { min-width: 0; }
+  .option-name { margin: 0; font-size: 12.5px; line-height: 1.4; font-weight: 700; word-break: break-word; }
+  .option-tagline { margin: 3px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; word-break: break-word; }
+  .price-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px; padding-top: 2px; }
+  .price { color: var(--brand-ink); font-size: 19px; font-weight: 800; letter-spacing: -.02em; }
+  .price-unit { color: var(--muted); font-size: 11px; margin-right: auto; }
+  .days-chip { font-size: 10.5px; color: #52625d; background: #f6f4ee; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+  .block-title { margin: 0 0 3px; color: #45564f; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; }
+  .highlights { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; }
+  .highlights li { font-size: 10.5px; line-height: 1.5; color: #2f5d50; background: #f2f8f5; border: 1px solid #d8eae2; border-radius: 7px; padding: 1px 5px; }
+  .block { border-top: 1px solid #efebe0; padding-top: 6px; }
+  .itinerary { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+  .day { display: flex; gap: 5px; align-items: flex-start; }
+  .day-no { flex: none; margin-top: 1px; font-size: 9.5px; font-weight: 700; color: var(--brand-ink); background: #edf6f2; border-radius: 5px; padding: 0 4px; line-height: 1.7; white-space: nowrap; }
+  .day-body { min-width: 0; }
+  .day-title { font-size: 11px; font-weight: 600; line-height: 1.5; word-break: break-word; }
+  .day-summary { font-size: 10.5px; color: var(--muted); line-height: 1.5; word-break: break-word; }
+  .fees { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 1px; }
+  .fees li { position: relative; padding-left: 11px; font-size: 10.5px; line-height: 1.55; color: #52625d; word-break: break-word; }
+  .fees li::before { position: absolute; left: 0; top: 0; font-weight: 700; }
+  .fees.incl li::before { content: "✓"; color: #0a7a5d; }
+  .fees.excl li::before { content: "–"; color: #a9a396; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid #cfe3da; border-radius: 9px; padding: 7px 11px; font: inherit; font-size: 12px; font-weight: 700; color: var(--brand-ink); background: #f6fbf9; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+  .btn:hover:not(:disabled) { background: #e5f4ee; border-color: #9dcebd; }
+  .btn.primary { border-color: var(--brand); background: var(--brand); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: var(--brand-ink); border-color: var(--brand-ink); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .choose-btn { margin-top: auto; width: 100%; }
+  .revise { margin: 13px 14px 0; padding: 11px 12px; border: 1px dashed #b9d8cc; border-radius: 12px; background: #f5faf7; }
+  .revise-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-bottom: 6px; }
+  .revise-head label { color: #2f4f46; font-size: 12px; font-weight: 700; }
+  .revise-help { color: var(--muted); font-size: 11px; }
+  .revise-row { display: flex; gap: 8px; align-items: flex-end; }
+  .revise-row textarea { flex: 1 1 auto; min-width: 0; min-height: 46px; resize: vertical; border: 1px solid #cfe0d8; border-radius: 9px; padding: 7px 9px; font: inherit; font-size: 12px; color: var(--ink); background: #fff; outline: none; }
+  .revise-row textarea:focus { border-color: #5fb9a7; box-shadow: 0 0 0 3px rgba(13, 122, 102, .12); }
+  .revise-tip { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+  .action-hint { margin: 10px 14px 0; min-height: 18px; font-size: 12px; color: #52625d; word-break: break-word; }
+  .action-hint.ok { color: var(--ok); }
+  .action-hint.bad { color: var(--bad); }
+  .footnote { margin: 8px 14px 0; padding: 0 0 13px; color: #96a09a; font-size: 10.5px; line-height: 1.6; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 600px) {
+    .hero { flex-wrap: wrap; }
+    .meta { max-width: 100%; margin-left: 0; justify-content: flex-start; }
+    .grid { grid-template-columns: 1fr; gap: 12px; }
+    .option { padding: 13px; }
+    .revise-row { flex-direction: column; align-items: stretch; }
+    .revise-row .btn { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="card" id="trip-options-card" data-component="trip-options">
+  <div class="hero">
+    <div>
+      <p class="eyebrow">MOVO · 团队出行方案比选</p>
+      <h2 id="options-title">出行方案比选</h2>
+      <p class="lead" id="options-subtitle">同一组出行条件下，三套取舍不同的路线。选一套，即可生成出团确认书。</p>
+    </div>
+    <div class="meta" id="options-meta" aria-label="版本信息"></div>
+  </div>
+
+  <div class="grid" id="options-grid"></div>
+  <div class="empty" id="options-empty" style="display:none">方案数据还没有准备好。请稍后重新生成，或直接在对话里告诉顾问你想怎么改。</div>
+
+  <div class="revise" id="revise-panel">
+    <div class="revise-head">
+      <label for="revise-input">想换一种玩法？</label>
+      <span class="revise-help">也可以直接在对话里说，比如「第三天改成温泉」「人均预算降到 1200」。</span>
+    </div>
+    <div class="revise-row">
+      <textarea id="revise-input" maxlength="300" rows="2" placeholder="例如：第三天改成温泉、人均预算降到 1200、换成亲子友好一点…"></textarea>
+      <button class="btn" id="btn-revise" type="button" disabled>再改一改</button>
+    </div>
+    <p class="revise-tip" id="revise-tip">修改要求会发给出行顾问，重新生成三套方案。</p>
+  </div>
+
+  <p class="action-hint" id="action-hint" role="status" aria-live="polite"></p>
+  <p class="footnote">方案与报价为 mock 演示数据，仅供参考；最终以签约时为准。选择方案后，会生成一份出团确认书。</p>
+</div>
+
+<script>
+(function () {
+  var COMPONENT_ID = 'trip-options';
+  var FALLBACK_LETTERS = ['A', 'B', 'C', 'D', 'E'];
+  var state = { data: null, busy: false, locked: false, chooseButtons: [] };
+
+  function byId(id) { return document.getElementById(id); }
+  function txt(id, value) { var n = byId(id); if (n) n.textContent = value == null ? '' : String(value); }
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function asArray(value) { return Array.isArray(value) ? value : []; }
+  function str(value) { return value === undefined || value === null ? '' : String(value); }
+  function formatInt(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return '';
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function hasPrice(option) {
+    return option && option.pricePerPerson !== undefined && option.pricePerPerson !== null && option.pricePerPerson !== '' && isFinite(Number(option.pricePerPerson));
+  }
+
+  // 向宿主发组件动作；优先用桥注入的 MovoComponent.emit（返回 Promise{ok,error,message}）。
+  function emit(action, payload) {
+    var data = payload && typeof payload === 'object' ? payload : {};
+    try {
+      if (window.MovoComponent && typeof window.MovoComponent.emit === 'function') {
+        var result = window.MovoComponent.emit(action, data);
+        if (result && typeof result.then === 'function') return result;
+        if (result === false) return Promise.resolve({ ok: false, error: 'unavailable', message: '当前不在对话里，无法发送操作。' });
+        return Promise.resolve({ ok: true });
+      }
+    } catch (e) { /* fall through to a raw bridge message */ }
+    try {
+      window.parent.postMessage({ type: 'movo:component-action', componentId: COMPONENT_ID, action: action, data: data }, '*');
+      return Promise.resolve({ ok: true, fallback: true });
+    } catch (e2) {
+      return Promise.resolve({ ok: false, error: 'post_failed', message: '无法把操作发送给宿主，请重试' });
+    }
+  }
+
+  function setHint(message, tone) {
+    var node = byId('action-hint');
+    if (!node) return;
+    node.textContent = message || '';
+    node.className = 'action-hint' + (tone ? ' ' + tone : '');
+  }
+  function failureText(result, fallback) {
+    if (result && typeof result === 'object') {
+      if (result.message) return String(result.message);
+      if (result.error) return String(result.error);
+    }
+    return fallback || '宿主未响应，请重试';
+  }
+
+  function syncRevise() {
+    var input = byId('revise-input');
+    var button = byId('btn-revise');
+    if (!button) return;
+    var hasOptions = Boolean(state.data && asArray(state.data.options).length);
+    var text = input ? String(input.value || '').trim() : '';
+    button.disabled = Boolean(state.busy || state.locked || !hasOptions || !text);
+  }
+  function syncChooses() {
+    for (var i = 0; i < state.chooseButtons.length; i += 1) {
+      state.chooseButtons[i].disabled = Boolean(state.busy || state.locked);
+    }
+  }
+  function setBusy(busy) {
+    state.busy = Boolean(busy);
+    syncChooses();
+    syncRevise();
+  }
+  function optionName(id) {
+    var list = state.data && asArray(state.data.options);
+    for (var i = 0; i < list.length; i += 1) {
+      var item = list[i] || {};
+      var key = str(item.id || FALLBACK_LETTERS[i] || '');
+      if (key === id) return str(item.name || ('方案 ' + key));
+    }
+    return '方案 ' + id;
+  }
+
+  function addChip(text, tone) {
+    var meta = byId('options-meta');
+    if (!meta) return;
+    var span = el('span', 'chip' + (tone ? ' ' + tone : ''), text);
+    meta.appendChild(span);
+  }
+
+  function buildFees(title, items, className) {
+    var block = el('div', 'block');
+    block.appendChild(el('p', 'block-title', title));
+    var list = el('ul', 'fees ' + className);
+    var rows = asArray(items);
+    if (!rows.length) {
+      list.appendChild(el('li', '', '以顾问确认为准'));
+    } else {
+      for (var i = 0; i < rows.length; i += 1) list.appendChild(el('li', '', str(rows[i])));
+    }
+    block.appendChild(list);
+    return block;
+  }
+
+  function buildCard(option, index, count) {
+    var data = option && typeof option === 'object' ? option : {};
+    var id = str(data.id || FALLBACK_LETTERS[index] || String(index + 1));
+    var card = el('article', 'option tone-' + (index % 3));
+    card.setAttribute('data-option-id', id);
+
+    var top = el('div', 'option-top');
+    top.appendChild(el('span', 'option-id', id));
+    var head = el('div', 'option-head');
+    head.appendChild(el('h3', 'option-name', str(data.name || ('方案 ' + id))));
+    var tagline = str(data.tagline || data.reason || '');
+    if (tagline) head.appendChild(el('p', 'option-tagline', tagline));
+    top.appendChild(head);
+    card.appendChild(top);
+
+    var priceRow = el('div', 'price-row');
+    priceRow.appendChild(el('span', 'price', hasPrice(data) ? '¥' + formatInt(data.pricePerPerson) : '价格待确认'));
+    if (hasPrice(data)) priceRow.appendChild(el('span', 'price-unit', '/ 人'));
+    var daysValue = Number(data.days);
+    if (isFinite(daysValue) && daysValue > 0) priceRow.appendChild(el('span', 'days-chip', Math.round(daysValue) + ' 天'));
+    card.appendChild(priceRow);
+
+    var highlights = asArray(data.highlights);
+    if (highlights.length) {
+      var hl = el('ul', 'highlights');
+      for (var h = 0; h < highlights.length; h += 1) hl.appendChild(el('li', '', str(highlights[h])));
+      card.appendChild(hl);
+    }
+
+    var itineraryBlock = el('div', 'block');
+    itineraryBlock.appendChild(el('p', 'block-title', '逐日行程'));
+    var itinerary = asArray(data.itinerary);
+    if (itinerary.length) {
+      var ol = el('ol', 'itinerary');
+      for (var d = 0; d < itinerary.length; d += 1) {
+        var dayData = itinerary[d] && typeof itinerary[d] === 'object' ? itinerary[d] : {};
+        var dayNo = Number(dayData.day);
+        if (!isFinite(dayNo) || dayNo <= 0) dayNo = d + 1;
+        var li = el('li', 'day');
+        li.appendChild(el('span', 'day-no', 'D' + dayNo));
+        var body = el('div', 'day-body');
+        body.appendChild(el('div', 'day-title', str(dayData.title || '行程安排')));
+        var daySummary = str(dayData.summary || '');
+        if (daySummary) body.appendChild(el('div', 'day-summary', daySummary));
+        li.appendChild(body);
+        ol.appendChild(li);
+      }
+      itineraryBlock.appendChild(ol);
+    } else {
+      itineraryBlock.appendChild(el('p', 'option-tagline', '行程待确认'));
+    }
+    card.appendChild(itineraryBlock);
+
+    card.appendChild(buildFees('费用包含', data.included, 'incl'));
+    card.appendChild(buildFees('费用不含', data.excluded, 'excl'));
+
+    var choose = el('button', 'btn primary choose-btn', '选择此方案');
+    choose.type = 'button';
+    choose.setAttribute('aria-label', '选择此方案：' + str(data.name || ('方案 ' + id)));
+    choose.addEventListener('click', function () { chooseOption(id); });
+    state.chooseButtons.push(choose);
+    card.appendChild(choose);
+    return card;
+  }
+
+  function render(data) {
+    data = data && typeof data === 'object' ? data : {};
+    state.data = data;
+    state.busy = false;
+    state.locked = false;
+    state.chooseButtons = [];
+
+    txt('options-title', data.title || '出行方案比选');
+    txt('options-subtitle', data.subtitle || '同一组出行条件下，三套取舍不同的路线。选一套，即可生成出团确认书。');
+
+    var meta = byId('options-meta');
+    if (meta) meta.textContent = '';
+    var options = asArray(data.options);
+    addChip(options.length ? options.length + ' 套方案' : '待生成', options.length ? '' : 'gray');
+    var version = Number(data.version);
+    if (isFinite(version) && version > 1) addChip('第 ' + Math.round(version) + ' 版', 'warm');
+    if (data.feedback) {
+      var fb = String(data.feedback);
+      addChip('已按要求调整：' + (fb.length > 28 ? fb.slice(0, 28) + '…' : fb), 'warm');
+    }
+
+    var grid = byId('options-grid');
+    if (grid) grid.textContent = '';
+    var empty = byId('options-empty');
+    if (!options.length) {
+      if (empty) empty.style.display = 'block';
+      setHint('', '');
+    } else {
+      if (empty) empty.style.display = 'none';
+      for (var i = 0; i < options.length; i += 1) {
+        if (grid) grid.appendChild(buildCard(options[i], i, options.length));
+      }
+      setHint('三套方案已准备好：选一套生成出团确认书，或点「再改一改」调整。', '');
+    }
+
+    var input = byId('revise-input');
+    if (input) input.value = '';
+    syncChooses();
+    syncRevise();
+  }
+
+  function chooseOption(optionId) {
+    if (state.busy || state.locked) return;
+    var id = str(optionId);
+    if (!id) return;
+    setBusy(true);
+    setHint('正在发送你的选择…', '');
+    emit('choose', { optionId: id }).then(function (result) {
+      if (result && result.ok === false) {
+        setBusy(false);
+        setHint('「选择此方案」发送失败：' + failureText(result), 'bad');
+        return;
+      }
+      state.locked = true;
+      state.busy = false;
+      syncChooses();
+      syncRevise();
+      setHint('已选择「' + optionName(id) + '」，正在为你生成出团确认书…', 'ok');
+    }, function () {
+      setBusy(false);
+      setHint('「选择此方案」发送失败：宿主未响应，请重试', 'bad');
+    });
+  }
+
+  function sendRevise() {
+    if (state.busy || state.locked) return;
+    var input = byId('revise-input');
+    var instruction = input ? String(input.value || '').trim() : '';
+    if (!instruction) {
+      setHint('请先写一句修改要求，例如「第三天改成温泉」', 'bad');
+      syncRevise();
+      return;
+    }
+    setBusy(true);
+    setHint('正在发送修改要求…', '');
+    emit('revise', { instruction: instruction }).then(function (result) {
+      if (result && result.ok === false) {
+        setBusy(false);
+        setHint('「再改一改」发送失败：' + failureText(result), 'bad');
+        return;
+      }
+      setBusy(false);
+      setHint('已发出修改要求，新的方案生成后会出现在对话里…', 'ok');
+    }, function () {
+      setBusy(false);
+      setHint('「再改一改」发送失败：宿主未响应，请重试', 'bad');
+    });
+  }
+
+  var reviseInput = byId('revise-input');
+  if (reviseInput && reviseInput.addEventListener) reviseInput.addEventListener('input', syncRevise);
+  var reviseButton = byId('btn-revise');
+  if (reviseButton && reviseButton.addEventListener) reviseButton.addEventListener('click', sendRevise);
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:component-init') {
+      // 宿主契约：{type:'movo:component-init', componentId, data}；data 即 custom.tripOptions 的 data。
+      render(msg.data && typeof msg.data === 'object' ? msg.data : {});
+    }
+  });
+
+  // 无头自测钩子（selftest.mjs 用最小 DOM shim 驱动）。
+  window.__tripOptions = { render: render, state: state, choose: chooseOption, sendRevise: sendRevise, syncRevise: syncRevise, emit: emit };
+
+  try { window.parent.postMessage({ type: 'movo:component-ready', componentId: COMPONENT_ID }, '*'); } catch (e) { /* ignore */ }
+})();
+</script>
+</body>
+</html>

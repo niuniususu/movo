@@ -1,0 +1,4 @@
+# 本地运行日志不入库；dist/setup.json 是最新一次 live setup 的结果，随业务资产入库。
+dist/*.log
+dist/*.pid
+node_modules/
