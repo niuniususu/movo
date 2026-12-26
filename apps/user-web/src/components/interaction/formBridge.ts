@@ -302,9 +302,39 @@ interface BindUploadState {
   slots: Array<InteractionFileRef | undefined>
   /** Server-reported failures that arrived before the upload request (e.g. maxFiles). */
   rejected?: { code: string; message: string }
+  /** Files of this selection whose bytes the page has not posted yet (async `file.arrayBuffer()`). */
+  pendingReads: number
 }
 
+/** Safety cap for `waitIdle()`: a lost page message must never freeze the submit button. */
+const UPLOAD_WAIT_TIMEOUT_MS = 20000
+
 const BIND_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/
+
+/** One upload request from the page: raw bytes (preferred) or a Blob/File fallback. */
+interface UploadSource {
+  bytes?: any
+  file?: any
+  fileName?: string
+  fileMime?: string
+}
+
+/**
+ * Validate the buffer posted from the iframe. Accepts ArrayBuffer (the normal
+ * path), any ArrayBufferView, or a plain byte array (defensive / tests).
+ */
+function normalizeUploadBytes(value: any): ArrayBuffer | ArrayBufferView | null {
+  if (typeof ArrayBuffer === 'undefined') return null
+  if (Object.prototype.toString.call(value) === '[object ArrayBuffer]') return value as ArrayBuffer
+  if (ArrayBuffer.isView(value)) return value as ArrayBufferView
+  if (Array.isArray(value) && value.length <= INTERACTION_UPLOAD_MAX_MB * 1024 * 1024) {
+    for (const item of value) {
+      if (typeof item !== 'number' || !Number.isInteger(item) || item < 0 || item > 255) return null
+    }
+    return new Uint8Array(value)
+  }
+  return null
+}
 
 export interface FileUploadBridge {
   /** Drop all uploaded refs (new page / iframe reload). In-flight uploads still finish and settle. */
@@ -322,10 +352,12 @@ export interface FileUploadBridge {
 export function createFileUploadBridge(options: FileUploadBridgeOptions): FileUploadBridge {
   const byBind = new Map<string, BindUploadState>()
   let inflight = 0
+  /** Sum of `entry.pendingReads`: selections announced by the page whose bytes are still being read. */
+  let pendingReads = 0
   const waiters: Array<() => void> = []
 
   function settle(): void {
-    if (inflight > 0 || !waiters.length) return
+    if (inflight > 0 || pendingReads > 0 || !waiters.length) return
     const pending = waiters.splice(0)
     for (const resolve of pending) resolve()
   }
@@ -339,27 +371,48 @@ export function createFileUploadBridge(options: FileUploadBridgeOptions): FileUp
     settle()
   }
 
-  async function runUpload(bind: string, entry: BindUploadState, index: number, requestId: string, file: any, fileName: string): Promise<void> {
+  /**
+   * T-0098 t8: disk-backed `File` objects selected inside an opaque-origin
+   * sandbox crash the host's fetch with net::ERR_ALPN_NEGOTIATION_FAILED when
+   * put straight into FormData. The page therefore reads the bytes itself
+   * (`file.arrayBuffer()`) and posts the buffer; the host rebuilds a fresh
+   * Blob/File from those bytes (`message.bytes`, `message.fileMime`). The
+   * legacy `message.file` path stays supported as a fallback.
+   */
+  async function runUpload(bind: string, entry: BindUploadState, index: number, requestId: string, source: UploadSource): Promise<void> {
     beginUpload()
     try {
       const fieldOptions = options.getFieldOptions ? options.getFieldOptions(bind) : {}
       if (entry.rejected) {
         throw new InteractionUploadError(entry.rejected.code, entry.rejected.message)
       }
-      if (typeof Blob === 'undefined' || !(file instanceof Blob)) {
-        throw new InteractionUploadError('invalid_file', '未收到文件数据，请重新选择')
+      let name = String(source.fileName || '').trim()
+      let blob: Blob
+      if (source.bytes !== undefined && source.bytes !== null) {
+        // Preferred path: bytes read inside the iframe → fresh host-realm Blob.
+        const bytes = normalizeUploadBytes(source.bytes)
+        if (!bytes) throw new InteractionUploadError('invalid_file', '未收到文件数据，请重新选择')
+        blob = new Blob([bytes as any], { type: String(source.fileMime || '') })
+        if (!name) name = 'file'
+      } else {
+        // Fallback for in-memory File objects (message.file) and older page scripts.
+        const file = source.file
+        if (typeof Blob === 'undefined' || !(file instanceof Blob)) {
+          throw new InteractionUploadError('invalid_file', '未收到文件数据，请重新选择')
+        }
+        blob = file
+        if (!name) name = (typeof File !== 'undefined' && file instanceof File ? file.name : '') || 'file'
       }
-      const name = fileName || (typeof File !== 'undefined' && file instanceof File ? file.name : '') || 'file'
-      if (file.size <= 0) throw new InteractionUploadError('empty_file', '文件为空，请重新选择')
+      if (blob.size <= 0) throw new InteractionUploadError('empty_file', '文件为空，请重新选择')
       const maxSizeMb = fieldOptions.maxSizeMb
-      if (maxSizeMb && file.size > maxSizeMb * 1024 * 1024) {
+      if (maxSizeMb && blob.size > maxSizeMb * 1024 * 1024) {
         throw new InteractionUploadError('file_too_large', `文件超过大小上限（${maxSizeMb}MB）`)
       }
-      if (file.size > INTERACTION_UPLOAD_MAX_MB * 1024 * 1024) {
+      if (blob.size > INTERACTION_UPLOAD_MAX_MB * 1024 * 1024) {
         throw new InteractionUploadError('file_too_large', `文件超过大小上限（${INTERACTION_UPLOAD_MAX_MB}MB）`)
       }
       const token = options.getAuthToken ? options.getAuthToken() : undefined
-      const ref = await uploadInteractionFile(file, {
+      const ref = await uploadInteractionFile(blob, {
         authToken: token || undefined,
         filename: name,
         maxSizeMb,
@@ -378,15 +431,34 @@ export function createFileUploadBridge(options: FileUploadBridgeOptions): FileUp
   return {
     reset(): void {
       byBind.clear()
+      pendingReads = 0
+      settle()
     },
 
     isBusy(): boolean {
-      return inflight > 0
+      // A selection whose bytes are still being read in the page is "in flight" too:
+      // the submit that follows the change event must wait for those bytes.
+      return inflight > 0 || pendingReads > 0
     },
 
     waitIdle(): Promise<void> {
-      if (inflight <= 0) return Promise.resolve()
-      return new Promise<void>((resolve) => { waiters.push(resolve) })
+      if (inflight <= 0 && pendingReads <= 0) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        let done = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const finish = (): void => {
+          if (done) return
+          done = true
+          if (timer !== undefined) clearTimeout(timer)
+          const at = waiters.indexOf(finish)
+          if (at >= 0) waiters.splice(at, 1)
+          resolve()
+        }
+        waiters.push(finish)
+        if (typeof setTimeout === 'function') {
+          timer = setTimeout(finish, UPLOAD_WAIT_TIMEOUT_MS)
+        }
+      })
     },
 
     handleMessage(message: any): boolean {
@@ -399,6 +471,9 @@ export function createFileUploadBridge(options: FileUploadBridgeOptions): FileUp
         const count = Number(message.count)
         if (!BIND_PATTERN.test(bind) || !selectionId) return true
         if (!Number.isInteger(count) || count < 1) return true
+        // A newer selection supersedes the previous one: drop its unread count.
+        const previous = byBind.get(bind)
+        if (previous) pendingReads = Math.max(0, pendingReads - previous.pendingReads)
         const fieldOptions = options.getFieldOptions ? options.getFieldOptions(bind) : {}
         const maxFiles = fieldOptions.maxFiles || INTERACTION_UPLOAD_MAX_FILES
         const accepted = Math.min(count, INTERACTION_UPLOAD_MAX_FILES)
@@ -406,11 +481,27 @@ export function createFileUploadBridge(options: FileUploadBridgeOptions): FileUp
           selectionId,
           count: accepted,
           slots: new Array(accepted).fill(undefined),
+          pendingReads: count,
         }
+        pendingReads += count
         if (count > maxFiles) {
           entry.rejected = { code: 'too_many_files', message: `最多选择 ${maxFiles} 个文件` }
         }
         byBind.set(bind, entry)
+        return true
+      }
+      if (type === 'movo:file-read-error') {
+        // The page could not read a selected file (arrayBuffer/FileReader failed).
+        const bind = String(message.bind || '')
+        const selectionId = String(message.selectionId || '')
+        const entry = byBind.get(bind)
+        if (entry && entry.selectionId === selectionId && entry.pendingReads > 0) {
+          entry.pendingReads -= 1
+          pendingReads = Math.max(0, pendingReads - 1)
+        }
+        settle()
+        const info = { code: String(message.code || 'file_read_failed'), message: String(message.message || '无法读取所选文件，请重新选择') }
+        try { options.onError?.({ bind, code: info.code, message: info.message }) } catch { /* notice is best effort */ }
         return true
       }
       if (type === 'movo:file-upload-request') {
@@ -419,10 +510,20 @@ export function createFileUploadBridge(options: FileUploadBridgeOptions): FileUp
         const requestId = String(message.requestId || '')
         const index = Number(message.index)
         const entry = byBind.get(bind)
-        if (!entry || entry.selectionId !== selectionId || !requestId) return true
+        if (entry && entry.selectionId === selectionId && entry.pendingReads > 0) {
+          // Bytes for this file arrived: it is now a real in-flight upload.
+          entry.pendingReads -= 1
+          pendingReads = Math.max(0, pendingReads - 1)
+        }
+        if (!entry || entry.selectionId !== selectionId || !requestId) { settle(); return true }
         if (!Number.isInteger(index) || index < 0 || index >= entry.count) return true
-        const fileName = typeof message.fileName === 'string' ? message.fileName : ''
-        void runUpload(bind, entry, index, requestId, message.file, fileName)
+        const source: UploadSource = {
+          bytes: message.bytes,
+          file: message.file,
+          fileName: typeof message.fileName === 'string' ? message.fileName : '',
+          fileMime: typeof message.fileMime === 'string' ? message.fileMime : '',
+        }
+        void runUpload(bind, entry, index, requestId, source)
         return true
       }
       // Unknown movo:file-* page message: consume, never forward it as a form event.
@@ -469,8 +570,28 @@ const BRIDGE_SCRIPT = String.raw`(function () {
   var watchers = [];          // [{bind, fn}]
   var seq = 0;
 
-  function post(msg) {
-    try { window.parent.postMessage(msg, '*'); } catch (e) { /* host unavailable */ }
+  function post(msg, transfer) {
+    try {
+      if (transfer && transfer.length) window.parent.postMessage(msg, '*', transfer);
+      else window.parent.postMessage(msg, '*');
+    } catch (e) {
+      try { window.parent.postMessage(msg, '*'); } catch (e2) { /* host unavailable */ }
+    }
+  }
+
+  // Read a selected File into an ArrayBuffer inside the page. Disk-backed Files
+  // from an opaque sandbox cannot be handed straight to the host's FormData
+  // (host fetch fails with ERR_ALPN_NEGOTIATION_FAILED); raw bytes are safe.
+  function readFileBytes(file) {
+    if (file && typeof file.arrayBuffer === 'function') return file.arrayBuffer();
+    return new Promise(function (resolve, reject) {
+      try {
+        var reader = new FileReader();
+        reader.onload = function () { resolve(reader.result); };
+        reader.onerror = function () { reject(reader.error || new Error('read failed')); };
+        reader.readAsArrayBuffer(file);
+      } catch (err) { reject(err); }
+    });
   }
 
   function copyRef(ref) {
@@ -629,14 +750,45 @@ const BRIDGE_SCRIPT = String.raw`(function () {
     files.forEach(function (file, index) {
       var requestId = selectionId + '-' + index;
       batches[requestId] = { batch: batch, index: index };
-      post({
-        type: 'movo:file-upload-request',
-        requestId: requestId,
-        selectionId: selectionId,
-        bind: bind,
-        index: index,
-        fileName: String(file && file.name || ''),
-        file: file
+      var fileName = String(file && file.name || '');
+      var fileMime = String(file && file.type || '');
+      var fileSize = Number(file && file.size || 0);
+      readFileBytes(file).then(function (bytes) {
+        // Selection may have been replaced while the bytes were being read.
+        var current = batches[requestId];
+        if (!current || current.batch !== batch) return;
+        post({
+          type: 'movo:file-upload-request',
+          requestId: requestId,
+          selectionId: selectionId,
+          bind: bind,
+          index: index,
+          fileName: fileName,
+          fileMime: fileMime,
+          fileSize: fileSize,
+          bytes: bytes
+        }, [bytes]);
+      }).catch(function () {
+        var current = batches[requestId];
+        if (!current || current.batch !== batch) return;
+        delete batches[requestId];
+        batch.remaining -= 1;
+        if (!batch.failed) {
+          batch.failed = true;
+          batch.errorCode = 'file_read_failed';
+          batch.errorMessage = '无法读取所选文件，请重新选择';
+        }
+        // Tell the host so its pending-read count settles (submit is not left waiting).
+        post({
+          type: 'movo:file-read-error',
+          bind: bind,
+          selectionId: selectionId,
+          requestId: requestId,
+          index: index,
+          code: 'file_read_failed',
+          message: batch.errorMessage
+        });
+        finish(batch);
       });
     });
   });
