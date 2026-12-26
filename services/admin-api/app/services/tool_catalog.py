@@ -69,6 +69,7 @@ def _base(
         "name": label,
         "label": label,
         "displayName": label,
+        "businessGroup": "",
         "description": description,
         "category": category,
         "layer": _BASE[0],
@@ -376,6 +377,7 @@ async def _plugin_items(main_id: str) -> list[dict[str, Any]]:
                     "name": meta["label"],
                     "label": meta["label"],
                     "displayName": meta["label"],
+                    "businessGroup": "",
                     "description": meta["description"],
                     "category": "插件工具",
                     "layer": "plugin",
@@ -409,6 +411,7 @@ async def _business_items(main_id: str) -> list[dict[str, Any]]:
             "_id": 1,
             "name": 1,
             "display_name": 1,
+            "business_group": 1,
             "type": 1,
             "status": 1,
             "description": 1,
@@ -425,6 +428,7 @@ async def _business_items(main_id: str) -> list[dict[str, Any]]:
         tool_type = str(row.get("type") or "http").strip().lower()
         name = str(row.get("name") or "").strip() or tool_id
         display_name = str(row.get("display_name") or "").strip()
+        business_group = str(row.get("business_group") or "").strip()
         compiled_names: list[str]
         if tool_type == "mcp":
             compiled_names = compiled_mcp_tool_names(tool_id, row.get("discovered_tools"))
@@ -438,8 +442,9 @@ async def _business_items(main_id: str) -> list[dict[str, Any]]:
                 "name": name,
                 "label": display_name or name,
                 "displayName": display_name,
+                "businessGroup": business_group,
                 "description": description,
-                "category": "业务工具",
+                "category": business_group or "业务工具",
                 "layer": "business",
                 "source": "external",
                 "enabled": str(row.get("status") or "disabled") == "active",
@@ -464,14 +469,27 @@ async def build_tool_catalog(main_id: str) -> dict[str, Any]:
     """Return the full catalog for one tenant: ``{items, categories, summary}``."""
     main_id = str(main_id or "default")
     items = [*await _base_items(main_id), *await _plugin_items(main_id), *await _business_items(main_id)]
+    # Base categories keep their declared order; business-group names come after
+    # them (first appearance in the name-sorted business items), deduplicated.
+    categories = list(CATEGORIES)
+    business_groups: list[str] = []
+    for item in items:
+        category = str(item.get("category") or "").strip()
+        if item.get("layer") == "business" and item.get("businessGroup"):
+            group = str(item.get("businessGroup")).strip()
+            if group and group not in business_groups:
+                business_groups.append(group)
+        if category and category not in categories:
+            categories.append(category)
     summary = {
         "total": len(items),
         "base": sum(1 for item in items if item["layer"] == "base"),
         "plugin": sum(1 for item in items if item["layer"] == "plugin"),
         "business": sum(1 for item in items if item["layer"] == "business"),
         "enabled": sum(1 for item in items if item["enabled"]),
+        "businessGroups": business_groups,
     }
-    return {"items": items, "categories": list(CATEGORIES), "summary": summary}
+    return {"items": items, "categories": categories, "summary": summary}
 
 
 def find_catalog_item(catalog: dict[str, Any], key: str) -> dict[str, Any] | None:

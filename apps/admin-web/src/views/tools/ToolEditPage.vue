@@ -216,6 +216,7 @@ const lastTestConfigSignature = ref('');
 const form = reactive<ToolPayload>({
   name: '',
   displayName: '',
+  businessGroup: '',
   type: 'http',
   description: '',
   usageHint: '',
@@ -595,6 +596,7 @@ function buildPayload(): ToolPayload {
   return {
     name: form.name,
     displayName: (form.displayName || '').trim(),
+    businessGroup: (form.businessGroup || '').trim(),
     type: form.type,
     description: normalizedDescription,
     usageHint: normalizedUsageHint,
@@ -915,6 +917,7 @@ function applyLoadedTool(tool: ExternalToolItem) {
   toolId.value = tool.id;
   form.name = tool.name;
   form.displayName = tool.displayName || '';
+  form.businessGroup = tool.businessGroup || '';
   form.type = tool.type;
   form.description = tool.description;
   form.usageHint = tool.usageHint;

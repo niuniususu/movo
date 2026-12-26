@@ -137,9 +137,19 @@
                   <span class="layer-rule" aria-hidden="true"></span>
                 </div>
 
-                <div class="tool-grid">
+                <template v-for="section in group.sections" :key="section.key">
+                  <div
+                    v-if="section.title"
+                    class="business-group-head"
+                    :data-business-group="section.title"
+                  >
+                    <h3 class="business-group-title">{{ section.title }}</h3>
+                    <span class="business-group-count">{{ section.items.length }} 个工具</span>
+                    <span class="layer-rule" aria-hidden="true"></span>
+                  </div>
+                  <div class="tool-grid">
                   <article
-                    v-for="item in group.items"
+                    v-for="item in section.items"
                     :key="item.key"
                     class="tool-card"
                     :class="[`tool-card--${item.layer}`, { 'is-disabled': !item.enabled }]"
@@ -244,7 +254,8 @@
                       </div>
                     </div>
                   </article>
-                </div>
+                  </div>
+                </template>
               </section>
             </template>
 
@@ -463,28 +474,76 @@ const categoryOptions = computed(() => {
   for (const name of FALLBACK_CATEGORIES) add(name);
   return names.map((name) => ({
     name,
-    count: items.value.filter((item) => item.category === name).length,
+    count: items.value.filter((item) => matchesCategory(item, name)).length,
   }));
 });
+
+/**
+ * 「业务工具」是旧的服务端分类名，语义是“全部业务工具”；业务工具现在按业务分组
+ * 分块后，该 chip 仍应筛选出全部业务工具，其余分类按 category 精确匹配。
+ */
+function matchesCategory(item: ToolCatalogItem, name: string): boolean {
+  if (name === '业务工具') return item.layer === 'business' || item.category === name;
+  if (item.category === name) return true;
+  return item.layer === 'business' && businessGroupOf(item) === name;
+}
 
 const filteredItems = computed(() => {
   const query = keyword.value.trim().toLowerCase();
   return items.value.filter((item) => {
     if (layerFilter.value !== 'all' && item.layer !== layerFilter.value) return false;
-    if (category.value !== 'all' && item.category !== category.value) return false;
+    if (category.value !== 'all' && !matchesCategory(item, category.value)) return false;
     if (!query) return true;
-    return [toolName(item), item.key, item.description || ''].some((text) =>
+    return [toolName(item), item.key, item.description || '', item.category, item.businessGroup || ''].some((text) =>
       text.toLowerCase().includes(query),
     );
   });
 });
 
-const layerGroups = computed(() =>
-  LAYER_ORDER.map((layer) => ({
-    layer,
-    items: filteredItems.value.filter((item) => item.layer === layer),
-  })).filter((group) => group.items.length > 0),
-);
+/**
+ * 业务工具按业务分组再分块；目录未提供 businessGroup 时回退旧 category
+ * （仅当其不是旧的泛化分组「业务工具」），再回退「未分组」。
+ */
+function businessGroupOf(item: ToolCatalogItem): string {
+  const businessGroup = String(item.businessGroup || '').trim();
+  if (businessGroup) return businessGroup;
+  const category = String(item.category || '').trim();
+  if (category && category !== '业务工具') return category;
+  return '未分组';
+}
+
+interface LayerSection {
+  key: string;
+  title?: string;
+  items: ToolCatalogItem[];
+}
+
+const layerGroups = computed(() => {
+  const groups: Array<{ layer: ToolLayer; items: ToolCatalogItem[]; sections: LayerSection[] }> = [];
+  for (const layer of LAYER_ORDER) {
+    const rows = filteredItems.value.filter((item) => item.layer === layer);
+    if (!rows.length) continue;
+    let sections: LayerSection[];
+    if (layer === 'business') {
+      const map = new Map<string, ToolCatalogItem[]>();
+      for (const item of rows) {
+        const name = businessGroupOf(item);
+        const list = map.get(name) || [];
+        list.push(item);
+        map.set(name, list);
+      }
+      sections = Array.from(map.entries()).map(([name, list]) => ({
+        key: `business:${name}`,
+        title: name,
+        items: list,
+      }));
+    } else {
+      sections = [{ key: layer, items: rows }];
+    }
+    groups.push({ layer, items: rows, sections });
+  }
+  return groups;
+});
 
 const summaryCards = computed(() => {
   const all = items.value;
@@ -548,7 +607,7 @@ async function load(): Promise<void> {
     items.value = catalog.items;
     catalogCategories.value = catalog.categories;
     loadError.value = '';
-    if (category.value !== 'all' && !catalog.items.some((item) => item.category === category.value)) {
+    if (category.value !== 'all' && !catalog.items.some((item) => matchesCategory(item, category.value))) {
       category.value = 'all';
     }
     if (layerFilter.value !== 'all' && !catalog.items.some((item) => item.layer === layerFilter.value)) {
@@ -623,7 +682,7 @@ async function confirmDelete(item: ToolCatalogItem): Promise<boolean> {
     await deleteToolCatalogItem(item.key, businessToolId(item) || undefined);
     items.value = items.value.filter((row) => row.key !== item.key);
     message.success(`已删除「${toolName(item)}」`);
-    if (category.value !== 'all' && !items.value.some((row) => row.category === category.value)) {
+    if (category.value !== 'all' && !items.value.some((row) => matchesCategory(row, category.value))) {
       category.value = 'all';
     }
     if (layerFilter.value !== 'all' && !items.value.some((row) => row.layer === layerFilter.value)) {
@@ -1069,6 +1128,34 @@ onMounted(() => {
   height: 1px;
   margin-left: 6px;
   background: linear-gradient(90deg, #e7edf6, rgba(231, 237, 246, 0));
+}
+
+/* ---------------------------- business groups ---------------------------- */
+
+.business-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tool-grid + .business-group-head {
+  margin-top: 16px;
+}
+
+.business-group-title {
+  margin: 0;
+  color: #1a2845;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.business-group-count {
+  color: #8a97aa;
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 /* --------------------------------- cards --------------------------------- */

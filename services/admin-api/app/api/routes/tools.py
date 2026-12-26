@@ -68,6 +68,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "mainId": str(doc.get("main_id") or "default"),
         "name": str(doc.get("name") or ""),
         "displayName": str(doc.get("display_name") or ""),
+        "businessGroup": str(doc.get("business_group") or ""),
         "type": str(doc.get("type") or "http"),
         "description": str(doc.get("description") or ""),
         "usageHint": str(doc.get("usage_hint") or ""),
@@ -93,6 +94,9 @@ def _normalize_payload(payload: dict[str, Any], *, partial: bool = False) -> dic
     if not partial or "displayName" in payload or "display_name" in payload:
         raw_display_name = payload.get("displayName", payload.get("display_name", ""))
         patch["display_name"] = str(raw_display_name or "").strip()[:60]
+    if not partial or "businessGroup" in payload or "business_group" in payload:
+        raw_business_group = payload.get("businessGroup", payload.get("business_group", ""))
+        patch["business_group"] = str(raw_business_group or "").strip()[:40]
     if not partial or "type" in payload:
         tool_type = str(payload.get("type") or "http").strip().lower()
         if tool_type not in TOOL_TYPES:
@@ -193,6 +197,11 @@ class ToolPayload(BaseModel):
         max_length=60,
         validation_alias=AliasChoices("displayName", "display_name"),
     )
+    businessGroup: Optional[str] = Field(
+        default=None,
+        max_length=40,
+        validation_alias=AliasChoices("businessGroup", "business_group"),
+    )
     type: str = Field(pattern=r"^(http|mcp)$")
     description: str = ""
     usageHint: str = ""
@@ -209,6 +218,11 @@ class ToolPatchPayload(BaseModel):
         default=None,
         max_length=60,
         validation_alias=AliasChoices("displayName", "display_name"),
+    )
+    businessGroup: Optional[str] = Field(
+        default=None,
+        max_length=40,
+        validation_alias=AliasChoices("businessGroup", "business_group"),
     )
     type: Optional[str] = Field(default=None, pattern=r"^(http|mcp)$")
     description: Optional[str] = None

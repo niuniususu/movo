@@ -1069,16 +1069,35 @@ function pluginToolOption(item: ToolCatalogItem): SelectOption {
   };
 }
 
+/** 业务工具分组名：businessGroup → 旧 category（非「业务工具」）→ 未分组。 */
+function catalogBusinessGroup(item: ToolCatalogItem): string {
+  const businessGroup = catalogOptionText(item.businessGroup);
+  if (businessGroup) return businessGroup;
+  const category = catalogOptionText(item.category);
+  if (category && category !== '业务工具') return category;
+  return '未分组';
+}
+
 const toolCatalogGroups = computed(() => {
   const base: SelectOption[] = [];
   const business: SelectOption[] = [];
   const plugin: SelectOption[] = [];
+  const businessGroups = new Map<string, { key: string; label: string; children: SelectOption[] }>();
   for (const item of toolCatalogItems.value) {
     if (item.layer === 'base') base.push(baseToolOption(item));
-    else if (item.layer === 'business') business.push(...businessToolOptions(item));
-    else plugin.push(pluginToolOption(item));
+    else if (item.layer === 'business') {
+      const options = businessToolOptions(item);
+      business.push(...options);
+      const name = catalogBusinessGroup(item);
+      let group = businessGroups.get(name);
+      if (!group) {
+        group = { key: `business:${name}`, label: `业务工具 · ${name}`, children: [] };
+        businessGroups.set(name, group);
+      }
+      group.children.push(...options);
+    } else plugin.push(pluginToolOption(item));
   }
-  return { base, business, plugin };
+  return { base, business, businessGroups: [...businessGroups.values()], plugin };
 });
 
 const pluginSavedNames = computed(() => {
@@ -1109,10 +1128,12 @@ const toolAllowlistOptions = computed<Array<SelectOption | SelectGroupOption>>((
     }
     return options;
   }
-  const { base, business, plugin } = toolCatalogGroups.value;
+  const { base, business, businessGroups, plugin } = toolCatalogGroups.value;
   const groups: SelectGroupOption[] = [];
   if (base.length) groups.push({ type: 'group', key: 'base', label: '基础工具（平台内置）', children: base });
-  if (business.length) groups.push({ type: 'group', key: 'business', label: '业务工具', children: business });
+  for (const group of businessGroups) {
+    groups.push({ type: 'group', key: group.key, label: group.label, children: group.children });
+  }
   if (plugin.length) {
     groups.push({ type: 'group', key: 'plugin', label: '插件工具（由插件管理，无需加入 allowlist）', children: plugin });
   }

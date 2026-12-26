@@ -87,6 +87,18 @@
                   </template>
                 </n-form-item>
 
+                <n-form-item label="业务分组（选填）">
+                  <n-input
+                    v-model:value="form.businessGroup"
+                    maxlength="40"
+                    show-count
+                    placeholder="例如：标书编制"
+                  />
+                  <template #feedback>
+                    仅业务工具使用：工具中心与 Agent 配置里按此分组归类显示；留空归『未分组』
+                  </template>
+                </n-form-item>
+
                 <n-form-item :label="t('legacy.tool_description')" path="description">
                   <div class="description-input-wrap">
                     <n-button class="generate-desc-button" quaternary circle :loading="generatingDescription" @click="generateDescriptionFromName" :title="t('legacy.ai_generate_description')">

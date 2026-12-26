@@ -275,11 +275,26 @@ const orderedCategories = computed<string[]>(() => {
     if (category && !list.includes(category)) list.push(category);
   }
   for (const item of props.items) {
-    const category = item.category || '未分类';
+    const category = groupNameOf(item);
     if (!list.includes(category)) list.push(category);
   }
   return list;
 });
+
+/**
+ * 业务工具按业务分组展示；目录未提供 businessGroup 时回退旧 category
+ * （仅当其不是旧的泛化分组「业务工具」），再回退「未分组」。
+ */
+function groupNameOf(item: ToolCatalogItem): string {
+  if (item.layer === 'business') {
+    const businessGroup = String(item.businessGroup || '').trim();
+    if (businessGroup) return businessGroup;
+    const category = String(item.category || '').trim();
+    if (category && category !== '业务工具') return category;
+    return '未分组';
+  }
+  return item.category || '未分类';
+}
 
 const filteredItems = computed<ToolCatalogItem[]>(() => {
   const query = keyword.value.trim().toLowerCase();
@@ -291,6 +306,7 @@ const filteredItems = computed<ToolCatalogItem[]>(() => {
       item.key,
       item.description,
       item.category,
+      item.businessGroup,
       item.allowlistName,
       item.compiledName,
       ...(Array.isArray(item.compiledNames) ? item.compiledNames : []),
@@ -301,7 +317,7 @@ const filteredItems = computed<ToolCatalogItem[]>(() => {
 const grouped = computed<Array<{ category: string; items: ToolCatalogItem[] }>>(() => {
   const map = new Map<string, ToolCatalogItem[]>();
   for (const item of filteredItems.value) {
-    const category = item.category || '未分类';
+    const category = groupNameOf(item);
     const list = map.get(category) || [];
     list.push(item);
     map.set(category, list);

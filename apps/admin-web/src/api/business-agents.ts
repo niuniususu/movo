@@ -370,6 +370,8 @@ export interface ToolCatalogItem {
   key: string;
   name: string;
   label?: string;
+  /** 业务工具所属业务分组（如「标书编制」）；基础/插件工具不使用。 */
+  businessGroup?: string;
   description?: string;
   category: string;
   layer: ToolCatalogLayer | string;
