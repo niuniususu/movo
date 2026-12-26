@@ -1,0 +1,1240 @@
+{
+  "startedAt": "2026-12-26T10:19:02.064Z",
+  "task": "T-0101 #4 group-trip-desk (trip-demo)",
+  "base": "http://localhost:3000",
+  "mock": {
+    "publicUrl": "http://host.docker.internal:17894",
+    "hostUrl": "http://127.0.0.1:17894",
+    "health": {
+      "ok": true,
+      "service": "trip-demo-mock",
+      "port": 17894,
+      "jobs": 6,
+      "interests": [
+        "自然风光",
+        "温泉康养",
+        "人文古迹",
+        "美食体验",
+        "亲子"
+      ],
+      "pushEnabled": true,
+      "gatewayBaseUrl": "http://localhost:3000",
+      "time": "2026-12-26T10:19:02.102Z"
+    }
+  },
+  "degraded": false,
+  "tools": [
+    {
+      "name": "trip_open_form",
+      "id": "6672fd038e17413db9ca767438b8d02d",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_trip_open_form_f9f7fdf1de",
+      "url": "http://host.docker.internal:17894/api/trip/open-form",
+      "method": "POST"
+    },
+    {
+      "name": "trip_propose",
+      "id": "94519fee879f417989dff737db7726b3",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_trip_propose_544ed796e7",
+      "url": "http://host.docker.internal:17894/api/trip/propose",
+      "method": "POST"
+    },
+    {
+      "name": "trip_options",
+      "id": "92f57d9faf3f4862aad6238ccae54cf4",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_trip_options_e331bf561a",
+      "url": "http://host.docker.internal:17894/api/trip/options",
+      "method": "POST"
+    },
+    {
+      "name": "trip_confirm",
+      "id": "b483b3c1056f4bbfa08f85bbe29a00c3",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_trip_confirm_5ce5d78f3e",
+      "url": "http://host.docker.internal:17894/api/trip/confirm",
+      "method": "POST"
+    }
+  ],
+  "compiledNames": {
+    "open_form": "askai_http_trip_open_form_f9f7fdf1de",
+    "propose": "askai_http_trip_propose_544ed796e7",
+    "options": "askai_http_trip_options_e331bf561a",
+    "confirm": "askai_http_trip_confirm_5ce5d78f3e"
+  },
+  "agent": {
+    "id": "d05bc3dc06b54b44a62667e9d7233f75",
+    "key": "group-trip-desk",
+    "name": "团队出行方案比选",
+    "status": "active",
+    "publishedVersion": 2,
+    "pluginIds": [],
+    "toolAllowlist": [
+      "askai_http_trip_open_form_f9f7fdf1de",
+      "askai_http_trip_propose_544ed796e7",
+      "askai_http_trip_options_e331bf561a",
+      "askai_http_trip_confirm_5ce5d78f3e"
+    ],
+    "pages": [
+      {
+        "id": "trip-form",
+        "kind": "form",
+        "title": "确认出行需求",
+        "display": "inline",
+        "ttlSeconds": 1800,
+        "htmlChars": 14639,
+        "hasSchema": true,
+        "schemaFields": [
+          "departureCity:text*",
+          "destination:text",
+          "startDate:date*",
+          "days:number*",
+          "people:number*",
+          "budget:number",
+          "interests:checkbox",
+          "notes:textarea"
+        ],
+        "actions": []
+      },
+      {
+        "id": "trip-options",
+        "kind": "component",
+        "title": "出行方案比选",
+        "display": "inline",
+        "ttlSeconds": null,
+        "htmlChars": 20004,
+        "hasSchema": false,
+        "schemaFields": [],
+        "actions": [
+          {
+            "name": "choose",
+            "label": "选择此方案",
+            "fields": {
+              "optionId": "方案"
+            }
+          },
+          {
+            "name": "revise",
+            "label": "再改一改",
+            "fields": {
+              "instruction": "修改要求"
+            }
+          }
+        ]
+      }
+    ],
+    "flows": [
+      {
+        "id": "trip",
+        "title": "团队出行方案比选",
+        "steps": [
+          {
+            "type": "open_form",
+            "pageId": "trip-form",
+            "title": "确认出行需求"
+          },
+          {
+            "type": "job",
+            "title": "生成备选方案"
+          },
+          {
+            "type": "custom",
+            "componentId": "trip-options",
+            "title": "比选方案"
+          },
+          {
+            "type": "artifact",
+            "title": "出团确认书"
+          }
+        ]
+      }
+    ],
+    "uiBindings": [
+      {
+        "tool": "askai_http_trip_open_form_f9f7fdf1de",
+        "when": "$.ok",
+        "ui": {
+          "type": "open_form",
+          "pageId": "trip-form",
+          "title": "$.title",
+          "data": "$.formData"
+        }
+      },
+      {
+        "tool": "askai_http_trip_propose_544ed796e7",
+        "when": "$.ok",
+        "ui": {
+          "type": "job",
+          "jobId": "$.ticketId",
+          "pushToken": "$.callbackToken",
+          "title": "$.jobTitle"
+        }
+      },
+      {
+        "tool": "askai_http_trip_options_e331bf561a",
+        "when": "$.ok",
+        "ui": {
+          "type": "custom.tripOptions",
+          "componentId": "trip-options",
+          "title": "$.title",
+          "data": {
+            "ticketId": "$.ticketId",
+            "title": "$.title",
+            "subtitle": "$.subtitle",
+            "options": "$.options",
+            "version": "$.version",
+            "feedback": "$.feedback"
+          }
+        }
+      },
+      {
+        "tool": "askai_http_trip_confirm_5ce5d78f3e",
+        "when": "$.ok",
+        "ui": {
+          "type": "artifact",
+          "title": "$.title",
+          "data": {
+            "html": "$.html",
+            "summary": "$.summary"
+          }
+        }
+      }
+    ]
+  },
+  "checks": {
+    "mockHealth": {
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "service": "trip-demo-mock",
+        "port": 17894,
+        "jobs": 6,
+        "interests": [
+          "自然风光",
+          "温泉康养",
+          "人文古迹",
+          "美食体验",
+          "亲子"
+        ],
+        "pushEnabled": true,
+        "gatewayBaseUrl": "http://localhost:3000",
+        "time": "2026-12-26T10:19:02.102Z"
+      }
+    },
+    "externalTools": {
+      "ok": true,
+      "detail": "trip_open_form:updated:active, trip_propose:updated:active, trip_options:updated:active, trip_confirm:updated:active"
+    },
+    "agentActive": {
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "publishedVersion": 2
+      }
+    },
+    "agentNoPlugin": {
+      "ok": true,
+      "detail": []
+    },
+    "toolAllowlistCompiled": {
+      "ok": true,
+      "detail": [
+        "askai_http_trip_open_form_f9f7fdf1de",
+        "askai_http_trip_propose_544ed796e7",
+        "askai_http_trip_options_e331bf561a",
+        "askai_http_trip_confirm_5ce5d78f3e"
+      ]
+    },
+    "formPage": {
+      "ok": true,
+      "detail": {
+        "kind": "form",
+        "display": "inline",
+        "fields": [
+          "departureCity:text*",
+          "destination:text",
+          "startDate:date*",
+          "days:number*",
+          "people:number*",
+          "budget:number",
+          "interests:checkbox",
+          "notes:textarea"
+        ],
+        "interestOptions": [
+          "自然风光",
+          "温泉康养",
+          "人文古迹",
+          "美食体验",
+          "亲子"
+        ]
+      }
+    },
+    "optionsComponentPage": {
+      "ok": true,
+      "detail": {
+        "kind": "component",
+        "display": "inline",
+        "htmlChars": 20004
+      }
+    },
+    "componentActionsFrozen": {
+      "ok": true,
+      "detail": [
+        {
+          "name": "choose",
+          "label": "选择此方案",
+          "fields": {
+            "optionId": "方案"
+          }
+        },
+        {
+          "name": "revise",
+          "label": "再改一改",
+          "fields": {
+            "instruction": "修改要求"
+          }
+        }
+      ]
+    },
+    "formHasNoActions": {
+      "ok": true,
+      "detail": ""
+    },
+    "flowSteps": {
+      "ok": true,
+      "detail": [
+        {
+          "id": "trip",
+          "title": "团队出行方案比选",
+          "steps": [
+            {
+              "type": "open_form",
+              "pageId": "trip-form",
+              "title": "确认出行需求"
+            },
+            {
+              "type": "job",
+              "title": "生成备选方案"
+            },
+            {
+              "type": "custom",
+              "componentId": "trip-options",
+              "title": "比选方案"
+            },
+            {
+              "type": "artifact",
+              "title": "出团确认书"
+            }
+          ]
+        }
+      ]
+    },
+    "uiBindingsFrozen": {
+      "ok": true,
+      "detail": [
+        {
+          "tool": "askai_http_trip_open_form_f9f7fdf1de",
+          "when": "$.ok",
+          "ui": "open_form"
+        },
+        {
+          "tool": "askai_http_trip_propose_544ed796e7",
+          "when": "$.ok",
+          "ui": "job"
+        },
+        {
+          "tool": "askai_http_trip_options_e331bf561a",
+          "when": "$.ok",
+          "ui": "custom.tripOptions",
+          "componentId": "trip-options"
+        },
+        {
+          "tool": "askai_http_trip_confirm_5ce5d78f3e",
+          "when": "$.ok",
+          "ui": "artifact"
+        }
+      ]
+    },
+    "publicInteractionPages": {
+      "ok": true,
+      "detail": {
+        "list": 200,
+        "form": 200,
+        "options": 200
+      }
+    },
+    "publicManifest": {
+      "ok": true,
+      "detail": 200
+    },
+    "publicPageActions": {
+      "ok": true,
+      "detail": {
+        "single": [
+          {
+            "name": "choose",
+            "label": "选择此方案",
+            "fields": {
+              "optionId": "方案"
+            }
+          },
+          {
+            "name": "revise",
+            "label": "再改一改",
+            "fields": {
+              "instruction": "修改要求"
+            }
+          }
+        ],
+        "listed": [
+          {
+            "name": "choose",
+            "label": "选择此方案",
+            "fields": {
+              "optionId": "方案"
+            }
+          },
+          {
+            "name": "revise",
+            "label": "再改一改",
+            "fields": {
+              "instruction": "修改要求"
+            }
+          }
+        ]
+      }
+    },
+    "mockOpenForm": {
+      "ok": true,
+      "detail": {
+        "title": "确认出行需求",
+        "formData": {
+          "departureCity": "上海",
+          "destination": "杭州",
+          "startDate": "2027-01-09",
+          "days": 4,
+          "people": 6,
+          "budget": 3000,
+          "interests": [
+            "温泉康养",
+            "美食体验"
+          ],
+          "notes": ""
+        },
+        "used": [
+          "departureCity",
+          "destination",
+          "startDate",
+          "days",
+          "people",
+          "budget",
+          "interests"
+        ]
+      }
+    },
+    "mockPropose": {
+      "ok": true,
+      "detail": {
+        "ticketId": "trip-20261226-7530D05A",
+        "jobTitle": "方案生成进度",
+        "version": 1
+      }
+    },
+    "mockOptions": {
+      "ok": true,
+      "detail": {
+        "title": "出行方案比选",
+        "version": 1,
+        "options": [
+          {
+            "id": "A",
+            "name": "杭州 · 温泉康养轻享线",
+            "price": 2240
+          },
+          {
+            "id": "B",
+            "name": "杭州 · 山野温泉私汤线",
+            "price": 2620
+          },
+          {
+            "id": "C",
+            "name": "杭州 · 湖景温泉度假线",
+            "price": 3000
+          }
+        ]
+      }
+    },
+    "mockConfirm": {
+      "ok": true,
+      "detail": {
+        "title": "出团确认书 · 杭州 · 山野温泉私汤线",
+        "total": 15720,
+        "summary": "上海 → 杭州 · 4 天 3 晚 · 6 人 · 人均 ¥2,620 · 合计 ¥15,720",
+        "htmlChars": 7338
+      }
+    },
+    "mockRepropose": {
+      "ok": true,
+      "detail": {
+        "ticketId": "trip-20261226-2EA6803B",
+        "version": 2
+      }
+    },
+    "mockReviseOptions": {
+      "ok": true,
+      "detail": {
+        "version": 2,
+        "options": [
+          {
+            "id": "A",
+            "name": "杭州 · 温泉康养轻享线（轻预算版）",
+            "price": 920,
+            "day3": "温泉体验 · 泡汤放松"
+          },
+          {
+            "id": "B",
+            "name": "杭州 · 山野温泉私汤线（轻预算版）",
+            "price": 1060,
+            "day3": "温泉体验 · 泡汤放松"
+          },
+          {
+            "id": "C",
+            "name": "杭州 · 湖景温泉度假线（轻预算版）",
+            "price": 1200,
+            "day3": "温泉体验 · 泡汤放松"
+          }
+        ]
+      }
+    },
+    "mockConfirmRevised": {
+      "ok": true,
+      "detail": {
+        "title": "出团确认书 · 杭州 · 温泉康养轻享线（轻预算版）",
+        "htmlChars": 7398
+      }
+    },
+    "mockConfirmUnknownTicket": {
+      "ok": true,
+      "detail": {
+        "ok": false,
+        "code": "not_found",
+        "error": "未找到该出行方案任务（trip-20260101-DEADBEEF），请重新生成方案后再选择。",
+        "message": "未找到该出行方案任务，请重新生成方案后再选择。"
+      }
+    },
+    "mockConfirmUnknownOption": {
+      "ok": true,
+      "detail": {
+        "ok": false,
+        "code": "not_found",
+        "error": "未找到方案 Z，可选方案为 A / B / C。",
+        "message": "未找到所选方案，请重新在比选卡中选择。"
+      }
+    },
+    "mockOptionsUnknownTicket": {
+      "ok": true,
+      "detail": {
+        "ok": false,
+        "code": "not_found",
+        "ticketId": "trip-20260101-DEADBEEF",
+        "message": "未找到该出行方案任务，请重新调用 trip_propose 生成。"
+      }
+    },
+    "mockInvalidPropose": {
+      "ok": true,
+      "detail": {
+        "ok": false,
+        "code": "invalid_request",
+        "message": "出行方案生成参数不完整：缺少表单值（form）或需求要点（requirement）",
+        "fields": [
+          {
+            "field": "form",
+            "message": "缺少表单值（form）或需求要点（requirement）"
+          }
+        ]
+      }
+    },
+    "bindingOpenForm": {
+      "ok": true,
+      "detail": {
+        "type": "open_form",
+        "title": "确认出行需求"
+      }
+    },
+    "bindingJob": {
+      "ok": true,
+      "detail": {
+        "type": "job",
+        "jobId": "trip-20261226-7530D05A",
+        "pushToken": "<redacted>",
+        "title": "方案生成进度"
+      }
+    },
+    "bindingCustomOptions": {
+      "ok": true,
+      "detail": {
+        "type": "custom.tripOptions",
+        "dataKeys": [
+          "ticketId",
+          "title",
+          "subtitle",
+          "options",
+          "version",
+          "feedback"
+        ]
+      }
+    },
+    "bindingArtifact": {
+      "ok": true,
+      "detail": {
+        "type": "artifact",
+        "title": "出团确认书 · 杭州 · 山野温泉私汤线"
+      }
+    },
+    "bindingWhenFalse": {
+      "ok": true,
+      "detail": {
+        "skipped": "when_false"
+      }
+    },
+    "businessSmoke": {
+      "ok": true,
+      "detail": "ticket=trip-20261226-7530D05A; options v1 3 套; confirm 出团确认书 · 杭州 · 山野温泉私汤线; revise v2 → 920/1060/1200"
+    }
+  },
+  "steps": [
+    "mock health: {\"ok\":true,\"service\":\"trip-demo-mock\",\"port\":17894,\"jobs\":6,\"interests\":[\"自然风光\",\"温泉康养\",\"人文古迹\",\"美食体验\",\"亲子\"],\"pushEnabled\":true,\"gatewayBaseUrl\":\"http://localhost:3000\",\"time\":\"2026-12-26T10:19:02.102Z\"}",
+    "tool updated: trip_open_form id=6672fd038e17413db9ca767438b8d02d active → compiled=askai_http_trip_open_form_f9f7fdf1de",
+    "tool updated: trip_propose id=94519fee879f417989dff737db7726b3 active → compiled=askai_http_trip_propose_544ed796e7",
+    "tool updated: trip_options id=92f57d9faf3f4862aad6238ccae54cf4 active → compiled=askai_http_trip_options_e331bf561a",
+    "tool updated: trip_confirm id=b483b3c1056f4bbfa08f85bbe29a00c3 active → compiled=askai_http_trip_confirm_5ce5d78f3e",
+    "save agent: 200 {\"id\":\"d05bc3dc06b54b44a62667e9d7233f75\",\"key\":\"group-trip-desk\",\"name\":\"团队出行方案比选\",\"description\":\"说出出行想法 → 预填并提交出行需求表单 → 异步生成进度 → 三套方案比选组件（选择此方案 / 再改一改）→ 生成出团确认书。支持对话改需求与方案问答。\",\"icon\":\"\",\"themeId\":\"\",\"instructions\":\"# 团队出行方案比选 · instructions\\n\\n你是「团队出行方案比选」的出行",
+    "publish: 200 {\"id\":\"d05bc3dc06b54b44a62667e9d7233f75\",\"key\":\"group-trip-desk\",\"publishedVersion\":2}",
+    "agent: {\"id\":\"d05bc3dc06b54b44a62667e9d7233f75\",\"key\":\"group-trip-desk\",\"name\":\"团队出行方案比选\",\"status\":\"active\",\"publishedVersion\":2,\"pluginIds\":[],\"toolAllowlist\":[\"askai_http_trip_open_form_f9f7fdf1de\",\"askai_http_trip_propose_544ed796e7\",\"askai_http_trip_options_e331bf561a\",\"askai_http_trip_confirm_5ce5d78f3e\"],\"pages\":[{\"id\":\"trip-form\",\"kind\":\"form\",\"title\":\"确认出行需求\",\"display\":\"inline\",\"ttlSeconds\":1800,\"htmlChars\":14639,\"hasSchema\":true,\"schemaFields\":[\"departureCity:text*\",\"destination:text\",\"startDate:date*\",\"days:number*\",\"people:number*\",\"budget:number\",\"interests:checkbox\",\"notes:textarea\"],\"actions\":[]},{\"id\":\"trip-options\",\"kind\":\"component\",\"title\":\"出行方案比选\",\"display\":\"inline\",\"ttlSeconds\":null,\"htmlChars\":20004,\"hasSchema\":false,\"schemaFields\":[],\"actions\":[{\"name\":\"choose\",\"label\":\"选择此方案\",\"fields\":{\"optionId\":\"方案\"}},{\"name\":\"revise\",\"label\":\"再改一改\",\"fields\":{\"instruction\":\"修改要求\"}}]}],\"flows\":[{\"id\":\"trip\",\"title\":\"团队出行方案比选\",\"steps\":[{\"type\":\"open_form\",\"pageId\":\"trip-form\",\"title\":\"确认出行需求\"},{\"type\":\"job\",\"title\":\"生成备选方案\"},{\"type\":\"custom\",\"componentId\":\"trip-options\",\"title\":\"比选方案\"},{\"type\":\"artifact\",\"title\":\"出团确认书\"}]}],\"uiBindings\":[{\"tool\":\"askai_http_trip_open_form_f9f7fdf1de",
+    "probe pages: 200 form: 200 options: 200 manifest: 200 types: [\"artifact\",\"job\",\"open_form\",\"custom.*\"]",
+    "SETUP OK (no degradation) agent=group-trip-desk (团队出行方案比选) tools=4 checks=31"
+  ],
+  "mainId": "movo-poc-459faae08f5d3e62da8a5dd9",
+  "agentBefore": {
+    "id": "d05bc3dc06b54b44a62667e9d7233f75",
+    "status": "active",
+    "publishedVersion": 1
+  },
+  "agentAction": "updated",
+  "probes": {
+    "pagesList": {
+      "status": 200,
+      "pages": [
+        {
+          "id": "trip-form",
+          "title": "确认出行需求",
+          "description": "预填并核对出发城市、目的地、出发日期、天数、人数、人均预算与兴趣偏好；提交后开始生成三套出行方案。",
+          "kind": "form",
+          "display": "inline",
+          "schema": {
+            "fields": [
+              {
+                "name": "departureCity",
+                "label": "出发城市",
+                "type": "text",
+                "required": true,
+                "placeholder": "例如：上海"
+              },
+              {
+                "name": "destination",
+                "label": "目的地",
+                "type": "text",
+                "required": false,
+                "placeholder": "例如：杭州"
+              },
+              {
+                "name": "startDate",
+                "label": "出发日期",
+                "type": "date",
+                "required": true
+              },
+              {
+                "name": "days",
+                "label": "天数",
+                "type": "number",
+                "required": true,
+                "placeholder": "例如：3"
+              },
+              {
+                "name": "people",
+                "label": "人数",
+                "type": "number",
+                "required": true,
+                "placeholder": "例如：6"
+              },
+              {
+                "name": "budget",
+                "label": "人均预算（元）",
+                "type": "number",
+                "required": false,
+                "placeholder": "例如：2000"
+              },
+              {
+                "name": "interests",
+                "label": "兴趣偏好",
+                "type": "checkbox",
+                "required": false,
+                "options": [
+                  {
+                    "value": "自然风光",
+                    "label": "自然风光"
+                  },
+                  {
+                    "value": "温泉康养",
+                    "label": "温泉康养"
+                  },
+                  {
+                    "value": "人文古迹",
+                    "label": "人文古迹"
+                  },
+                  {
+                    "value": "美食体验",
+                    "label": "美食体验"
+                  },
+                  {
+                    "value": "亲子",
+                    "label": "亲子"
+                  }
+                ]
+              },
+              {
+                "name": "notes",
+                "label": "特殊要求",
+                "type": "textarea",
+                "required": false,
+                "placeholder": "例如：老人同行，行程别太赶；想住得离景区近一点…"
+              }
+            ]
+          },
+          "ttlSeconds": 1800
+        },
+        {
+          "id": "trip-options",
+          "title": "出行方案比选",
+          "description": "自定义 HTML 组件：并排展示三套出行方案（名称 / 人均价格 / 天数 / 亮点 / 逐日行程 / 含项 / 不含项），提供「选择此方案」（emit(\"choose\",{optionId})）与「再改一改」（emit(\"revise\",{instruction})）。",
+          "kind": "component",
+          "display": "inline",
+          "actions": [
+            {
+              "name": "choose",
+              "label": "选择此方案",
+              "fields": {
+                "optionId": "方案"
+              }
+            },
+            {
+              "name": "revise",
+              "label": "再改一改",
+              "fields": {
+                "instruction": "修改要求"
+              }
+            }
+          ]
+        }
+      ],
+      "flows": [
+        {
+          "id": "trip",
+          "title": "团队出行方案比选",
+          "steps": [
+            {
+              "type": "open_form",
+              "pageId": "trip-form",
+              "title": "确认出行需求"
+            },
+            {
+              "type": "job",
+              "title": "生成备选方案"
+            },
+            {
+              "type": "custom",
+              "componentId": "trip-options",
+              "title": "比选方案"
+            },
+            {
+              "type": "artifact",
+              "title": "出团确认书"
+            }
+          ]
+        }
+      ]
+    },
+    "formPage": {
+      "status": 200,
+      "body": {
+        "page": {
+          "id": "trip-form",
+          "title": "确认出行需求",
+          "description": "预填并核对出发城市、目的地、出发日期、天数、人数、人均预算与兴趣偏好；提交后开始生成三套出行方案。",
+          "kind": "form",
+          "display": "inline",
+          "schema": {
+            "fields": [
+              {
+                "name": "departureCity",
+                "label": "出发城市",
+                "type": "text",
+                "required": true,
+                "placeholder": "例如：上海"
+              },
+              {
+                "name": "destination",
+                "label": "目的地",
+                "type": "text",
+                "required": false,
+                "placeholder": "例如：杭州"
+              },
+              {
+                "name": "startDate",
+                "label": "出发日期",
+                "type": "date",
+                "required": true
+              },
+              {
+                "name": "days",
+                "label": "天数",
+                "type": "number",
+                "required": true,
+                "placeholder": "例如：3"
+              },
+              {
+                "name": "people",
+                "label": "人数",
+                "type": "number",
+                "required": true,
+                "placeholder": "例如：6"
+              },
+              {
+                "name": "budget",
+                "label": "人均预算（元）",
+                "type": "number",
+                "required": false,
+                "placeholder": "例如：2000"
+              },
+              {
+                "name": "interests",
+                "label": "兴趣偏好",
+                "type": "checkbox",
+                "required": false,
+                "options": [
+                  {
+                    "value": "自然风光",
+                    "label": "自然风光"
+                  },
+                  {
+                    "value": "温泉康养",
+                    "label": "温泉康养"
+                  },
+                  {
+                    "value": "人文古迹",
+                    "label": "人文古迹"
+                  },
+                  {
+                    "value": "美食体验",
+                    "label": "美食体验"
+                  },
+                  {
+                    "value": "亲子",
+                    "label": "亲子"
+                  }
+                ]
+              },
+              {
+                "name": "notes",
+                "label": "特殊要求",
+                "type": "textarea",
+                "required": false,
+                "placeholder": "例如：老人同行，行程别太赶；想住得离景区近一点…"
+              }
+            ]
+          },
+          "ttlSeconds": 1800,
+          "html": "<14639 chars>"
+        },
+        "agentKey": "group-trip-desk",
+        "version": 2,
+        "flows": [
+          {
+            "id": "trip",
+            "title": "团队出行方案比选",
+            "steps": [
+              {
+                "type": "open_form",
+                "pageId": "trip-form",
+                "title": "确认出行需求"
+              },
+              {
+                "type": "job",
+                "title": "生成备选方案"
+              },
+              {
+                "type": "custom",
+                "componentId": "trip-options",
+                "title": "比选方案"
+              },
+              {
+                "type": "artifact",
+                "title": "出团确认书"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "optionsPage": {
+      "status": 200,
+      "body": {
+        "page": {
+          "id": "trip-options",
+          "title": "出行方案比选",
+          "description": "自定义 HTML 组件：并排展示三套出行方案（名称 / 人均价格 / 天数 / 亮点 / 逐日行程 / 含项 / 不含项），提供「选择此方案」（emit(\"choose\",{optionId})）与「再改一改」（emit(\"revise\",{instruction})）。",
+          "kind": "component",
+          "display": "inline",
+          "actions": [
+            {
+              "name": "choose",
+              "label": "选择此方案",
+              "fields": {
+                "optionId": "方案"
+              }
+            },
+            {
+              "name": "revise",
+              "label": "再改一改",
+              "fields": {
+                "instruction": "修改要求"
+              }
+            }
+          ],
+          "html": "<20004 chars>"
+        },
+        "agentKey": "group-trip-desk",
+        "version": 2,
+        "flows": [
+          {
+            "id": "trip",
+            "title": "团队出行方案比选",
+            "steps": [
+              {
+                "type": "open_form",
+                "pageId": "trip-form",
+                "title": "确认出行需求"
+              },
+              {
+                "type": "job",
+                "title": "生成备选方案"
+              },
+              {
+                "type": "custom",
+                "componentId": "trip-options",
+                "title": "比选方案"
+              },
+              {
+                "type": "artifact",
+                "title": "出团确认书"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "manifest": {
+      "status": 200,
+      "body": {
+        "protocol": {
+          "version": 2,
+          "types": [
+            "artifact",
+            "job",
+            "open_form",
+            "custom.*"
+          ],
+          "limits": {
+            "maxDirectiveChars": 64000,
+            "maxDataChars": 262144,
+            "inlineDataLimit": 4096,
+            "defaultTtlSeconds": 1800,
+            "minTtlSeconds": 5,
+            "maxTtlSeconds": 86400
+          }
+        },
+        "agent": {
+          "key": "group-trip-desk",
+          "version": 2
+        },
+        "pages": [
+          {
+            "id": "trip-form",
+            "title": "确认出行需求",
+            "description": "预填并核对出发城市、目的地、出发日期、天数、人数、人均预算与兴趣偏好；提交后开始生成三套出行方案。",
+            "kind": "form",
+            "display": "inline",
+            "schema": {
+              "fields": [
+                {
+                  "name": "departureCity",
+                  "label": "出发城市",
+                  "type": "text",
+                  "required": true,
+                  "placeholder": "例如：上海"
+                },
+                {
+                  "name": "destination",
+                  "label": "目的地",
+                  "type": "text",
+                  "required": false,
+                  "placeholder": "例如：杭州"
+                },
+                {
+                  "name": "startDate",
+                  "label": "出发日期",
+                  "type": "date",
+                  "required": true
+                },
+                {
+                  "name": "days",
+                  "label": "天数",
+                  "type": "number",
+                  "required": true,
+                  "placeholder": "例如：3"
+                },
+                {
+                  "name": "people",
+                  "label": "人数",
+                  "type": "number",
+                  "required": true,
+                  "placeholder": "例如：6"
+                },
+                {
+                  "name": "budget",
+                  "label": "人均预算（元）",
+                  "type": "number",
+                  "required": false,
+                  "placeholder": "例如：2000"
+                },
+                {
+                  "name": "interests",
+                  "label": "兴趣偏好",
+                  "type": "checkbox",
+                  "required": false,
+                  "options": [
+                    {
+                      "value": "自然风光",
+                      "label": "自然风光"
+                    },
+                    {
+                      "value": "温泉康养",
+                      "label": "温泉康养"
+                    },
+                    {
+                      "value": "人文古迹",
+                      "label": "人文古迹"
+                    },
+                    {
+                      "value": "美食体验",
+                      "label": "美食体验"
+                    },
+                    {
+                      "value": "亲子",
+                      "label": "亲子"
+                    }
+                  ]
+                },
+                {
+                  "name": "notes",
+                  "label": "特殊要求",
+                  "type": "textarea",
+                  "required": false,
+                  "placeholder": "例如：老人同行，行程别太赶；想住得离景区近一点…"
+                }
+              ]
+            },
+            "ttlSeconds": 1800
+          },
+          {
+            "id": "trip-options",
+            "title": "出行方案比选",
+            "description": "自定义 HTML 组件：并排展示三套出行方案（名称 / 人均价格 / 天数 / 亮点 / 逐日行程 / 含项 / 不含项），提供「选择此方案」（emit(\"choose\",{optionId})）与「再改一改」（emit(\"revise\",{instruction})）。",
+            "kind": "component",
+            "display": "inline",
+            "actions": [
+              {
+                "name": "choose",
+                "label": "选择此方案",
+                "fields": {
+                  "optionId": "方案"
+                }
+              },
+              {
+                "name": "revise",
+                "label": "再改一改",
+                "fields": {
+                  "instruction": "修改要求"
+                }
+              }
+            ]
+          }
+        ],
+        "flows": [
+          {
+            "id": "trip",
+            "title": "团队出行方案比选",
+            "steps": [
+              {
+                "type": "open_form",
+                "pageId": "trip-form",
+                "title": "确认出行需求"
+              },
+              {
+                "type": "job",
+                "title": "生成备选方案"
+              },
+              {
+                "type": "custom",
+                "componentId": "trip-options",
+                "title": "比选方案"
+              },
+              {
+                "type": "artifact",
+                "title": "出团确认书"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "businessSmoke": {
+    "openForm": {
+      "title": "确认出行需求",
+      "formData": {
+        "departureCity": "上海",
+        "destination": "杭州",
+        "startDate": "2027-01-09",
+        "days": 4,
+        "people": 6,
+        "budget": 3000,
+        "interests": [
+          "温泉康养",
+          "美食体验"
+        ],
+        "notes": ""
+      },
+      "used": [
+        "departureCity",
+        "destination",
+        "startDate",
+        "days",
+        "people",
+        "budget",
+        "interests"
+      ]
+    },
+    "propose": {
+      "ticketId": "trip-20261226-7530D05A",
+      "jobTitle": "方案生成进度",
+      "version": 1,
+      "estimatedSeconds": 5
+    },
+    "options": {
+      "title": "出行方案比选",
+      "version": 1,
+      "options": [
+        {
+          "id": "A",
+          "name": "杭州 · 温泉康养轻享线",
+          "pricePerPerson": 2240
+        },
+        {
+          "id": "B",
+          "name": "杭州 · 山野温泉私汤线",
+          "pricePerPerson": 2620
+        },
+        {
+          "id": "C",
+          "name": "杭州 · 湖景温泉度假线",
+          "pricePerPerson": 3000
+        }
+      ]
+    },
+    "confirm": {
+      "title": "出团确认书 · 杭州 · 山野温泉私汤线",
+      "total": 15720,
+      "pricePerPerson": 2620,
+      "people": 6,
+      "htmlChars": 7338
+    },
+    "revise": {
+      "version": 2,
+      "feedback": "第三天改成温泉，人均预算降到 1200",
+      "options": [
+        {
+          "id": "A",
+          "name": "杭州 · 温泉康养轻享线（轻预算版）",
+          "pricePerPerson": 920
+        },
+        {
+          "id": "B",
+          "name": "杭州 · 山野温泉私汤线（轻预算版）",
+          "pricePerPerson": 1060
+        },
+        {
+          "id": "C",
+          "name": "杭州 · 湖景温泉度假线（轻预算版）",
+          "pricePerPerson": 1200
+        }
+      ]
+    },
+    "bindings": {
+      "open_form": {
+        "type": "open_form",
+        "pageId": "trip-form",
+        "title": "确认出行需求"
+      },
+      "job": {
+        "type": "job",
+        "jobId": "trip-20261226-7530D05A",
+        "pushToken": "<redacted>",
+        "title": "方案生成进度"
+      },
+      "custom": {
+        "type": "custom.tripOptions",
+        "componentId": "trip-options",
+        "title": "出行方案比选",
+        "dataKeys": [
+          "ticketId",
+          "title",
+          "subtitle",
+          "options",
+          "version",
+          "feedback"
+        ]
+      },
+      "artifact": {
+        "type": "artifact",
+        "title": "出团确认书 · 杭州 · 山野温泉私汤线",
+        "dataKeys": [
+          "html",
+          "summary"
+        ]
+      },
+      "whenFalse": "when_false"
+    }
+  },
+  "ok": true,
+  "finishedAt": "2026-12-26T10:19:02.303Z"
+}

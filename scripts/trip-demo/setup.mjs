@@ -369,7 +369,7 @@ async function businessSmoke(bindings) {
   const conf = await mockJson('POST', '/api/trip/confirm', { ticketId, optionId: 'B' })
   const cj = conf.json
   pushCheck('mockConfirm', conf.status === 200 && cj.ok === true && cj.title === `出团确认书 · ${chosen.name}` && typeof cj.summary === 'string' && cj.summary.includes('6 人')
-    && cj.summary.includes(`人均 ¥${chosen.pricePerPerson}`) && cj.total === chosen.pricePerPerson * 6 && cj.people === 6 && cj.optionId === 'B'
+    && cj.summary.includes(`人均 ¥${Number(chosen.pricePerPerson).toLocaleString('en-US')}`) && cj.total === chosen.pricePerPerson * 6 && cj.people === 6 && cj.optionId === 'B'
     && selfContained(cj.html) && cj.html.includes(chosen.name) && cj.html.includes('出团确认书') && cj.html.includes('本确认书为意向确认，信息以签约时为准')
     && cj.html.includes('费用包含') && cj.html.includes('费用不含') && cj.html.includes('出行提示') && cj.html.includes('注意事项') && cj.html.includes('预估总价')
     && cj.html.includes('D4') && !containsMovoUi(cj),
