@@ -12,7 +12,7 @@ import type { QuestionAnswerEntry } from './questionAnswerHistory'
 import type { DocumentInfo } from './types'
 import { getDisplayDocuments } from './documentArtifacts'
 import { legacyDocumentMarkers } from '../../locales/legacyDocumentMarkers'
-import { chatChromeMessages } from '../../locales/chatChromeMessages'
+import AttachmentParseCard from '../attachments/AttachmentParseCard.vue'
 import { formatAppTime } from '../../composables/appTimezone'
 import { t, type Locale } from '../../composables/i18n'
 import { resolveArtifactPresentation } from '../../registries'
@@ -35,6 +35,8 @@ const props = defineProps<{
   authorLabel: string
   locale: Locale
   sessionId?: string
+  /** Optional bearer token for the attachment parse-status lookups; defaults to the host `localStorage.auth_token`. */
+  authToken?: string | null
 }>()
 const emit = defineEmits<{
   (e: 'image-preview', src: string, alt: string): void
@@ -88,32 +90,20 @@ function normalizeUserContent(content: string): string {
       @click="emit('image-preview', img.signed_url || img.url, img.filename || 'uploaded-image')"
     />
     </div>
-    <div v-if="message.documents?.length" class="mt-3 space-y-2">
-    <button
-      type="button"
-      v-for="(doc, docIdx) in getDisplayDocuments(message.documents)"
-      :key="docIdx"
-      class="flex w-full items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-left shadow-sm hover:bg-blue-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
-      @click="emit('document-preview', doc)"
-    >
-      <div class="h-10 w-10 rounded-xl bg-white flex items-center justify-center">
-        <img
-          :src="getDocPresentation(doc).icon"
-          :alt="t(getDocPresentation(doc).labelKey)"
-          class="h-8 w-8 object-contain"
-          loading="lazy"
-        />
-      </div>
-      <div class="min-w-0 flex-1">
-        <div class="truncate text-sm font-semibold text-slate-800">
-          {{ doc.title || doc.filename || t('chat.upload_document') }}
-        </div>
-        <div class="truncate text-xs text-slate-500">
-          {{ doc.filename || chatChromeMessages.document[locale](doc.type.toUpperCase()) }}
-        </div>
-      </div>
-      <span class="text-xs font-medium text-blue-700">{{ t('ui.preview') }}</span>
-    </button>
+    <!-- T-0099 t10: attachment parse cards. One card per displayed document: name, size, parse
+         status badge (解析中… / 已解析 · N 页 · N 字 / 解析失败：原因 / 暂不支持), collapsible
+         plain-text preview of the parsed markdown and a link to the original file. Clicking the
+         name still emits `document-preview` (opens the existing preview drawer). -->
+    <div v-if="message.documents?.length" class="mt-3 space-y-2" data-user-documents data-attachment-parse-list>
+      <AttachmentParseCard
+        v-for="(doc, docIdx) in getDisplayDocuments(message.documents)"
+        :key="doc.object_path || doc.id || doc.url || docIdx"
+        :document="doc"
+        :icon="getDocPresentation(doc).icon"
+        :auth-token="authToken"
+        :data-attachment-index="docIdx"
+        @preview="emit('document-preview', $event)"
+      />
     </div>
   </div>
   <UserMessageActions
