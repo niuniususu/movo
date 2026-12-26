@@ -1081,7 +1081,22 @@ const toolCatalogGroups = computed(() => {
   return { base, business, plugin };
 });
 
+const pluginSavedNames = computed(() => {
+  const set = new Set<string>();
+  for (const item of toolCatalogItems.value) {
+    if (item.layer !== 'plugin') continue;
+    for (const value of [item.name, item.compiledName, ...(item.compiledNames || [])]) {
+      const text = catalogOptionText(value);
+      if (text) set.add(text);
+    }
+  }
+  return set;
+});
+
 function savedToolOption(name: string): SelectOption {
+  if (pluginSavedNames.value.has(name)) {
+    return { label: `${name}（插件工具 · 由插件绑定控制，无需 allowlist）`, value: name };
+  }
   return { label: `${name}（已保存，未在目录）`, value: name };
 }
 
@@ -1109,7 +1124,7 @@ const toolAllowlistOptions = computed<Array<SelectOption | SelectGroupOption>>((
     covered.add(name);
     unknown.push(savedToolOption(name));
   }
-  if (unknown.length) groups.push({ type: 'group', key: 'saved', label: '已保存但不在目录中', children: unknown });
+  if (unknown.length) groups.push({ type: 'group', key: 'saved', label: '已保存的其它名称（插件工具名 / 目录外）', children: unknown });
   return groups;
 });
 
