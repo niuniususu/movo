@@ -1,0 +1,7 @@
+# movo-travel-tools — bundle patch.
+#
+# One host-only row registers the three travel tools for the T-0096 scenario:
+# travel_plan_form / travel_search / travel_save_roadbook.
+- insert:
+    - id: movo-travel-tools
+      name: movo-travel-tools

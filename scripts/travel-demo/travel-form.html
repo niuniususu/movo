@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>确认行程需求</title>
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#0f766e; --brand-ink:#115e59; --brand-soft:#ccfbf1; --bg:#f8fafc; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: var(--ink); font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 22px 24px 112px; }
+  .hero { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .hero h1 { margin: 0 0 4px; font-size: 20px; line-height: 1.3; }
+  .hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .badge { margin-left: auto; flex: none; font-size: 12px; color: #115e59; background: #ccfbf1; border: 1px solid #99f6e4; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  h2 { font-size: 14px; margin: 22px 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: #ccfbf1; color: var(--brand-ink); font-size: 12px; font-weight: 700; }
+  h2 .tip { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  label { color: var(--muted); font-size: 12px; font-weight: 600; }
+  label .req { color: #dc2626; margin-left: 2px; }
+  input[type="text"], input[type="date"], input[type="number"], select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); background: #fff; outline: none; transition: border-color .15s, box-shadow .15s; }
+  select { appearance: auto; }
+  textarea { resize: vertical; min-height: 76px; }
+  input:focus, select:focus, textarea:focus { border-color: #5eead4; box-shadow: 0 0 0 3px rgba(13,148,136,.14); }
+  .hintline { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: #334155; font-size: 13px; font-weight: 500; cursor: pointer; user-select: none; transition: border-color .15s, background .15s, color .15s, box-shadow .15s; }
+  .chip:hover { border-color: #99f6e4; background: #f0fdfa; }
+  .chip input { position: absolute; opacity: 0; pointer-events: none; }
+  .chip .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #cbd5e1; display: inline-grid; place-items: center; font-size: 10px; line-height: 1; color: transparent; transition: background .15s, border-color .15s, color .15s; }
+  .chip.selected { border-color: #14b8a6; background: #f0fdfa; color: var(--brand-ink); box-shadow: 0 0 0 3px rgba(20,184,166,.14); }
+  .chip.selected .dot { background: #14b8a6; border-color: #14b8a6; color: #fff; }
+  .chip.selected .dot::after { content: "✓"; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.95); backdrop-filter: blur(8px); border-top: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .bar .hint { color: var(--muted); font-size: 12px; }
+  .bar .hint.bad { color: var(--warn); }
+  button.primary { border: 0; border-radius: 10px; padding: 10px 22px; font: inherit; font-weight: 700; color: #fff; background: var(--brand); cursor: pointer; box-shadow: 0 2px 8px rgba(15,118,110,.32); }
+  button.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  button.primary:not(:disabled):hover { background: var(--brand-ink); }
+  .foot { margin-top: 20px; padding: 10px 12px; border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; line-height: 1.7; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .hero { flex-wrap: wrap; } .badge { margin-left: 0; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <h1>确认行程需求</h1>
+      <p>告诉路书规划师你的出行想法，提交后会真实联网搜索，并生成一份可编辑的路书。</p>
+    </div>
+    <span class="badge">真实联网搜索</span>
+  </div>
+
+  <h2><span class="no">1</span>去哪里、什么时候去<span class="tip">带 <span class="req">*</span> 为必填</span></h2>
+  <div class="grid">
+    <div class="field full">
+      <label for="f-destination">目的地<span class="req">*</span></label>
+      <input id="f-destination" data-bind="destination" name="destination" type="text" autocomplete="off" required aria-required="true" placeholder="例如：云南（昆明 / 大理 / 丽江）" />
+    </div>
+    <div class="field">
+      <label for="f-startDate">出发日期<span class="req">*</span></label>
+      <input id="f-startDate" data-bind="startDate" name="startDate" type="date" required aria-required="true" />
+    </div>
+    <div class="field">
+      <label for="f-days">行程天数（天）<span class="req">*</span></label>
+      <input id="f-days" data-bind="days" name="days" type="number" min="1" max="30" step="1" value="5" data-default="5" required aria-required="true" inputmode="numeric" />
+    </div>
+    <div class="field">
+      <label for="f-travelers">出行人数（人）<span class="req">*</span></label>
+      <input id="f-travelers" data-bind="travelers" name="travelers" type="number" min="1" max="20" step="1" value="2" data-default="2" required aria-required="true" inputmode="numeric" />
+    </div>
+    <div class="field">
+      <label for="f-budget">预算档</label>
+      <select id="f-budget" data-bind="budget" name="budget">
+        <option value="">请选择（可不填）</option>
+        <option value="经济">经济</option>
+        <option value="舒适">舒适</option>
+        <option value="品质">品质</option>
+        <option value="不限">不限</option>
+      </select>
+    </div>
+  </div>
+
+  <h2><span class="no">2</span>旅行偏好</h2>
+  <div class="field full">
+    <label>兴趣偏好（可多选）</label>
+    <div class="chips" id="interests" role="group" aria-label="兴趣偏好">
+      <label class="chip"><input type="checkbox" data-bind="interests" name="interests" value="自然风光" /><span class="dot"></span><span class="name">自然风光</span></label>
+      <label class="chip"><input type="checkbox" data-bind="interests" name="interests" value="美食" /><span class="dot"></span><span class="name">美食</span></label>
+      <label class="chip"><input type="checkbox" data-bind="interests" name="interests" value="人文历史" /><span class="dot"></span><span class="name">人文历史</span></label>
+      <label class="chip"><input type="checkbox" data-bind="interests" name="interests" value="亲子" /><span class="dot"></span><span class="name">亲子</span></label>
+      <label class="chip"><input type="checkbox" data-bind="interests" name="interests" value="摄影" /><span class="dot"></span><span class="name">摄影</span></label>
+      <label class="chip"><input type="checkbox" data-bind="interests" name="interests" value="慢生活" /><span class="dot"></span><span class="name">慢生活</span></label>
+    </div>
+    <div class="hintline">选得越具体，路书里的每日安排越贴近你的偏好。</div>
+  </div>
+  <div class="grid" style="margin-top:12px">
+    <div class="field">
+      <label for="f-pace">行程节奏</label>
+      <select id="f-pace" data-bind="pace" name="pace">
+        <option value="">请选择（可不填）</option>
+        <option value="轻松">轻松</option>
+        <option value="适中">适中</option>
+        <option value="紧凑">紧凑</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-transport">交通方式</label>
+      <select id="f-transport" data-bind="transport" name="transport">
+        <option value="">请选择（可不填）</option>
+        <option value="高铁">高铁</option>
+        <option value="飞机">飞机</option>
+        <option value="自驾">自驾</option>
+        <option value="包车">包车</option>
+        <option value="公共交通">公共交通</option>
+      </select>
+    </div>
+  </div>
+
+  <h2><span class="no">3</span>补充说明</h2>
+  <div class="field full">
+    <label for="f-notes">其他想法或限制</label>
+    <textarea id="f-notes" data-bind="notes" name="notes" placeholder="例如：想去洱海骑行、不吃辣、带老人出行、想去小众古镇…"></textarea>
+  </div>
+
+  <div class="foot">提交后，这份需求会作为一条 [交互页提交] 消息回到对话：路书规划师会真实联网搜索天气、门票、交通与近期活动，再生成一份可编辑的 HTML 路书。路书里会写明信息来源与「信息截至日期」，具体票价/开放时间/车次请以官方最新公告为准。</div>
+</div>
+
+<div class="bar">
+  <span class="hint" id="hint">请填写目的地与出发日期</span>
+  <button class="primary" id="submit" type="button" data-action="confirm_trip" disabled>确认行程需求</button>
+</div>
+
+<script>
+(function () {
+  var PAGE_ID = 'travel-form';
+  var submitted = false;
+  var LABELS = {
+    destination: '目的地',
+    startDate: '出发日期',
+    days: '天数',
+    travelers: '出行人数',
+    budget: '预算档',
+    interests: '兴趣偏好',
+    pace: '行程节奏',
+    transport: '交通方式',
+    notes: '补充说明'
+  };
+
+  function el(sel) { return document.querySelector(sel); }
+  function nodes(key) { return Array.prototype.slice.call(document.querySelectorAll('[data-bind="' + key + '"]')); }
+  function valueOf(node) { return String(node.value == null ? '' : node.value).trim(); }
+  function numberOf(node) {
+    var raw = valueOf(node);
+    if (!raw) return '';
+    var n = Number(raw);
+    return isFinite(n) ? n : '';
+  }
+
+  function collect() {
+    var values = {
+      destination: '', startDate: '', days: '', travelers: '', budget: '',
+      interests: [], pace: '', transport: '', notes: ''
+    };
+    nodes('interests').forEach(function (node) {
+      if (node.checked) values.interests.push(String(node.value));
+    });
+    values.destination = valueOf(el('#f-destination'));
+    values.startDate = valueOf(el('#f-startDate'));
+    values.days = numberOf(el('#f-days'));
+    values.travelers = numberOf(el('#f-travelers'));
+    values.budget = valueOf(el('#f-budget'));
+    values.pace = valueOf(el('#f-pace'));
+    values.transport = valueOf(el('#f-transport'));
+    values.notes = valueOf(el('#f-notes'));
+    return values;
+  }
+
+  function problemOf(v) {
+    if (!v.destination) return '请填写目的地';
+    if (!v.startDate) return '请选择出发日期';
+    if (v.days === '' || !isFinite(v.days) || Math.floor(v.days) !== v.days || v.days < 1 || v.days > 30) return '行程天数需为 1–30 的整数';
+    if (v.travelers === '' || !isFinite(v.travelers) || Math.floor(v.travelers) !== v.travelers || v.travelers < 1 || v.travelers > 20) return '出行人数需为 1–20 的整数';
+    return '';
+  }
+
+  function refresh() {
+    var v = collect();
+    var problem = problemOf(v);
+    var hint = el('#hint');
+    var submit = el('#submit');
+    if (submitted) {
+      submit.disabled = true;
+      hint.textContent = '已提交，正在把行程需求发回对话…';
+      hint.className = 'hint';
+      return;
+    }
+    submit.disabled = Boolean(problem);
+    hint.textContent = problem || '信息齐全，提交后将真实联网搜索并生成路书';
+    hint.className = problem ? 'hint bad' : 'hint';
+  }
+
+  function refreshChips() {
+    Array.prototype.slice.call(document.querySelectorAll('.chip')).forEach(function (chip) {
+      var input = chip.querySelector('input');
+      chip.classList.toggle('selected', Boolean(input && input.checked));
+    });
+  }
+
+  function fill(data) {
+    data = data && typeof data === 'object' ? data : {};
+    var prefill = data.prefill && typeof data.prefill === 'object' ? data.prefill : {};
+    var source = {};
+    Object.keys(data).forEach(function (k) { source[k] = data[k]; });
+    Object.keys(prefill).forEach(function (k) { if (source[k] === undefined || source[k] === null || source[k] === '') source[k] = prefill[k]; });
+
+    function textFill(sel, key) {
+      var node = el(sel);
+      var value = source[key];
+      if (value === undefined || value === null || value === '') node.value = node.getAttribute('data-default') || '';
+      else node.value = String(value);
+    }
+    textFill('#f-destination', 'destination');
+    textFill('#f-startDate', 'startDate');
+    textFill('#f-days', 'days');
+    textFill('#f-travelers', 'travelers');
+    textFill('#f-notes', 'notes');
+
+    function selectFill(sel, key) {
+      var node = el(sel);
+      var value = source[key];
+      var wanted = value === undefined || value === null ? '' : String(value);
+      var found = Array.prototype.some.call(node.options, function (opt) { return opt.value === wanted; });
+      node.value = found ? wanted : '';
+    }
+    selectFill('#f-budget', 'budget');
+    selectFill('#f-pace', 'pace');
+    selectFill('#f-transport', 'transport');
+
+    var picked = source.interests;
+    if (typeof picked === 'string') picked = picked.split(/[\s,，、/]+/).filter(Boolean);
+    if (!Array.isArray(picked)) picked = [];
+    var wantedSet = {};
+    picked.forEach(function (x) { wantedSet[String(x).trim()] = true; });
+    nodes('interests').forEach(function (node) { node.checked = Boolean(wantedSet[String(node.value)]); });
+
+    refreshChips();
+    refresh();
+  }
+
+  document.addEventListener('change', function (ev) {
+    if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-bind') === 'interests') refreshChips();
+    refresh();
+  });
+  document.addEventListener('input', function () { refresh(); });
+
+  el('#submit').addEventListener('click', function () {
+    if (submitted) return;
+    var values = collect();
+    var problem = problemOf(values);
+    if (problem) { refresh(); return; }
+    submitted = true;
+    refresh();
+    window.parent.postMessage({
+      type: 'movo:form-submit',
+      pageId: PAGE_ID,
+      action: 'confirm_trip',
+      values: values,
+      labels: LABELS
+    }, '*');
+  });
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:form-init') {
+      submitted = false;
+      fill(msg.data || {});
+    }
+  });
+
+  refreshChips();
+  refresh();
+  window.parent.postMessage({ type: 'movo:form-ready', pageId: PAGE_ID }, '*');
+})();
+</script>
+</body>
+</html>
