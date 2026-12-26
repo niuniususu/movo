@@ -8,6 +8,10 @@ import { computed } from 'vue'
 import CollapsibleUserText from './CollapsibleUserText.vue'
 import InteractionSubmission from '../interaction/InteractionSubmission.vue'
 import { parseInteractionSubmission } from '../interaction/interactionSubmission'
+import ComponentActionMessage from './structured/ComponentActionMessage.vue'
+import ArtifactCommentsMessage from './structured/ArtifactCommentsMessage.vue'
+import A2uiActionMessage from './structured/A2uiActionMessage.vue'
+import { parseStructuredMessage } from './structured/parse'
 import type { QuestionAnswerEntry } from './questionAnswerHistory'
 import type { DocumentInfo } from './types'
 import { getDisplayDocuments } from './documentArtifacts'
@@ -37,6 +41,8 @@ const props = defineProps<{
   sessionId?: string
   /** Optional bearer token for the attachment parse-status lookups; defaults to the host `localStorage.auth_token`. */
   authToken?: string | null
+  /** Optional business-agent key for the `[组件操作]` page-metadata lookup. */
+  agentKey?: string
 }>()
 const emit = defineEmits<{
   (e: 'image-preview', src: string, alt: string): void
@@ -47,6 +53,18 @@ const emit = defineEmits<{
 // that the agent must receive verbatim; render it as a readable card instead
 // of a blue chat bubble full of raw JSON.
 const submission = computed(() => (props.message.question_answer ? null : parseInteractionSubmission(props.message.content)))
+// Display-only cards for the other machine-shaped user messages. The text
+// itself is untouched, so the agent still receives / history still stores the
+// original `[组件操作] {json}` / `[路书批注] {json}` / `[A2UI action] …` contract.
+// Precedence: question_answer > [交互页提交] > [组件操作] > [路书批注] > [A2UI action] > plain text.
+// Malformed payloads return null here and keep the original blue bubble.
+const structured = computed(() => {
+  if (props.message.question_answer || submission.value) return null
+  return parseStructuredMessage(props.message.content)
+})
+const componentAction = computed(() => (structured.value?.kind === 'component-action' ? structured.value.payload : null))
+const artifactComments = computed(() => (structured.value?.kind === 'artifact-comments' ? structured.value.payload : null))
+const a2uiAction = computed(() => (structured.value?.kind === 'a2ui-action' ? structured.value.payload : null))
 function getDocPresentation(doc: DocumentInfo) {
   return resolveArtifactPresentation({ ...doc, kind: doc.type })
 }
@@ -71,6 +89,15 @@ function normalizeUserContent(content: string): string {
   />
   <div v-else-if="authorLabel" class="mb-1 px-1 text-xs font-medium text-slate-500">{{ authorLabel }}</div>
   <InteractionSubmission v-if="submission" :payload="submission" />
+  <ComponentActionMessage
+    v-else-if="componentAction"
+    :payload="componentAction"
+    :session-id="sessionId"
+    :auth-token="authToken"
+    :agent-key="agentKey"
+  />
+  <ArtifactCommentsMessage v-else-if="artifactComments" :payload="artifactComments" />
+  <A2uiActionMessage v-else-if="a2uiAction" :payload="a2uiAction" />
   <div v-else class="rounded-2xl rounded-br-sm bg-blue-50 p-4 shadow-sm">
     <div v-if="message.trigger_source === 'scheduled'" class="mb-2 inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2 py-1 text-xs font-medium text-blue-700">
       <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>

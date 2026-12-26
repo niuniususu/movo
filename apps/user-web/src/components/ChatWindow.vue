@@ -553,6 +553,8 @@ useChatWindowLifecycle({
               :author-label="authorLabel(msg)"
               :locale="locale"
               :session-id="props.sessionId"
+              :auth-token="props.authToken"
+              :agent-key="props.agentKey"
               @image-preview="(src, alt) => openImagePreview(src, alt, msg)"
               @document-preview="openDocumentPreview"
               @schedule="emit('schedule-message', $event)"

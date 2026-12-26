@@ -10,6 +10,18 @@
 
 const API_BASE = '/askai-api/api'
 
+/**
+ * Optional action metadata a component/interaction page declares for its
+ * `movo:component-action` emits. `fields` maps a data key to the label shown
+ * in the user-message card (declaration order is preserved). Older pages have
+ * no `actions`; callers must treat it as optional.
+ */
+export interface ComponentActionMeta {
+  name: string
+  label: string
+  fields?: Record<string, string>
+}
+
 export interface InteractionPageMeta {
   id: string
   title: string
@@ -18,6 +30,10 @@ export interface InteractionPageMeta {
   ttlSeconds?: number
   /** Where the page is presented: `inline` in the message stream, otherwise the right-side drawer. */
   display?: 'inline' | 'drawer' | string
+  /** `component` for custom HTML components; older servers omit it. */
+  kind?: string
+  /** Optional action metadata (parallel backend contract); older pages have no key. */
+  actions?: ComponentActionMeta[]
 }
 
 export interface InteractionPage extends InteractionPageMeta {
@@ -275,6 +291,31 @@ export async function listInteractionPages(params: {
   }
 }
 
+/**
+ * Keep only well-shaped action metadata (`{name,label,fields?}`). The backend
+ * contract is optional; malformed entries are ignored rather than breaking the
+ * page lookup (the structured-message card falls back to raw names).
+ */
+function normalizeComponentActions(raw: unknown): ComponentActionMeta[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const actions: ComponentActionMeta[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    const name = typeof record.name === 'string' ? record.name.trim() : ''
+    if (!name) continue
+    const label = typeof record.label === 'string' && record.label.trim() ? record.label.trim() : name
+    let fields: Record<string, string> | undefined
+    if (record.fields && typeof record.fields === 'object' && !Array.isArray(record.fields)) {
+      const entries = Object.entries(record.fields as Record<string, unknown>)
+        .filter(([, value]) => typeof value === 'string') as Array<[string, string]>
+      if (entries.length) fields = Object.fromEntries(entries)
+    }
+    actions.push(fields ? { name, label, fields } : { name, label })
+  }
+  return actions
+}
+
 export async function getInteractionPage(pageId: string, params: {
   sessionId?: string
   agentKey?: string
@@ -289,6 +330,9 @@ export async function getInteractionPage(pageId: string, params: {
     const body = await response.json()
     const page = body?.page
     if (!page || typeof page.html !== 'string') return null
+    // `actions` is defined on the page meta by the backend contract; accepting
+    // a top-level copy too keeps the card working if a server nests it flat.
+    const rawActions = page.actions !== undefined ? page.actions : body?.actions
     return {
       id: String(page.id),
       title: String(page.title || ''),
@@ -297,6 +341,8 @@ export async function getInteractionPage(pageId: string, params: {
       schema: page.schema && typeof page.schema === 'object' ? page.schema : null,
       ttlSeconds: typeof page.ttlSeconds === 'number' ? page.ttlSeconds : undefined,
       display: page.display === 'inline' ? 'inline' : 'drawer',
+      kind: typeof page.kind === 'string' ? page.kind : (typeof body?.kind === 'string' ? body.kind : undefined),
+      actions: normalizeComponentActions(rawActions),
       agentKey: String(body?.agentKey || ''),
       version: Number(body?.version || 0),
     }
