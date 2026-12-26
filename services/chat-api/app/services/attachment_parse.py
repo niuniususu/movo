@@ -200,9 +200,44 @@ def _pages_from_mapping(mapping: Any) -> int:
     return 0
 
 
+def _pages_from_raw_chunks(mapping: Any) -> int:
+    """Page count from parser chunks (T-0101 F2): the synchronous document
+    parser (docling) reports markdown + rawChunks with ``pageNo`` but no
+    ``pages`` list, so ``_pages_from_mapping`` alone falls back to 1."""
+    if not isinstance(mapping, dict):
+        return 0
+    chunk_lists: list[Any] = [mapping.get("raw_chunks"), mapping.get("rawChunks")]
+    nested = mapping.get("structured_content")
+    if isinstance(nested, dict):
+        chunk_lists.extend([nested.get("raw_chunks"), nested.get("rawChunks")])
+    pages: set[int] = set()
+    for chunks in chunk_lists:
+        if not isinstance(chunks, list):
+            continue
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                continue
+            raw_page = chunk.get("pageNo")
+            if raw_page is None:
+                metadata = chunk.get("metadata")
+                anchor = metadata.get("sourceAnchor") if isinstance(metadata, dict) else None
+                raw_page = anchor.get("pageNo") if isinstance(anchor, dict) else None
+            try:
+                page_no = int(raw_page)
+            except (TypeError, ValueError):
+                continue
+            if page_no > 0:
+                pages.add(page_no)
+    return len(pages)
+
+
 def count_parse_pages(result: dict[str, Any], markdown: str) -> int:
     for candidate in (result, result.get("structured_content"), result.get("raw_response")):
         count = _pages_from_mapping(candidate)
+        if count:
+            return count
+    for candidate in (result, result.get("structured_content"), result.get("raw_response")):
+        count = _pages_from_raw_chunks(candidate)
         if count:
             return count
     headings = len(_PAGE_HEADING_RE.findall(str(markdown or "")))
