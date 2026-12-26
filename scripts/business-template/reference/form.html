@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>填写服务申请</title>
+<!--
+  模板参考 · 交互页表单骨架（内联/抽屉均可；推荐 pages[].display = "inline"）。
+  要点：
+   1. 普通字段用 data-bind 标出；文件字段只需 <input type="file" data-bind="attachments" ...>。
+   2. 页面运行在不透明源（opaque origin）的沙箱 iframe 里：不能用 localStorage/sessionStorage，
+      也不能带用户凭证 fetch 宿主接口。上传由宿主注入的 window.MovoForm helper 完成：
+        MovoForm.getFiles(bind)   → [{fileId,name,size,mime,url}] 已上传引用
+        MovoForm.state(bind)      → 'idle' | 'uploading' | 'done' | 'error'
+        MovoForm.onChange(bind,fn) → 上传状态变化回调
+      不需要自己写上传请求，也不需要 <script src>。
+   3. 提交用 postMessage({type:'movo:form-submit', pageId, action, values, labels}, '*')。
+      values 里只放普通字段；文件引用由宿主在提交时合并进 values[bind]（单文件也是数组）。
+      页面自己做必填校验时，用 MovoForm.state/getFiles 判断文件是否已上传成功。
+   4. 不要写 __movo_ui；不要依赖 event.origin 做宿主校验。
+-->
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#0f766e; --brand-ink:#115e59; --soft:#ccfbf1; --bad:#b45309; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #fff; color: var(--ink); font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 22px 24px 108px; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .sub { margin: 0 0 16px; color: var(--muted); font-size: 13px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+  label { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .req { color: #dc2626; }
+  input[type="text"], textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); outline: none; }
+  textarea { min-height: 88px; resize: vertical; }
+  input:focus, textarea:focus { border-color: #5eead4; box-shadow: 0 0 0 3px rgba(13,148,136,.14); }
+  .upload { border: 1px dashed #99f6e4; background: #f0fdfa; border-radius: 10px; padding: 12px 14px; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .hint.bad { color: var(--bad); }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; justify-content: center; padding: 12px 24px; background: rgba(255,255,255,.96); border-top: 1px solid var(--line); }
+  button { border: 0; border-radius: 10px; padding: 10px 22px; font: inherit; font-weight: 700; color: #fff; background: var(--brand); cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>填写服务申请</h1>
+  <p class="sub">请填写联系人、需求描述并上传附件。提交后由业务 Agent 建单、推进度并生成可编辑的处理回复。</p>
+
+  <div class="field">
+    <label for="f-contactName">联系人<span class="req">*</span></label>
+    <input id="f-contactName" data-bind="contactName" name="contactName" type="text" autocomplete="name" placeholder="您的称呼" />
+  </div>
+
+  <div class="field">
+    <label for="f-need">需求描述<span class="req">*</span></label>
+    <textarea id="f-need" data-bind="need" name="need" placeholder="请描述您的需求（至少 5 个字）"></textarea>
+  </div>
+
+  <div class="field">
+    <label for="f-attachments">附件（图片或 PDF）<span class="req">*</span></label>
+    <div class="upload">
+      <!-- 真实上传字段：type=file + data-bind。上传与 values.attachments 的写入由宿主 helper 完成。 -->
+      <input id="f-attachments" data-bind="attachments" name="attachments" type="file" multiple accept="image/*,.pdf" />
+      <div class="hint" id="file-hint">选择文件后自动上传；上传完成后这里显示已上传的文件。</div>
+    </div>
+  </div>
+</div>
+
+<div class="bar">
+  <span class="hint" id="hint">请填写联系人、需求并上传附件</span>
+  <button id="submit" type="button" disabled>提交申请</button>
+</div>
+
+<script>
+(function () {
+  var PAGE_ID = 'service-request-form';
+  var LABELS = { contactName: '联系人', need: '需求描述', attachments: '附件' };
+  var submitted = false;
+
+  function el(id) { return document.getElementById(id); }
+  function val(id) { var n = el(id); return n ? String(n.value || '').trim() : ''; }
+  function form() { return typeof window.MovoForm !== 'undefined' && window.MovoForm ? window.MovoForm : null; }
+  function files() {
+    var api = form();
+    if (!api || typeof api.getFiles !== 'function') return [];
+    var list = api.getFiles('attachments');
+    return Array.isArray(list) ? list : [];
+  }
+  function uploadState() {
+    var api = form();
+    if (!api || typeof api.state !== 'function') return 'unavailable';
+    return String(api.state('attachments') || 'idle');
+  }
+
+  // 只收集普通字段；文件引用由宿主 helper 在 movo:form-submit 时写入 values.attachments。
+  function collect() {
+    return { contactName: val('f-contactName'), need: val('f-need') };
+  }
+
+  function problemOf(v) {
+    if (!v.contactName) return '请填写联系人';
+    if (String(v.need || '').length < 5) return '请把需求描述写清楚（至少 5 个字）';
+    var state = uploadState();
+    if (state === 'unavailable') return '请在对话中打开本表单并上传附件';
+    if (state === 'uploading') return '附件上传中，请稍候…';
+    if (state === 'error') return '附件上传失败，请重新选择文件';
+    if (state !== 'done' || !files().length) return '请上传至少 1 个附件';
+    return '';
+  }
+
+  function refresh() {
+    var problem = problemOf(collect());
+    var hint = el('hint');
+    var fileHint = el('file-hint');
+    var submit = el('submit');
+    if (submitted) {
+      if (submit) submit.disabled = true;
+      if (hint) { hint.textContent = '已提交，正在把申请发回对话…'; hint.className = 'hint'; }
+      return;
+    }
+    if (submit) submit.disabled = Boolean(problem);
+    if (hint) { hint.textContent = problem || '信息齐全，可以提交'; hint.className = problem ? 'hint bad' : 'hint'; }
+    if (fileHint) {
+      var list = files();
+      var state = uploadState();
+      if (state === 'uploading') fileHint.textContent = '附件上传中，请稍候…';
+      else if (state === 'error') { fileHint.textContent = '附件上传失败，请重新选择文件'; fileHint.className = 'hint bad'; }
+      else if (list.length) { fileHint.textContent = '已上传 ' + list.length + ' 个附件：' + list.map(function (f) { return f.name || '附件'; }).join('、'); fileHint.className = 'hint'; }
+      else { fileHint.textContent = '选择文件后自动上传；上传完成后这里显示已上传的文件。'; fileHint.className = 'hint'; }
+    }
+  }
+
+  function fill(data) {
+    data = data && typeof data === 'object' ? data : {};
+    var source = data.prefill && typeof data.prefill === 'object' ? data.prefill : data;
+    if (source.contactName !== undefined && source.contactName !== null) el('f-contactName').value = String(source.contactName);
+    if (source.need !== undefined && source.need !== null) el('f-need').value = String(source.need);
+    refresh();
+  }
+
+  function submit() {
+    if (submitted) return;
+    var values = collect();
+    if (problemOf(values)) { refresh(); return; }
+    submitted = true;
+    refresh();
+    window.parent.postMessage({ type: 'movo:form-submit', pageId: PAGE_ID, action: 'submit_request', values: values, labels: LABELS }, '*');
+  }
+
+  el('submit').addEventListener('click', submit);
+  document.addEventListener('input', refresh);
+  document.addEventListener('change', refresh);
+  document.addEventListener('movo:files-changed', refresh);
+  document.addEventListener('movo:file-upload-error', refresh);
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (msg && typeof msg === 'object' && msg.type === 'movo:form-init') { submitted = false; fill(msg.data || {}); }
+  });
+  var api = form();
+  if (api && typeof api.onChange === 'function') api.onChange('attachments', refresh);
+
+  refresh();
+  window.parent.postMessage({ type: 'movo:form-ready', pageId: PAGE_ID }, '*');
+})();
+</script>
+</body>
+</html>

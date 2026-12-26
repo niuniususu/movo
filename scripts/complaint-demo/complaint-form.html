@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>提交投诉信息</title>
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#1d4ed8; --brand-ink:#1e40af; --brand-soft:#dbeafe; --bg:#f8fafc; --warn:#b45309; --bad:#b91c1c; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: var(--ink); font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 22px 24px 116px; }
+  .hero { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .hero h1 { margin: 0 0 4px; font-size: 20px; line-height: 1.3; }
+  .hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .badge { margin-left: auto; flex: none; font-size: 12px; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid #bfdbfe; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 2px; padding: 0; list-style: none; }
+  .steps li { font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  .steps li b { color: var(--brand-ink); margin-right: 4px; }
+  h2 { font-size: 14px; margin: 20px 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; font-weight: 700; }
+  h2 .tip { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  label { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .req { color: #dc2626; margin-left: 2px; }
+  input[type="text"], input[type="tel"], select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); background: #fff; outline: none; transition: border-color .15s, box-shadow .15s; }
+  select { appearance: auto; }
+  textarea { resize: vertical; min-height: 84px; }
+  input:focus, select:focus, textarea:focus { border-color: #60a5fa; box-shadow: 0 0 0 3px rgba(37, 99, 235, .14); }
+  .hintline { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .upload { border: 1px dashed #93c5fd; background: #f8fbff; border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .upload input[type="file"] { font: inherit; font-size: 13px; color: #334155; max-width: 100%; }
+  .upload .ok { color: #047857; }
+  .upload .bad { color: var(--bad); }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96); backdrop-filter: blur(8px); border-top: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .bar .hint { color: var(--muted); font-size: 12px; }
+  .bar .hint.bad { color: var(--warn); }
+  button.primary { border: 0; border-radius: 10px; padding: 10px 22px; font: inherit; font-weight: 700; color: #fff; background: var(--brand); cursor: pointer; box-shadow: 0 2px 8px rgba(29, 78, 216, .28); }
+  button.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  button.primary:not(:disabled):hover { background: var(--brand-ink); }
+  .foot { margin-top: 18px; padding: 10px 12px; border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; line-height: 1.7; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .hero { flex-wrap: wrap; } .badge { margin-left: 0; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <h1>提交投诉信息</h1>
+      <p>请填写投诉内容并上传凭证。提交后投诉处理专员会核实情况、给出处理方案，并生成一份可编辑的处理回复草稿。</p>
+    </div>
+    <span class="badge">真实上传凭证</span>
+  </div>
+
+  <ul class="steps" aria-label="处理流程">
+    <li><b>1</b>受理</li>
+    <li><b>2</b>核实</li>
+    <li><b>3</b>处理</li>
+    <li><b>4</b>回复草稿</li>
+  </ul>
+
+  <h2><span class="no">1</span>投诉基本信息<span class="tip">带 <span class="req">*</span> 为必填</span></h2>
+  <div class="grid">
+    <div class="field">
+      <label for="f-complaintType">投诉类型<span class="req">*</span></label>
+      <select id="f-complaintType" data-bind="complaintType" name="complaintType" required aria-required="true">
+        <option value="">请选择投诉类型</option>
+        <option value="商品质量问题">商品质量问题</option>
+        <option value="物流配送问题">物流配送问题</option>
+        <option value="服务态度问题">服务态度问题</option>
+        <option value="价格与发票问题">价格与发票问题</option>
+        <option value="其他问题">其他问题</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-orderNo">订单号<span class="req">*</span></label>
+      <input id="f-orderNo" data-bind="orderNo" name="orderNo" type="text" autocomplete="off" required aria-required="true" placeholder="例如：MO202612260001" />
+    </div>
+  </div>
+
+  <h2><span class="no">2</span>联系人与诉求<span class="tip">方便专员与您确认处理方案</span></h2>
+  <div class="grid">
+    <div class="field">
+      <label for="f-contactName">联系人<span class="req">*</span></label>
+      <input id="f-contactName" data-bind="contactName" name="contactName" type="text" autocomplete="name" required aria-required="true" placeholder="您的称呼" />
+    </div>
+    <div class="field">
+      <label for="f-contactPhone">联系电话<span class="req">*</span></label>
+      <input id="f-contactPhone" data-bind="contactPhone" name="contactPhone" type="tel" inputmode="numeric" maxlength="11" autocomplete="tel" required aria-required="true" placeholder="11 位手机号" />
+    </div>
+    <div class="field full">
+      <label for="f-demand">您的诉求<span class="req">*</span></label>
+      <select id="f-demand" data-bind="demand" name="demand" required aria-required="true">
+        <option value="">请选择诉求</option>
+        <option value="退款">退款</option>
+        <option value="换货/补发">换货/补发</option>
+        <option value="赔偿">赔偿</option>
+        <option value="道歉与整改">道歉与整改</option>
+        <option value="其他诉求">其他诉求</option>
+      </select>
+    </div>
+  </div>
+
+  <h2><span class="no">3</span>投诉内容<span class="tip">越具体，处理越准确</span></h2>
+  <div class="field full">
+    <label for="f-description">情况描述<span class="req">*</span></label>
+    <textarea id="f-description" data-bind="description" name="description" required aria-required="true" placeholder="请描述发生了什么、您的期望以及需要补充说明的信息（至少 5 个字）"></textarea>
+    <div class="hintline">请勿在描述中填写银行卡号、密码等敏感信息。</div>
+  </div>
+
+  <h2><span class="no">4</span>投诉凭证<span class="tip">图片或 PDF，最多 3 份，单份 ≤ 10MB</span></h2>
+  <div class="field full">
+    <div class="upload">
+      <label for="f-vouchers">上传凭证（订单截图、商品照片、沟通记录、发票等）<span class="req">*</span></label>
+      <!-- 真实上传字段：只需要 data-bind 与 type=file；上传、鉴权、把文件引用写进 values.vouchers 都由宿主注入的 MovoForm helper 完成。页面不写同源 fetch / localStorage。 -->
+      <input id="f-vouchers" data-bind="vouchers" name="vouchers" type="file" multiple accept="image/*,.pdf" aria-required="true" aria-describedby="file-state" />
+      <div class="hintline" id="file-state" data-bind-hint="vouchers">选择文件后会自动上传；上传完成后这里显示已上传的文件名。</div>
+    </div>
+  </div>
+
+  <div class="foot">提交后，这份投诉会作为一条 [交互页提交] 消息回到对话：投诉处理专员会先建单并展示处理进度，处理完成后再生成可编辑的处理回复草稿。</div>
+</div>
+
+<div class="bar">
+  <span class="hint" id="hint">请填写投诉信息并上传凭证</span>
+  <button class="primary" id="submit" type="button" data-action="submit_complaint" disabled>提交投诉</button>
+</div>
+
+<script>
+(function () {
+  var PAGE_ID = 'complaint-form';
+  var MAX_FILES = 3;
+  var submitted = false;
+  var LABELS = {
+    complaintType: '投诉类型',
+    orderNo: '订单号',
+    contactName: '联系人',
+    contactPhone: '联系电话',
+    demand: '诉求',
+    description: '情况描述',
+    vouchers: '投诉凭证'
+  };
+
+  function byId(id) { return document.getElementById(id); }
+  function valueOf(node) { return node ? String(node.value == null ? '' : node.value).trim() : ''; }
+  function movoForm() { return typeof window.MovoForm !== 'undefined' && window.MovoForm ? window.MovoForm : null; }
+  function uploadedFiles() {
+    var api = movoForm();
+    if (!api || typeof api.getFiles !== 'function') return [];
+    try {
+      var files = api.getFiles('vouchers');
+      return Array.isArray(files) ? files : [];
+    } catch (e) { return []; }
+  }
+  function uploadState() {
+    var api = movoForm();
+    if (!api || typeof api.state !== 'function') return 'unavailable';
+    try { return String(api.state('vouchers') || 'idle'); } catch (e) { return 'unavailable'; }
+  }
+
+  // 页面只收集普通字段；凭证文件引用由宿主 formBridge 在收到 movo:form-submit 时
+  // 自动写入 values.vouchers（[{fileId,name,size,mime,url}]，单文件也是数组）。
+  function collect() {
+    return {
+      complaintType: valueOf(byId('f-complaintType')),
+      orderNo: valueOf(byId('f-orderNo')),
+      contactName: valueOf(byId('f-contactName')),
+      contactPhone: valueOf(byId('f-contactPhone')),
+      demand: valueOf(byId('f-demand')),
+      description: valueOf(byId('f-description'))
+    };
+  }
+
+  function problemOf(v) {
+    v = v || {};
+    if (!v.complaintType) return '请选择投诉类型';
+    if (!v.orderNo) return '请填写订单号';
+    if (!v.contactName) return '请填写联系人姓名';
+    if (!/^1[3-9]\d{9}$/.test(String(v.contactPhone || ''))) return '请填写正确的 11 位手机号';
+    if (!v.demand) return '请选择您的诉求';
+    if (String(v.description || '').length < 5) return '请把投诉情况描述清楚（至少 5 个字）';
+    var state = uploadState();
+    if (state === 'unavailable') return '请在对话中打开本表单并上传投诉凭证';
+    if (state === 'uploading') return '凭证上传中，请稍候…';
+    if (state === 'error') return '凭证上传失败，请重新选择文件';
+    var files = uploadedFiles();
+    if (state !== 'done' || !files.length) return '请上传至少 1 份投诉凭证';
+    if (files.length > MAX_FILES) return '最多上传 ' + MAX_FILES + ' 份凭证';
+    return '';
+  }
+
+  function describeFiles(files, state) {
+    var node = byId('file-state');
+    if (!node) return;
+    node.className = 'hintline';
+    if (state === 'uploading') { node.textContent = '凭证上传中，请稍候…'; return; }
+    if (state === 'error') { node.textContent = '凭证上传失败，请重新选择文件'; node.className = 'hintline bad'; return; }
+    if (files && files.length) {
+      var names = [];
+      for (var i = 0; i < files.length; i += 1) names.push(String(files[i] && files[i].name || '凭证'));
+      node.textContent = '已上传 ' + files.length + ' 份凭证：' + names.join('、');
+      node.className = 'hintline ok';
+      return;
+    }
+    node.textContent = '选择文件后会自动上传；上传完成后这里显示已上传的文件名。';
+  }
+
+  function refresh() {
+    var v = collect();
+    var problem = problemOf(v);
+    var hint = byId('hint');
+    var submit = byId('submit');
+    if (submitted) {
+      if (submit) submit.disabled = true;
+      if (hint) { hint.textContent = '已提交，正在把投诉信息发回对话…'; hint.className = 'hint'; }
+      return;
+    }
+    if (submit) submit.disabled = Boolean(problem);
+    if (hint) {
+      hint.textContent = problem || '信息齐全，提交后将建单并按进度处理';
+      hint.className = problem ? 'hint bad' : 'hint';
+    }
+    describeFiles(uploadedFiles(), uploadState());
+  }
+
+  function fill(data) {
+    data = data && typeof data === 'object' ? data : {};
+    var prefill = data.prefill && typeof data.prefill === 'object' ? data.prefill : {};
+    var source = {};
+    Object.keys(data).forEach(function (k) { source[k] = data[k]; });
+    Object.keys(prefill).forEach(function (k) { if (source[k] === undefined || source[k] === null || source[k] === '') source[k] = prefill[k]; });
+
+    function textFill(id, key) {
+      var node = byId(id);
+      if (!node) return;
+      var value = source[key];
+      node.value = value === undefined || value === null ? '' : String(value);
+    }
+    function selectFill(id, key, allowed) {
+      var node = byId(id);
+      if (!node) return;
+      var wanted = source[key] === undefined || source[key] === null ? '' : String(source[key]);
+      var found = allowed ? allowed.indexOf(wanted) >= 0 : Array.prototype.some.call(node.options || [], function (opt) { return opt.value === wanted; });
+      node.value = found ? wanted : '';
+    }
+    selectFill('f-complaintType', 'complaintType', ['商品质量问题', '物流配送问题', '服务态度问题', '价格与发票问题', '其他问题']);
+    textFill('f-orderNo', 'orderNo');
+    textFill('f-contactName', 'contactName');
+    textFill('f-contactPhone', 'contactPhone');
+    selectFill('f-demand', 'demand', ['退款', '换货/补发', '赔偿', '道歉与整改', '其他诉求']);
+    textFill('f-description', 'description');
+    refresh();
+  }
+
+  function onSubmitClick() {
+    if (submitted) return;
+    var values = collect();
+    var problem = problemOf(values);
+    if (problem) { refresh(); return; }
+    submitted = true;
+    refresh();
+    window.parent.postMessage({
+      type: 'movo:form-submit',
+      pageId: PAGE_ID,
+      action: 'submit_complaint',
+      values: values,
+      labels: LABELS
+    }, '*');
+  }
+
+  function onMessage(ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:form-init') {
+      submitted = false;
+      fill(msg.data || {});
+    }
+  }
+
+  document.addEventListener('input', function () { refresh(); });
+  document.addEventListener('change', function (ev) {
+    if (ev && ev.target && ev.target.getAttribute && ev.target.getAttribute('data-bind') === 'vouchers') refresh();
+    refresh();
+  });
+  document.addEventListener('movo:file-upload-error', function () { refresh(); });
+  document.addEventListener('movo:files-changed', function () { refresh(); });
+  window.addEventListener('message', onMessage);
+  var clickNode = byId('submit');
+  if (clickNode && clickNode.addEventListener) clickNode.addEventListener('click', onSubmitClick);
+
+  var api = movoForm();
+  if (api && typeof api.onChange === 'function') {
+    try { api.onChange('vouchers', function () { refresh(); }); } catch (e) { /* ignore */ }
+  } else {
+    // helper 可能在页面脚本之后才注入就绪：短轮询一次订阅。
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      var later = movoForm();
+      if (later && typeof later.onChange === 'function') {
+        try { later.onChange('vouchers', function () { refresh(); }); } catch (e) { /* ignore */ }
+        clearInterval(timer);
+        refresh();
+      } else if (tries >= 40) {
+        clearInterval(timer);
+      }
+    }, 100);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
+
+  // 无头自测钩子（selftest.mjs 通过它驱动纯逻辑；不依赖真实 DOM 事件）。
+  window.__complaintForm = {
+    PAGE_ID: PAGE_ID,
+    LABELS: LABELS,
+    collect: collect,
+    problemOf: problemOf,
+    refresh: refresh,
+    fill: fill,
+    submit: onSubmitClick,
+    get submitted() { return submitted; }
+  };
+
+  refresh();
+  window.parent.postMessage({ type: 'movo:form-ready', pageId: PAGE_ID }, '*');
+})();
+</script>
+</body>
+</html>

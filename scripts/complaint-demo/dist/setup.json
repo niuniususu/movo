@@ -1,0 +1,188 @@
+{
+  "startedAt": "2026-12-26T06:46:04.016Z",
+  "task": "T-0098 complaint-desk",
+  "base": "http://localhost:3000",
+  "mock": {
+    "publicUrl": "http://host.docker.internal:17892",
+    "hostUrl": "http://127.0.0.1:17892",
+    "health": {
+      "ok": true,
+      "service": "complaint-demo-mock",
+      "formId": "complaint-form",
+      "tickets": 1,
+      "pushEnabled": true,
+      "gatewayBaseUrl": "http://localhost:3000",
+      "time": "2026-12-26T06:46:04.038Z"
+    },
+    "remoteTest": {
+      "httpStatus": 200,
+      "success": true,
+      "message": "HTTP 200",
+      "raw": {
+        "ok": true,
+        "formId": "complaint-form",
+        "title": "提交投诉信息",
+        "summary": "已准备投诉表单（setup 连通性检查）。请填写投诉信息并上传凭证。",
+        "requiredFields": [
+          "complaintType",
+          "orderNo",
+          "contactName",
+          "contactPhone",
+          "demand",
+          "description",
+          "vouchers"
+        ],
+        "complaintTypes": [
+          "商品质量问题",
+          "物流配送问题",
+          "服务态度问题",
+          "价格与发票问题",
+          "其他问题"
+        ],
+        "demands": [
+          "退款",
+          "换货/补发",
+          "赔偿",
+          "道歉与整改",
+          "其他诉求"
+        ]
+      }
+    }
+  },
+  "degraded": false,
+  "tools": [
+    {
+      "name": "complaint_open_form",
+      "id": "aa0ee9b54c28429e999f212e6a988c13",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_complaint_open_form_71f20d3547",
+      "url": "http://host.docker.internal:17892/api/complaint-form-intent",
+      "method": "POST"
+    },
+    {
+      "name": "complaint_create",
+      "id": "a7e9fdb4ee18496b836bf1f7ee103941",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_complaint_create_1cc18a7b27",
+      "url": "http://host.docker.internal:17892/api/complaints",
+      "method": "POST"
+    },
+    {
+      "name": "complaint_status",
+      "id": "168fc27208924b0fa676b01766012ff5",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_complaint_status_c8dd8fd98d",
+      "url": "http://host.docker.internal:17892/api/complaints/{ticketId}",
+      "method": "GET"
+    },
+    {
+      "name": "complaint_reply_draft",
+      "id": "4114316932c34d108caa244c33e65fad",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_complaint_reply_draft_ae8b8664b3",
+      "url": "http://host.docker.internal:17892/api/complaints/{ticketId}/reply-draft",
+      "method": "GET"
+    },
+    {
+      "name": "complaint_revise_reply",
+      "id": "5a4890b19ed2472cbdaa259400ed7fe0",
+      "action": "updated",
+      "type": "http",
+      "status": "active",
+      "compiledName": "askai_http_complaint_revise_reply_409f2bde89",
+      "url": "http://host.docker.internal:17892/api/complaints/{ticketId}/reply-revision",
+      "method": "POST"
+    }
+  ],
+  "compiledNames": {
+    "open_form": "askai_http_complaint_open_form_71f20d3547",
+    "create": "askai_http_complaint_create_1cc18a7b27",
+    "status": "askai_http_complaint_status_c8dd8fd98d",
+    "draft": "askai_http_complaint_reply_draft_ae8b8664b3",
+    "revise": "askai_http_complaint_revise_reply_409f2bde89"
+  },
+  "agent": null,
+  "checks": {
+    "mockHealth": {
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "service": "complaint-demo-mock",
+        "formId": "complaint-form",
+        "tickets": 1,
+        "pushEnabled": true,
+        "gatewayBaseUrl": "http://localhost:3000",
+        "time": "2026-12-26T06:46:04.038Z"
+      }
+    },
+    "externalTools": {
+      "ok": true,
+      "detail": "complaint_open_form:updated:active, complaint_create:updated:active, complaint_status:updated:active, complaint_reply_draft:updated:active, complaint_revise_reply:updated:active"
+    },
+    "toolReachabilityFromContainer": {
+      "ok": true,
+      "detail": {
+        "httpStatus": 200,
+        "message": "HTTP 200",
+        "raw": {
+          "ok": true,
+          "formId": "complaint-form",
+          "title": "提交投诉信息",
+          "summary": "已准备投诉表单（setup 连通性检查）。请填写投诉信息并上传凭证。",
+          "requiredFields": [
+            "complaintType",
+            "orderNo",
+            "contactName",
+            "contactPhone",
+            "demand",
+            "description",
+            "vouchers"
+          ],
+          "complaintTypes": [
+            "商品质量问题",
+            "物流配送问题",
+            "服务态度问题",
+            "价格与发票问题",
+            "其他问题"
+          ],
+          "demands": [
+            "退款",
+            "换货/补发",
+            "赔偿",
+            "道歉与整改",
+            "其他诉求"
+          ]
+        }
+      }
+    }
+  },
+  "steps": [
+    "mock health: {\"ok\":true,\"service\":\"complaint-demo-mock\",\"formId\":\"complaint-form\",\"tickets\":1,\"pushEnabled\":true,\"gatewayBaseUrl\":\"http://localhost:3000\",\"time\":\"2026-12-26T06:46:04.038Z\"}",
+    "tool updated: complaint_open_form id=aa0ee9b54c28429e999f212e6a988c13 active → compiled=askai_http_complaint_open_form_71f20d3547",
+    "tool updated: complaint_create id=a7e9fdb4ee18496b836bf1f7ee103941 active → compiled=askai_http_complaint_create_1cc18a7b27",
+    "tool updated: complaint_status id=168fc27208924b0fa676b01766012ff5 active → compiled=askai_http_complaint_status_c8dd8fd98d",
+    "tool updated: complaint_reply_draft id=4114316932c34d108caa244c33e65fad active → compiled=askai_http_complaint_reply_draft_ae8b8664b3",
+    "tool updated: complaint_revise_reply id=5a4890b19ed2472cbdaa259400ed7fe0 active → compiled=askai_http_complaint_revise_reply_409f2bde89",
+    "tool reachability (admin container → host mock): 200 success HTTP 200",
+    "save agent: 200 {\"id\":\"190732af396241d68b99a0fd2e44bd2f\",\"key\":\"complaint-desk\",\"name\":\"投诉处理专员\",\"description\":\"受理投诉 → 真实上传凭证 → 建单并实时展示处理进度（受理→核实→处理→回复草稿）→ 生成可编辑的处理回复草稿，支持批注修订。\",\"icon\":\"\",\"themeId\":\"\",\"instructions\":\"# 投诉处理专员 · instructions\\n\\n你是「投诉处理专员」，负责把用户的投诉从受理一路跟到一份**可编辑",
+    "publish: 400 {\"detail\":\"page complaint-form schema field vouchers type must be one of text|select|textarea|number|date|checkbox\"}"
+  ],
+  "mainId": "movo-poc-459faae08f5d3e62da8a5dd9",
+  "agentBefore": {
+    "id": "190732af396241d68b99a0fd2e44bd2f",
+    "status": "draft",
+    "publishedVersion": 0
+  },
+  "agentAction": "updated",
+  "ok": false,
+  "error": "Error: agent publish failed: HTTP 400 \"page complaint-form schema field vouchers type must be one of text|select|textarea|number|date|checkbox\"（未降级；若提示 uiBindings/file 不支持，请等 t1/t5 后端部署后再运行）\n    at upsertAgent (file:///D:/movo-poc/movo/scripts/complaint-demo/setup.mjs:221:11)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async main (file:///D:/movo-poc/movo/scripts/complaint-demo/setup.mjs:380:24)\n    at async file:///D:/movo-poc/movo/scripts/complaint-demo/setup.mjs:391:3",
+  "finishedAt": "2026-12-26T06:46:04.244Z"
+}
