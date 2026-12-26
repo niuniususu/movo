@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-26T06:46:04.016Z",
+  "startedAt": "2026-12-26T06:51:17.641Z",
   "task": "T-0098 complaint-desk",
   "base": "http://localhost:3000",
   "mock": {
@@ -9,10 +9,10 @@
       "ok": true,
       "service": "complaint-demo-mock",
       "formId": "complaint-form",
-      "tickets": 1,
+      "tickets": 0,
       "pushEnabled": true,
       "gatewayBaseUrl": "http://localhost:3000",
-      "time": "2026-12-26T06:46:04.038Z"
+      "time": "2026-12-26T06:51:17.671Z"
     },
     "remoteTest": {
       "httpStatus": 200,
@@ -109,7 +109,104 @@
     "draft": "askai_http_complaint_reply_draft_ae8b8664b3",
     "revise": "askai_http_complaint_revise_reply_409f2bde89"
   },
-  "agent": null,
+  "agent": {
+    "id": "190732af396241d68b99a0fd2e44bd2f",
+    "key": "complaint-desk",
+    "name": "投诉处理专员",
+    "status": "active",
+    "publishedVersion": 1,
+    "pluginIds": [],
+    "toolAllowlist": [
+      "askai_http_complaint_open_form_71f20d3547",
+      "askai_http_complaint_create_1cc18a7b27",
+      "askai_http_complaint_status_c8dd8fd98d",
+      "askai_http_complaint_reply_draft_ae8b8664b3",
+      "askai_http_complaint_revise_reply_409f2bde89"
+    ],
+    "pages": [
+      {
+        "id": "complaint-form",
+        "title": "提交投诉信息",
+        "display": "inline",
+        "ttlSeconds": 1800,
+        "htmlChars": 14801,
+        "schemaFields": [
+          "complaintType:select*",
+          "orderNo:text*",
+          "contactName:text*",
+          "contactPhone:text*",
+          "demand:select*",
+          "description:textarea*",
+          "vouchers:file*"
+        ]
+      }
+    ],
+    "flows": [
+      {
+        "id": "complaint-handling",
+        "title": "投诉处理（受理→核实→处理→回复草稿）",
+        "steps": [
+          {
+            "type": "open_form",
+            "pageId": "complaint-form"
+          },
+          {
+            "type": "job"
+          },
+          {
+            "type": "artifact"
+          }
+        ]
+      }
+    ],
+    "uiBindings": [
+      {
+        "tool": "askai_http_complaint_open_form_71f20d3547",
+        "when": "$.ok",
+        "ui": {
+          "type": "open_form",
+          "title": "$.title",
+          "pageId": "$.formId",
+          "data": {}
+        }
+      },
+      {
+        "tool": "askai_http_complaint_create_1cc18a7b27",
+        "when": "$.ok",
+        "ui": {
+          "type": "job",
+          "title": "投诉处理进度",
+          "jobId": "$.ticketId",
+          "pushToken": "$.callbackToken"
+        }
+      },
+      {
+        "tool": "askai_http_complaint_reply_draft_ae8b8664b3",
+        "when": "$.ok",
+        "ui": {
+          "type": "artifact",
+          "title": "$.title",
+          "data": {
+            "html": "$.draftHtml",
+            "summary": "$.summary"
+          }
+        }
+      },
+      {
+        "tool": "askai_http_complaint_revise_reply_409f2bde89",
+        "when": "$.ok",
+        "ui": {
+          "type": "artifact",
+          "artifactId": "$.documentRef",
+          "title": "$.title",
+          "data": {
+            "html": "$.draftHtml",
+            "summary": "$.summary"
+          }
+        }
+      }
+    ]
+  },
   "checks": {
     "mockHealth": {
       "ok": true,
@@ -117,10 +214,10 @@
         "ok": true,
         "service": "complaint-demo-mock",
         "formId": "complaint-form",
-        "tickets": 1,
+        "tickets": 0,
         "pushEnabled": true,
         "gatewayBaseUrl": "http://localhost:3000",
-        "time": "2026-12-26T06:46:04.038Z"
+        "time": "2026-12-26T06:51:17.671Z"
       }
     },
     "externalTools": {
@@ -162,10 +259,267 @@
           ]
         }
       }
+    },
+    "agentActive": {
+      "ok": true,
+      "detail": {
+        "status": "active",
+        "publishedVersion": 1
+      }
+    },
+    "agentNoPlugin": {
+      "ok": true,
+      "detail": []
+    },
+    "toolAllowlistCompiled": {
+      "ok": true,
+      "detail": [
+        "askai_http_complaint_open_form_71f20d3547",
+        "askai_http_complaint_create_1cc18a7b27",
+        "askai_http_complaint_status_c8dd8fd98d",
+        "askai_http_complaint_reply_draft_ae8b8664b3",
+        "askai_http_complaint_revise_reply_409f2bde89"
+      ]
+    },
+    "pageInline": {
+      "ok": true,
+      "detail": "inline"
+    },
+    "voucherFileField": {
+      "ok": true,
+      "detail": {
+        "name": "vouchers",
+        "label": "投诉凭证",
+        "type": "file",
+        "required": true,
+        "options": {
+          "maxFiles": 3,
+          "maxSizeMb": 10,
+          "accept": [
+            "image/*",
+            "application/pdf",
+            ".pdf"
+          ]
+        }
+      }
+    },
+    "flowSteps": {
+      "ok": true,
+      "detail": [
+        {
+          "id": "complaint-handling",
+          "title": "投诉处理（受理→核实→处理→回复草稿）",
+          "steps": [
+            {
+              "type": "open_form",
+              "pageId": "complaint-form"
+            },
+            {
+              "type": "job"
+            },
+            {
+              "type": "artifact"
+            }
+          ]
+        }
+      ]
+    },
+    "uiBindingsFrozen": {
+      "ok": true,
+      "detail": [
+        {
+          "tool": "askai_http_complaint_open_form_71f20d3547",
+          "ui": "open_form"
+        },
+        {
+          "tool": "askai_http_complaint_create_1cc18a7b27",
+          "ui": "job"
+        },
+        {
+          "tool": "askai_http_complaint_reply_draft_ae8b8664b3",
+          "ui": "artifact"
+        },
+        {
+          "tool": "askai_http_complaint_revise_reply_409f2bde89",
+          "ui": "artifact"
+        }
+      ]
+    },
+    "publicInteractionPages": {
+      "ok": true,
+      "detail": {
+        "list": 200,
+        "page": 200
+      }
+    },
+    "publicManifest": {
+      "ok": true,
+      "detail": 200
+    },
+    "mockIntent": {
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "formId": "complaint-form",
+        "title": "提交投诉信息",
+        "summary": "已准备投诉表单（商品质量问题）。请填写投诉信息并上传凭证。",
+        "requiredFields": [
+          "complaintType",
+          "orderNo",
+          "contactName",
+          "contactPhone",
+          "demand",
+          "description",
+          "vouchers"
+        ],
+        "complaintTypes": [
+          "商品质量问题",
+          "物流配送问题",
+          "服务态度问题",
+          "价格与发票问题",
+          "其他问题"
+        ],
+        "demands": [
+          "退款",
+          "换货/补发",
+          "赔偿",
+          "道歉与整改",
+          "其他诉求"
+        ]
+      }
+    },
+    "mockCreate": {
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "ticketId": "CPT-20261226-10B2F76B",
+        "callbackToken": "cbt_88513286298df0e7369353d1b4a199a4",
+        "status": "accepted",
+        "stage": "受理",
+        "percent": 0,
+        "voucherCount": 1,
+        "vouchersReadable": 0,
+        "estimatedSeconds": 5,
+        "message": "投诉已受理，工单号 CPT-20261226-10B2F76B。处理进度将实时推送到进度卡；可直接调用 complaint_status 等待处理完成。",
+        "createdAt": "2026-12-26T06:51:18.140Z"
+      }
+    },
+    "mockStatus": {
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "ticketId": "CPT-20261226-10B2F76B",
+        "status": "done",
+        "stage": "回复草稿",
+        "percent": 100,
+        "ready": true,
+        "replyReady": true,
+        "statusLabel": "处理完成，回复草稿已生成",
+        "stages": [
+          {
+            "name": "受理",
+            "percent": 15,
+            "reached": true
+          },
+          {
+            "name": "核实",
+            "percent": 48,
+            "reached": true
+          },
+          {
+            "name": "处理",
+            "percent": 80,
+            "reached": true
+          },
+          {
+            "name": "回复草稿",
+            "percent": 100,
+            "reached": true
+          }
+        ],
+        "message": "投诉处理已完成，可调用 complaint_reply_draft 获取回复草稿。",
+        "createdAt": "2026-12-26T06:51:18.140Z",
+        "updatedAt": "2026-12-26T06:51:18.140Z",
+        "voucherChecks": [
+          {
+            "fileId": "selftest-voucher-001",
+            "name": "破损商品照片.jpg",
+            "readable": false,
+            "bytes": 0,
+            "reason": "no_url",
+            "sha256": ""
+          }
+        ]
+      }
+    },
+    "mockDraft": {
+      "ok": true,
+      "detail": {
+        "title": "关于订单 MO202612260001 的投诉处理回复",
+        "summaryChars": 64,
+        "htmlChars": 3608
+      }
+    },
+    "mockRevision": {
+      "ok": true,
+      "detail": {
+        "documentRef": "art_0123456789abcdef",
+        "replyVersion": 2,
+        "htmlChars": 3767
+      }
+    },
+    "bindingOpenForm": {
+      "ok": true,
+      "detail": {
+        "type": "open_form",
+        "title": "提交投诉信息",
+        "pageId": "complaint-form",
+        "data": {}
+      }
+    },
+    "bindingJob": {
+      "ok": true,
+      "detail": {
+        "type": "job",
+        "title": "投诉处理进度",
+        "jobId": "CPT-20261226-10B2F76B",
+        "pushToken": "<redacted>"
+      }
+    },
+    "bindingArtifactDraft": {
+      "ok": true,
+      "detail": {
+        "type": "artifact",
+        "title": "关于订单 MO202612260001 的投诉处理回复",
+        "hasData": true
+      }
+    },
+    "bindingArtifactRevise": {
+      "ok": true,
+      "detail": {
+        "type": "artifact",
+        "artifactId": "art_0123456789abcdef"
+      }
+    },
+    "bindingWhenFalse": {
+      "ok": true,
+      "detail": {
+        "skipped": "when_false"
+      }
+    },
+    "bindingNoUIDirectiveTool": {
+      "ok": true,
+      "detail": {
+        "skipped": "no_binding"
+      }
+    },
+    "businessSmoke": {
+      "ok": true,
+      "detail": "ticket=CPT-20261226-10B2F76B; draft=3608 chars; revision=2"
     }
   },
   "steps": [
-    "mock health: {\"ok\":true,\"service\":\"complaint-demo-mock\",\"formId\":\"complaint-form\",\"tickets\":1,\"pushEnabled\":true,\"gatewayBaseUrl\":\"http://localhost:3000\",\"time\":\"2026-12-26T06:46:04.038Z\"}",
+    "mock health: {\"ok\":true,\"service\":\"complaint-demo-mock\",\"formId\":\"complaint-form\",\"tickets\":0,\"pushEnabled\":true,\"gatewayBaseUrl\":\"http://localhost:3000\",\"time\":\"2026-12-26T06:51:17.671Z\"}",
     "tool updated: complaint_open_form id=aa0ee9b54c28429e999f212e6a988c13 active → compiled=askai_http_complaint_open_form_71f20d3547",
     "tool updated: complaint_create id=a7e9fdb4ee18496b836bf1f7ee103941 active → compiled=askai_http_complaint_create_1cc18a7b27",
     "tool updated: complaint_status id=168fc27208924b0fa676b01766012ff5 active → compiled=askai_http_complaint_status_c8dd8fd98d",
@@ -173,7 +527,10 @@
     "tool updated: complaint_revise_reply id=5a4890b19ed2472cbdaa259400ed7fe0 active → compiled=askai_http_complaint_revise_reply_409f2bde89",
     "tool reachability (admin container → host mock): 200 success HTTP 200",
     "save agent: 200 {\"id\":\"190732af396241d68b99a0fd2e44bd2f\",\"key\":\"complaint-desk\",\"name\":\"投诉处理专员\",\"description\":\"受理投诉 → 真实上传凭证 → 建单并实时展示处理进度（受理→核实→处理→回复草稿）→ 生成可编辑的处理回复草稿，支持批注修订。\",\"icon\":\"\",\"themeId\":\"\",\"instructions\":\"# 投诉处理专员 · instructions\\n\\n你是「投诉处理专员」，负责把用户的投诉从受理一路跟到一份**可编辑",
-    "publish: 400 {\"detail\":\"page complaint-form schema field vouchers type must be one of text|select|textarea|number|date|checkbox\"}"
+    "publish: 200 {\"id\":\"190732af396241d68b99a0fd2e44bd2f\",\"key\":\"complaint-desk\",\"publishedVersion\":1}",
+    "agent: {\"id\":\"190732af396241d68b99a0fd2e44bd2f\",\"key\":\"complaint-desk\",\"name\":\"投诉处理专员\",\"status\":\"active\",\"publishedVersion\":1,\"pluginIds\":[],\"toolAllowlist\":[\"askai_http_complaint_open_form_71f20d3547\",\"askai_http_complaint_create_1cc18a7b27\",\"askai_http_complaint_status_c8dd8fd98d\",\"askai_http_complaint_reply_draft_ae8b8664b3\",\"askai_http_complaint_revise_reply_409f2bde89\"],\"pages\":[{\"id\":\"complaint-form\",\"title\":\"提交投诉信息\",\"display\":\"inline\",\"ttlSeconds\":1800,\"htmlChars\":14801,\"schemaFields\":[\"complaintType:select*\",\"orderNo:text*\",\"contactName:text*\",\"contactPhone:text*\",\"demand:select*\",\"description:textarea*\",\"vouchers:file*\"]}],\"flows\":[{\"id\":\"complaint-handling\",\"title\":\"投诉处理（受理→核实→处理→回复草稿）\",\"steps\":[{\"type\":\"open_form\",\"pageId\":\"complaint-form\"},{\"type\":\"job\"},{\"type\":\"artifact\"}]}],\"uiBindings\":[{\"tool\":\"askai_http_complaint_open_form_71f20d3547\",\"when\":\"$.ok\",\"uiType\":\"open_form\"},{\"tool\":\"askai_http_complaint_create_1cc18a7b27\",\"when\":\"$.ok\",\"uiType\":\"job\"},{\"tool\":\"askai_http_complaint_reply_draft_ae8b8664b3\",\"when\":\"$.ok\",\"uiType\":\"artifact\"},{\"tool\":\"askai_http_complaint_revise_",
+    "probe pages: 200 page: 200 manifest: 200 types: [\"artifact\",\"job\",\"open_form\",\"custom.*\"]",
+    "SETUP OK (no degradation) agent=complaint-desk tools=5 checks=24"
   ],
   "mainId": "movo-poc-459faae08f5d3e62da8a5dd9",
   "agentBefore": {
@@ -182,7 +539,550 @@
     "publishedVersion": 0
   },
   "agentAction": "updated",
-  "ok": false,
-  "error": "Error: agent publish failed: HTTP 400 \"page complaint-form schema field vouchers type must be one of text|select|textarea|number|date|checkbox\"（未降级；若提示 uiBindings/file 不支持，请等 t1/t5 后端部署后再运行）\n    at upsertAgent (file:///D:/movo-poc/movo/scripts/complaint-demo/setup.mjs:221:11)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async main (file:///D:/movo-poc/movo/scripts/complaint-demo/setup.mjs:380:24)\n    at async file:///D:/movo-poc/movo/scripts/complaint-demo/setup.mjs:391:3",
-  "finishedAt": "2026-12-26T06:46:04.244Z"
+  "probes": {
+    "pagesList": {
+      "status": 200,
+      "pages": [
+        {
+          "id": "complaint-form",
+          "title": "提交投诉信息",
+          "description": "填写投诉类型、订单号、联系人、联系电话、诉求与情况描述，并真实上传投诉凭证；提交后按 受理→核实→处理→回复草稿 处理并生成可编辑的处理回复。",
+          "display": "inline",
+          "schema": {
+            "fields": [
+              {
+                "name": "complaintType",
+                "label": "投诉类型",
+                "type": "select",
+                "required": true,
+                "options": [
+                  {
+                    "value": "商品质量问题",
+                    "label": "商品质量问题"
+                  },
+                  {
+                    "value": "物流配送问题",
+                    "label": "物流配送问题"
+                  },
+                  {
+                    "value": "服务态度问题",
+                    "label": "服务态度问题"
+                  },
+                  {
+                    "value": "价格与发票问题",
+                    "label": "价格与发票问题"
+                  },
+                  {
+                    "value": "其他问题",
+                    "label": "其他问题"
+                  }
+                ]
+              },
+              {
+                "name": "orderNo",
+                "label": "订单号",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "contactName",
+                "label": "联系人",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "contactPhone",
+                "label": "联系电话",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "demand",
+                "label": "诉求",
+                "type": "select",
+                "required": true,
+                "options": [
+                  {
+                    "value": "退款",
+                    "label": "退款"
+                  },
+                  {
+                    "value": "换货/补发",
+                    "label": "换货/补发"
+                  },
+                  {
+                    "value": "赔偿",
+                    "label": "赔偿"
+                  },
+                  {
+                    "value": "道歉与整改",
+                    "label": "道歉与整改"
+                  },
+                  {
+                    "value": "其他诉求",
+                    "label": "其他诉求"
+                  }
+                ]
+              },
+              {
+                "name": "description",
+                "label": "情况描述",
+                "type": "textarea",
+                "required": true
+              },
+              {
+                "name": "vouchers",
+                "label": "投诉凭证",
+                "type": "file",
+                "required": true,
+                "options": {
+                  "maxFiles": 3,
+                  "maxSizeMb": 10,
+                  "accept": [
+                    "image/*",
+                    "application/pdf",
+                    ".pdf"
+                  ]
+                }
+              }
+            ]
+          },
+          "ttlSeconds": 1800
+        }
+      ],
+      "flows": [
+        {
+          "id": "complaint-handling",
+          "title": "投诉处理（受理→核实→处理→回复草稿）",
+          "steps": [
+            {
+              "type": "open_form",
+              "pageId": "complaint-form"
+            },
+            {
+              "type": "job"
+            },
+            {
+              "type": "artifact"
+            }
+          ]
+        }
+      ]
+    },
+    "page": {
+      "status": 200,
+      "body": {
+        "page": {
+          "id": "complaint-form",
+          "title": "提交投诉信息",
+          "description": "填写投诉类型、订单号、联系人、联系电话、诉求与情况描述，并真实上传投诉凭证；提交后按 受理→核实→处理→回复草稿 处理并生成可编辑的处理回复。",
+          "display": "inline",
+          "schema": {
+            "fields": [
+              {
+                "name": "complaintType",
+                "label": "投诉类型",
+                "type": "select",
+                "required": true,
+                "options": [
+                  {
+                    "value": "商品质量问题",
+                    "label": "商品质量问题"
+                  },
+                  {
+                    "value": "物流配送问题",
+                    "label": "物流配送问题"
+                  },
+                  {
+                    "value": "服务态度问题",
+                    "label": "服务态度问题"
+                  },
+                  {
+                    "value": "价格与发票问题",
+                    "label": "价格与发票问题"
+                  },
+                  {
+                    "value": "其他问题",
+                    "label": "其他问题"
+                  }
+                ]
+              },
+              {
+                "name": "orderNo",
+                "label": "订单号",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "contactName",
+                "label": "联系人",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "contactPhone",
+                "label": "联系电话",
+                "type": "text",
+                "required": true
+              },
+              {
+                "name": "demand",
+                "label": "诉求",
+                "type": "select",
+                "required": true,
+                "options": [
+                  {
+                    "value": "退款",
+                    "label": "退款"
+                  },
+                  {
+                    "value": "换货/补发",
+                    "label": "换货/补发"
+                  },
+                  {
+                    "value": "赔偿",
+                    "label": "赔偿"
+                  },
+                  {
+                    "value": "道歉与整改",
+                    "label": "道歉与整改"
+                  },
+                  {
+                    "value": "其他诉求",
+                    "label": "其他诉求"
+                  }
+                ]
+              },
+              {
+                "name": "description",
+                "label": "情况描述",
+                "type": "textarea",
+                "required": true
+              },
+              {
+                "name": "vouchers",
+                "label": "投诉凭证",
+                "type": "file",
+                "required": true,
+                "options": {
+                  "maxFiles": 3,
+                  "maxSizeMb": 10,
+                  "accept": [
+                    "image/*",
+                    "application/pdf",
+                    ".pdf"
+                  ]
+                }
+              }
+            ]
+          },
+          "ttlSeconds": 1800,
+          "html": "<14801 chars>"
+        },
+        "agentKey": "complaint-desk",
+        "version": 1,
+        "flows": [
+          {
+            "id": "complaint-handling",
+            "title": "投诉处理（受理→核实→处理→回复草稿）",
+            "steps": [
+              {
+                "type": "open_form",
+                "pageId": "complaint-form"
+              },
+              {
+                "type": "job"
+              },
+              {
+                "type": "artifact"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "manifest": {
+      "status": 200,
+      "body": {
+        "protocol": {
+          "version": 2,
+          "types": [
+            "artifact",
+            "job",
+            "open_form",
+            "custom.*"
+          ],
+          "limits": {
+            "maxDirectiveChars": 64000,
+            "maxDataChars": 262144,
+            "inlineDataLimit": 4096,
+            "defaultTtlSeconds": 1800,
+            "minTtlSeconds": 5,
+            "maxTtlSeconds": 86400
+          }
+        },
+        "agent": {
+          "key": "complaint-desk",
+          "version": 1
+        },
+        "pages": [
+          {
+            "id": "complaint-form",
+            "title": "提交投诉信息",
+            "description": "填写投诉类型、订单号、联系人、联系电话、诉求与情况描述，并真实上传投诉凭证；提交后按 受理→核实→处理→回复草稿 处理并生成可编辑的处理回复。",
+            "display": "inline",
+            "schema": {
+              "fields": [
+                {
+                  "name": "complaintType",
+                  "label": "投诉类型",
+                  "type": "select",
+                  "required": true,
+                  "options": [
+                    {
+                      "value": "商品质量问题",
+                      "label": "商品质量问题"
+                    },
+                    {
+                      "value": "物流配送问题",
+                      "label": "物流配送问题"
+                    },
+                    {
+                      "value": "服务态度问题",
+                      "label": "服务态度问题"
+                    },
+                    {
+                      "value": "价格与发票问题",
+                      "label": "价格与发票问题"
+                    },
+                    {
+                      "value": "其他问题",
+                      "label": "其他问题"
+                    }
+                  ]
+                },
+                {
+                  "name": "orderNo",
+                  "label": "订单号",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "name": "contactName",
+                  "label": "联系人",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "name": "contactPhone",
+                  "label": "联系电话",
+                  "type": "text",
+                  "required": true
+                },
+                {
+                  "name": "demand",
+                  "label": "诉求",
+                  "type": "select",
+                  "required": true,
+                  "options": [
+                    {
+                      "value": "退款",
+                      "label": "退款"
+                    },
+                    {
+                      "value": "换货/补发",
+                      "label": "换货/补发"
+                    },
+                    {
+                      "value": "赔偿",
+                      "label": "赔偿"
+                    },
+                    {
+                      "value": "道歉与整改",
+                      "label": "道歉与整改"
+                    },
+                    {
+                      "value": "其他诉求",
+                      "label": "其他诉求"
+                    }
+                  ]
+                },
+                {
+                  "name": "description",
+                  "label": "情况描述",
+                  "type": "textarea",
+                  "required": true
+                },
+                {
+                  "name": "vouchers",
+                  "label": "投诉凭证",
+                  "type": "file",
+                  "required": true,
+                  "options": {
+                    "maxFiles": 3,
+                    "maxSizeMb": 10,
+                    "accept": [
+                      "image/*",
+                      "application/pdf",
+                      ".pdf"
+                    ]
+                  }
+                }
+              ]
+            },
+            "ttlSeconds": 1800
+          }
+        ],
+        "flows": [
+          {
+            "id": "complaint-handling",
+            "title": "投诉处理（受理→核实→处理→回复草稿）",
+            "steps": [
+              {
+                "type": "open_form",
+                "pageId": "complaint-form"
+              },
+              {
+                "type": "job"
+              },
+              {
+                "type": "artifact"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "businessSmoke": {
+    "formIntent": {
+      "ok": true,
+      "formId": "complaint-form",
+      "title": "提交投诉信息",
+      "summary": "已准备投诉表单（商品质量问题）。请填写投诉信息并上传凭证。",
+      "requiredFields": [
+        "complaintType",
+        "orderNo",
+        "contactName",
+        "contactPhone",
+        "demand",
+        "description",
+        "vouchers"
+      ],
+      "complaintTypes": [
+        "商品质量问题",
+        "物流配送问题",
+        "服务态度问题",
+        "价格与发票问题",
+        "其他问题"
+      ],
+      "demands": [
+        "退款",
+        "换货/补发",
+        "赔偿",
+        "道歉与整改",
+        "其他诉求"
+      ]
+    },
+    "create": {
+      "ok": true,
+      "ticketId": "CPT-20261226-10B2F76B",
+      "callbackToken": "cbt_88513286298df0e7369353d1b4a199a4",
+      "status": "accepted",
+      "stage": "受理",
+      "percent": 0,
+      "voucherCount": 1,
+      "vouchersReadable": 0,
+      "estimatedSeconds": 5,
+      "message": "投诉已受理，工单号 CPT-20261226-10B2F76B。处理进度将实时推送到进度卡；可直接调用 complaint_status 等待处理完成。",
+      "createdAt": "2026-12-26T06:51:18.140Z"
+    },
+    "status": {
+      "ok": true,
+      "ticketId": "CPT-20261226-10B2F76B",
+      "status": "done",
+      "stage": "回复草稿",
+      "percent": 100,
+      "ready": true,
+      "replyReady": true,
+      "statusLabel": "处理完成，回复草稿已生成",
+      "stages": [
+        {
+          "name": "受理",
+          "percent": 15,
+          "reached": true
+        },
+        {
+          "name": "核实",
+          "percent": 48,
+          "reached": true
+        },
+        {
+          "name": "处理",
+          "percent": 80,
+          "reached": true
+        },
+        {
+          "name": "回复草稿",
+          "percent": 100,
+          "reached": true
+        }
+      ],
+      "message": "投诉处理已完成，可调用 complaint_reply_draft 获取回复草稿。",
+      "createdAt": "2026-12-26T06:51:18.140Z",
+      "updatedAt": "2026-12-26T06:51:18.140Z",
+      "voucherChecks": [
+        {
+          "fileId": "selftest-voucher-001",
+          "name": "破损商品照片.jpg",
+          "readable": false,
+          "bytes": 0,
+          "reason": "no_url",
+          "sha256": ""
+        }
+      ]
+    },
+    "draft": {
+      "title": "关于订单 MO202612260001 的投诉处理回复",
+      "summary": "经核实，您反馈的商品问题属实，我们向您致以诚挚的歉意。处理方案：为您办理退货退款，货款将在 3–5 个工作日内按原支付方式退回；",
+      "draftHtmlChars": 3608,
+      "replyVersion": 1
+    },
+    "revision": {
+      "documentRef": "art_0123456789abcdef",
+      "replyVersion": 2,
+      "title": "关于订单 MO202612260001 的投诉处理回复"
+    },
+    "bindings": {
+      "open_form": {
+        "type": "open_form",
+        "title": "提交投诉信息",
+        "pageId": "complaint-form",
+        "data": {}
+      },
+      "job": {
+        "type": "job",
+        "title": "投诉处理进度",
+        "jobId": "CPT-20261226-10B2F76B",
+        "pushToken": "<redacted>"
+      },
+      "artifact": {
+        "type": "artifact",
+        "title": "关于订单 MO202612260001 的投诉处理回复",
+        "data": {
+          "htmlChars": 3608,
+          "summary": "经核实，您反馈的商品问题属实，我们向您致以诚挚的歉意。处理方案：为您办理退货退款，货款将在 3–5 个工作日内按原支付方式退回；"
+        }
+      },
+      "artifactRevision": {
+        "type": "artifact",
+        "artifactId": "art_0123456789abcdef",
+        "title": "关于订单 MO202612260001 的投诉处理回复"
+      },
+      "whenFalse": "when_false",
+      "noBinding": "no_binding"
+    }
+  },
+  "ok": true,
+  "finishedAt": "2026-12-26T06:51:18.144Z"
 }
