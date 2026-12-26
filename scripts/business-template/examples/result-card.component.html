@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>结果卡片 · 自定义组件示例</title>
+<!--
+  模板示例 · 可直接复制的自定义组件（pages[].kind = "component"，内联渲染在对话消息流里）。
+  用法：把这份 HTML 改造成你的业务组件 → 写进 Agent 的 pages[]（id 唯一，例如 "quote-result"）→ 在 uiBindings 里
+  用 { "type":"custom.<name>", "componentId":"quote-result", "title":"…", "data":{…} } 触发它（详见 README「自定义组件契约」）。
+  契约（必须遵守）：
+   - 自包含单文件：无外链脚本/样式/字体/图片，无 localStorage/sessionStorage，无同源 fetch；不校验 event.origin。
+   - 就绪上报：window.parent.postMessage({type:'movo:component-ready', componentId:'quote-result'}, '*')
+   - 接收数据：window.addEventListener('message', e => e.data.type === 'movo:component-init' && render(e.data.data))
+     —— e.data.data 就是 uiBinding 里 ui.data 物化后的对象。
+   - 用户动作：MovoComponent.emit(action, payload) → 宿主向同一会话发 [组件操作] {"componentId","action","data"} 用户消息
+     （宿主对 action/data 序列化 ≤ 8000 字符；不要把大图/大段 HTML 放进 payload）。
+   - 高度由宿主桥处理；不要用 100vh 撑满卡片。
+  本示例 data 形状：{ id, title, summary, items:[{label,value}], note, tone:"ok"|"warn" }；actions：accept / revise。
+-->
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#0f766e; --brand-ink:#115e59; --soft:#ccfbf1; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; color: var(--ink); font: 14px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 6px 20px rgba(15,23,42,.06); }
+  .head { padding: 14px 16px 10px; display: flex; gap: 10px; align-items: flex-start; }
+  .eyebrow { margin: 0 0 2px; color: var(--brand-ink); font-size: 11px; font-weight: 700; letter-spacing: .1em; }
+  h2 { margin: 0; font-size: 16px; line-height: 1.4; word-break: break-word; }
+  .tone { margin-left: auto; flex: none; font-size: 11px; border-radius: 999px; padding: 2px 9px; background: var(--soft); color: var(--brand-ink); border: 1px solid #99f6e4; white-space: nowrap; }
+  .tone.warn { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+  .body { padding: 0 16px 12px; }
+  .summary { margin: 0 0 10px; color: #334155; font-size: 13px; word-break: break-word; }
+  dl { margin: 0; display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 6px 12px; }
+  dt { color: var(--muted); font-size: 12px; }
+  dd { margin: 0; font-size: 13px; font-weight: 600; word-break: break-word; }
+  .note { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: #f8fafc; color: var(--muted); font-size: 12px; }
+  .hint { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+  .hint.bad { color: #b45309; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px 14px; align-items: center; }
+  .btn { border: 1px solid var(--line); border-radius: 9px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; color: #334155; background: #fff; cursor: pointer; }
+  .btn:hover { border-color: #5eead4; color: var(--brand-ink); background: #f0fdfa; }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn.primary:hover { background: var(--brand-ink); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .revise { display: none; padding: 0 16px 14px; }
+  .revise.open { display: block; }
+  textarea { width: 100%; min-height: 56px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; outline: none; }
+  textarea:focus { border-color: #5eead4; box-shadow: 0 0 0 3px rgba(13,148,136,.14); }
+  .spacer { flex: 1 1 auto; }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="head">
+    <div>
+      <p class="eyebrow" id="eyebrow">业务结果 · 示例组件</p>
+      <h2 id="title">等待数据…</h2>
+    </div>
+    <span class="tone" id="tone" style="display:none"></span>
+  </div>
+  <div class="body">
+    <p class="summary" id="summary"></p>
+    <dl id="items"></dl>
+    <p class="note" id="note" style="display:none"></p>
+    <p class="hint" id="hint" role="status" aria-live="polite"></p>
+  </div>
+  <div class="revise" id="revise-panel">
+    <textarea id="revise-input" maxlength="300" placeholder="告诉助手你想怎么调整，例如：把第二条改成…"></textarea>
+    <div class="actions" style="padding:8px 0 0">
+      <span class="spacer"></span>
+      <button class="btn" id="btn-cancel" type="button">取消</button>
+      <button class="btn primary" id="btn-send-revise" type="button">发送修改要求</button>
+    </div>
+  </div>
+  <div class="actions">
+    <span class="spacer"></span>
+    <button class="btn" id="btn-revise" type="button">我要修改</button>
+    <button class="btn primary" id="btn-accept" type="button">确认无误</button>
+  </div>
+</div>
+<script>
+(function () {
+  var COMPONENT_ID = 'quote-result'; // 改成你的 pages[].id（与 uiBindings[].ui.componentId 一致）
+  var state = { data: null, sent: false };
+  function byId(id) { return document.getElementById(id); }
+  function txt(id, value) { var n = byId(id); if (n) n.textContent = value == null ? '' : String(value); }
+
+  // MovoComponent.emit 由宿主注入的桥脚本提供；没有时退回原始 postMessage（同一桥协议）。
+  function emit(action, data) {
+    var payload = data && typeof data === 'object' ? data : {};
+    try {
+      if (window.MovoComponent && typeof window.MovoComponent.emit === 'function') { window.MovoComponent.emit(action, payload); return true; }
+    } catch (e) { /* ignore */ }
+    try { window.parent.postMessage({ type: 'movo:component-action', componentId: COMPONENT_ID, action: action, data: payload }, '*'); return true; } catch (e2) { return false; }
+  }
+  function setHint(text, bad) { var n = byId('hint'); if (n) { n.textContent = text || ''; n.className = 'hint' + (bad ? ' bad' : ''); } }
+  function lock(text) { state.sent = true; ['btn-accept', 'btn-revise', 'btn-send-revise'].forEach(function (id) { var n = byId(id); if (n) n.disabled = true; }); setHint(text, false); }
+
+  function render(data) {
+    data = data && typeof data === 'object' ? data : {};
+    state.data = data; state.sent = false;
+    txt('title', data.title || '处理结果');
+    txt('summary', data.summary || '');
+    var items = byId('items'); if (items) items.textContent = '';
+    (Array.isArray(data.items) ? data.items : []).forEach(function (item) {
+      if (!item || typeof item !== 'object') return;
+      var dt = document.createElement('dt'); dt.textContent = item.label == null ? '' : String(item.label);
+      var dd = document.createElement('dd'); dd.textContent = item.value == null ? '' : String(item.value);
+      if (items) { items.appendChild(dt); items.appendChild(dd); }
+    });
+    var tone = byId('tone');
+    if (tone) {
+      var t = data.tone === 'warn' ? 'warn' : '';
+      if (data.toneText || t) { tone.style.display = ''; tone.className = 'tone ' + t; txt('tone', data.toneText || (t ? '需注意' : '已确认')); } else tone.style.display = 'none';
+    }
+    var note = byId('note');
+    if (note) { if (data.note) { note.style.display = ''; note.textContent = String(data.note); } else note.style.display = 'none'; }
+    ['btn-accept', 'btn-revise', 'btn-send-revise'].forEach(function (id) { var n = byId(id); if (n) n.disabled = false; });
+    var panel = byId('revise-panel'); if (panel) panel.classList.remove('open');
+    setHint(data.id ? '请核对上面的信息；确认无误或告诉我怎么改。' : '还没有可展示的数据。', false);
+  }
+
+  byId('btn-accept').addEventListener('click', function () {
+    if (state.sent) return;
+    var d = state.data || {};
+    if (emit('accept', { id: d.id || '', choice: 'accept', title: d.title || '' })) lock('已确认，结果已发回对话…');
+    else setHint('当前不在对话里，无法发送操作。', true);
+  });
+  byId('btn-revise').addEventListener('click', function () {
+    if (state.sent) return;
+    var panel = byId('revise-panel'); if (panel) panel.classList.toggle('open');
+    var input = byId('revise-input'); if (input && panel && panel.classList.contains('open')) { try { input.focus(); } catch (e) { /* ignore */ } }
+  });
+  byId('btn-cancel').addEventListener('click', function () { var panel = byId('revise-panel'); if (panel) panel.classList.remove('open'); });
+  byId('btn-send-revise').addEventListener('click', function () {
+    if (state.sent) return;
+    var input = byId('revise-input');
+    var instruction = input ? String(input.value || '').trim() : '';
+    if (!instruction) { setHint('请先写一句修改要求。', true); return; }
+    var d = state.data || {};
+    if (emit('revise', { id: d.id || '', instruction: instruction })) lock('已发送修改要求，等待新的结果回到对话…');
+    else setHint('当前不在对话里，无法发送操作。', true);
+  });
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:component-init') render(msg.data && typeof msg.data === 'object' ? msg.data : {});
+  });
+
+  // 可选：无头自测钩子（模板不带测试；需要时保留/改名）。
+  window.__quoteResult = { render: render, emit: emit, state: state };
+  try { window.parent.postMessage({ type: 'movo:component-ready', componentId: COMPONENT_ID }, '*'); } catch (e) { /* ignore */ }
+})();
+</script>
+</body>
+</html>

@@ -71,6 +71,21 @@
 - [ ] 成功后 `dist/setup.json` 含 `ok:true`、`compiledNames`、`tools`、`agent`（`status/publishedVersion/display/uiBindings`）、`checks`、`businessSmoke`
 - [ ] 重复运行结果一致（幂等：工具 PUT、Agent PATCH + 新 publish）
 
+## 6b. 流程 / 组件编排（可选：进度卡、自定义组件）
+
+- [ ] `flows[].steps[]` 的每一步带 `title`（≤100 字符），顺序即门禁顺序：`open_form` →（需要进度时）`job` →（需要结果展示时）`artifact` 或 `custom`
+- [ ] `job` 步骤：业务服务推 `POST /askai-api/api/jobs/{jobId}/progress`（`x-movo-job-token`），最终 100% `status:"done"` 被接受后 job 步骤才 done；之后的 `artifact` / `custom` 指令才过门禁
+- [ ] `artifact` 步骤（可编辑文档）：`uiBindings.ui = {type:"artifact", title:"$.title", data:{html:"$.draftHtml", summary:"$.summary"}}`；修订版带 `artifactId:"$.documentRef"`（业务 JSON 回显上一版 `art_…`）
+- [ ] `custom` 步骤（自定义组件）：`{ "type":"custom", "componentId":"<组件页 id>", "title":"…" }`；`uiBindings.ui = {type:"custom.<name>", componentId:"<组件页 id>", title:"$.title", data:{…}}`（`custom.*` 必须带 `componentId` 且发布时指向 `kind:"component"` 的 page）
+- [ ] 组件页：`pages[]` 里 `{id, kind:"component", title:"…", html:"<自包含 HTML>", display:"inline"}`（无 schema / ttlSeconds 要求；html ≤ 250,000 字符）
+- [ ] 组件 HTML：自包含无外链（无 `http(s)://` 资源、`<script src>`、`<link>`、`@import`）；无 `localStorage/sessionStorage/fetch`；不校验 `event.origin`；不写 `__movo_ui`；不用 `100vh`
+- [ ] 组件桥：加载后 `postMessage({type:'movo:component-ready', componentId})`；监听 `movo:component-init` → 用 `e.data.data` 渲染；用户动作 `MovoComponent.emit(action, payload)`（或退回 `movo:component-action` postMessage）；payload 序列化 ≤ 8000 字符、不含大图/大段 HTML
+- [ ] 动作闭环写进 `instructions`：收到 `[组件操作] {"componentId","action","data"}` 后按 action 调用对应工具（如 `regenerate` → 再调生成工具；`modify` → 调修订工具传 `instruction`）
+- [ ] 组件健壮性：空数据/字段缺失/非 `data:` 图片 URL 有占位与禁用态；发送后按钮禁用防重复；下次 init 恢复
+- [ ] 组件自检：无头（DOM shim / headless）验证 ready、init 渲染、每个按钮 emit 的 action/payload、兜底；真实 E2E 点按钮断言 `[组件操作]` 回到会话并由模型出新结果
+- [ ] 步骤徽标：指令命中 flow 时公开 `payload.ui.run = {runId, flowId, flowTitle, stepIndex, stepCount, stepTitle}`（由平台附加，无需业务配置）；`GET /api/runs?sessionId=` 的 `steps[].title` 可见
+- [ ] 同一会话复用：完成一个 flow 后再次触发 `job`/`custom`（如「再来一张」）要复用已完成的 run 并继续放行 —— instructions 教模型沿用同一份字段/工单号
+
 ## 7. E2E 与验收证据
 
 - [ ] `node --check` 所有脚本；`node selftest.mjs` 离线全绿（配置、绑定求值、表单无头、mock 端到端、模板清单）

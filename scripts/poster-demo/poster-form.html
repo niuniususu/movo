@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>确认海报信息</title>
+<!--
+  交互页表单（drawer 抽屉形态；业务 Agent pages[].kind = "form", display = "drawer"）。
+  数据流：poster_prepare → uiBindings open_form → 宿主下发 movo:form-init {data:{parsed, templates}}
+         → 用户核对/选择模板 → 点击确认 → movo:form-submit {pageId:'poster-form', action:'confirm_poster', values}
+         → 作为 [交互页提交] 消息回到对话 → 模型调用 poster_generate。
+  页面没有 file 字段；方案文档由用户在对话输入框上传并由平台解析（附件解析卡）。
+-->
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#3b82f6; --brand-ink:#1d4ed8; --bg:#f8fafc; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: var(--ink); font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 22px 24px 96px; }
+  .hero { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .hero h1 { margin: 0 0 4px; font-size: 20px; line-height: 1.3; }
+  .hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .mock { margin-left: auto; flex: none; font-size: 12px; color: #92400e; background: #fef3c7; border: 1px solid #fde68a; border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+  h2 { font-size: 14px; margin: 22px 0 10px; display: flex; align-items: center; gap: 8px; }
+  h2 .no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: #dbeafe; color: var(--brand-ink); font-size: 12px; font-weight: 700; }
+  h2 .tip { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  label { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .req { color: #dc2626; margin-left: 2px; }
+  input, textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); background: #fff; outline: none; transition: border-color .15s, box-shadow .15s; }
+  textarea { resize: vertical; min-height: 64px; }
+  input:focus, textarea:focus { border-color: #93c5fd; box-shadow: 0 0 0 3px rgba(59,130,246,.15); }
+  .templates { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+  .tpl { position: relative; display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; background: #fff; transition: border-color .15s, box-shadow .15s, background .15s; }
+  .tpl:hover { border-color: #bfdbfe; background: #f8fbff; }
+  .tpl input { position: absolute; opacity: 0; pointer-events: none; }
+  .tpl .swatch { flex: none; width: 34px; height: 46px; border-radius: 6px; margin-top: 2px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+  .tpl .swatch.aurora { background: linear-gradient(160deg, #0ea5e9 0%, #4f46e5 48%, #1e1b4b 100%); }
+  .tpl .swatch.editorial { background: repeating-linear-gradient(135deg, #f5f0e6 0 6px, #ece5d8 6px 12px); border: 1px solid #ddd3c0; }
+  .tpl .swatch.festival { background: linear-gradient(160deg, #fb923c 0%, #fbbf24 60%, #fde68a 100%); }
+  .tpl .t-name { font-weight: 700; font-size: 14px; }
+  .tpl .t-mood { color: var(--muted); font-size: 12px; margin-top: 1px; }
+  .tpl .t-desc { color: #475569; font-size: 12px; margin-top: 4px; }
+  .tpl .rec { display: inline-block; margin-top: 6px; font-size: 11px; color: #1d4ed8; background: #eff6ff; border-radius: 4px; padding: 1px 6px; }
+  .tpl.selected { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(59,130,246,.16); background: #f8fbff; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-top: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .bar .hint { color: var(--muted); font-size: 12px; }
+  .bar .hint.bad { color: #b45309; }
+  button.primary { border: 0; border-radius: 10px; padding: 10px 22px; font: inherit; font-weight: 700; color: #fff; background: var(--brand); cursor: pointer; box-shadow: 0 2px 8px rgba(59,130,246,.35); }
+  button.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  button.primary:not(:disabled):hover { background: var(--brand-ink); }
+  .foot { margin-top: 20px; padding: 10px 12px; border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .templates { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <h1>确认海报信息</h1>
+      <p id="subtitle">解析已完成，请核对下面的字段并选择一个模板。</p>
+    </div>
+    <span class="mock">MOCK 出图</span>
+  </div>
+
+  <h2><span class="no">1</span>海报信息<span class="tip">带 <span class="req">*</span> 为必填</span></h2>
+  <div class="grid">
+    <div class="field full">
+      <label for="f-eventName">活动名称<span class="req">*</span></label>
+      <input id="f-eventName" data-bind="eventName" type="text" placeholder="例如：星河笔记·秋季新品发布会" />
+    </div>
+    <div class="field">
+      <label for="f-date">活动时间</label>
+      <input id="f-date" data-bind="date" type="text" placeholder="例如：2026-10-18 14:00" />
+    </div>
+    <div class="field">
+      <label for="f-venue">活动地点</label>
+      <input id="f-venue" data-bind="venue" type="text" placeholder="例如：上海·西岸艺术中心 B1 厅" />
+    </div>
+    <div class="field">
+      <label for="f-size">海报尺寸</label>
+      <input id="f-size" data-bind="size" type="text" placeholder="例如：1080×1440 px（3:4 竖版）" />
+    </div>
+    <div class="field">
+      <label for="f-tone">风格基调</label>
+      <input id="f-tone" data-bind="tone" type="text" placeholder="例如：科技蓝 × 暖橙点缀" />
+    </div>
+    <div class="field full">
+      <label for="f-highlights">亮点（每行一条，最多 4 条）</label>
+      <textarea id="f-highlights" data-bind="highlights" placeholder="每行一条亮点，例如：AI 笔记 2.0 首发"></textarea>
+    </div>
+  </div>
+
+  <h2><span class="no">2</span>选择模板<span class="tip">点选一张卡片</span></h2>
+  <div class="templates" id="templates" role="radiogroup" aria-label="海报模板"></div>
+
+  <div class="foot">点击「确认并生成海报」后，你的选择会作为一条 [交互页提交] 消息回到对话：海报设计师会调用生成接口，进度实时显示在对话里的进度卡上；生成完成后会出现海报结果卡片，可下载、再来一张或继续修改。</div>
+</div>
+
+<div class="bar">
+  <span class="hint" id="hint" role="status" aria-live="polite">请填写活动名称并选择一个模板</span>
+  <button class="primary" id="submit" type="button" disabled>确认并生成海报</button>
+</div>
+
+<script>
+(function () {
+  var PAGE_ID = 'poster-form';
+  var LABELS = { eventName: '活动名称', date: '活动时间', venue: '活动地点', size: '海报尺寸', tone: '风格基调', highlights: '亮点', templateId: '模板' };
+  var FALLBACK_TEMPLATES = [
+    { id: 'tpl-aurora', name: '星云极光', mood: '科技 · 发布会', description: '深蓝紫渐变 + 光晕，适合新品发布与科技活动', recommended: true },
+    { id: 'tpl-editorial', name: '白纸编辑', mood: '极简 · 品牌', description: '米白纸感 + 大字号标题，信息清晰克制', recommended: false },
+    { id: 'tpl-festival', name: '暖阳市集', mood: '活泼 · 市集', description: '橙黄暖色 + 圆形装饰，适合市集与快闪活动', recommended: false }
+  ];
+  var submitted = false;
+
+  function el(sel) { return document.querySelector(sel); }
+  function byId(id) { return document.getElementById(id); }
+  function valueOf(id) { var n = byId(id); return n ? String(n.value == null ? '' : n.value).trim() : ''; }
+  function checkedTemplate() {
+    var nodes = document.querySelectorAll('input[name="template"]');
+    for (var i = 0; i < nodes.length; i += 1) if (nodes[i].checked) return String(nodes[i].value || '');
+    return '';
+  }
+
+  function collect() {
+    var lines = valueOf('f-highlights').split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+    return {
+      eventName: valueOf('f-eventName'),
+      date: valueOf('f-date'),
+      venue: valueOf('f-venue'),
+      size: valueOf('f-size'),
+      tone: valueOf('f-tone'),
+      highlights: lines.slice(0, 4),
+      templateId: checkedTemplate()
+    };
+  }
+
+  function problemOf(v) {
+    v = v || {};
+    if (!v.eventName) return '请填写活动名称';
+    if (!v.templateId) return '请选择一个模板';
+    return '';
+  }
+
+  function refresh() {
+    var v = collect();
+    var problem = problemOf(v);
+    var hint = byId('hint');
+    var submit = byId('submit');
+    var cards = document.querySelectorAll('.tpl');
+    for (var i = 0; i < cards.length; i += 1) {
+      var input = cards[i].querySelector('input');
+      cards[i].classList.toggle('selected', Boolean(input && input.checked));
+    }
+    if (submitted) {
+      if (submit) submit.disabled = true;
+      if (hint) { hint.textContent = '已提交，正在把选择发回对话…'; hint.className = 'hint'; }
+      return;
+    }
+    if (submit) submit.disabled = Boolean(problem);
+    if (hint) {
+      hint.textContent = problem || '已选好模板，确认后开始生成海报';
+      hint.className = problem ? 'hint bad' : 'hint';
+    }
+  }
+
+  function swatchClass(id) {
+    var value = String(id || '');
+    if (value.indexOf('editorial') >= 0) return 'editorial';
+    if (value.indexOf('festival') >= 0) return 'festival';
+    return 'aurora';
+  }
+
+  function renderTemplates(list, wantedId) {
+    var box = byId('templates');
+    if (!box) return;
+    box.innerHTML = '';
+    var chosen = '';
+    list.forEach(function (t) {
+      var card = document.createElement('label');
+      card.className = 'tpl';
+      card.setAttribute('data-template', String(t.id || ''));
+      var input = document.createElement('input');
+      input.type = 'radio'; input.name = 'template'; input.value = String(t.id || '');
+      if (!chosen && wantedId && wantedId === t.id) { input.checked = true; chosen = t.id; }
+      if (!chosen && !wantedId && t.recommended) { input.checked = true; chosen = t.id; }
+      if (!input.checked) input.checked = false;
+      var swatch = document.createElement('span');
+      swatch.className = 'swatch ' + swatchClass(t.id);
+      var info = document.createElement('div');
+      function add(cls, text) { var d = document.createElement('div'); d.className = cls; d.textContent = text == null ? '' : String(text); info.appendChild(d); return d; }
+      add('t-name', t.name || '模板');
+      add('t-mood', t.mood || '');
+      add('t-desc', t.description || '');
+      if (t.recommended) { var rec = document.createElement('span'); rec.className = 'rec'; rec.textContent = '推荐'; info.appendChild(rec); }
+      card.appendChild(input); card.appendChild(swatch); card.appendChild(info);
+      box.appendChild(card);
+    });
+  }
+
+  function fill(data) {
+    data = data && typeof data === 'object' ? data : {};
+    var parsed = data.parsed && typeof data.parsed === 'object' ? data.parsed : {};
+    function set(id, value) { var n = byId(id); if (n) n.value = value === undefined || value === null ? '' : String(value); }
+    set('f-eventName', parsed.eventName);
+    set('f-date', parsed.date);
+    set('f-venue', parsed.venue);
+    set('f-size', parsed.size);
+    set('f-tone', parsed.tone);
+    set('f-highlights', Array.isArray(parsed.highlights) ? parsed.highlights.join('\n') : (parsed.highlights || ''));
+    var list = Array.isArray(data.templates) && data.templates.length ? data.templates : FALLBACK_TEMPLATES;
+    renderTemplates(list, parsed.templateId || '');
+    var subtitle = byId('subtitle');
+    if (subtitle && data.source && data.source.fileName) {
+      subtitle.textContent = '已根据《' + String(data.source.fileName) + '》整理下面的海报信息，请核对并选择一个模板。';
+    }
+    refresh();
+  }
+
+  function submit() {
+    if (submitted) return;
+    var values = collect();
+    var problem = problemOf(values);
+    if (problem) { refresh(); return; }
+    submitted = true;
+    refresh();
+    window.parent.postMessage({ type: 'movo:form-submit', pageId: PAGE_ID, action: 'confirm_poster', values: values, labels: LABELS }, '*');
+  }
+
+  document.addEventListener('change', function (ev) {
+    if (ev && ev.target && ev.target.name === 'template') refresh();
+  });
+  document.addEventListener('input', function () { refresh(); });
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:form-init') {
+      submitted = false;
+      fill(msg.data || {});
+    }
+  });
+  var submitNode = byId('submit');
+  if (submitNode && submitNode.addEventListener) submitNode.addEventListener('click', submit);
+
+  // 无头自测钩子（selftest.mjs 用最小 DOM shim 驱动）。
+  window.__posterForm = { collect: collect, problemOf: problemOf, fill: fill, refresh: refresh, submit: submit, get submitted() { return submitted; }, LABELS: LABELS };
+
+  renderTemplates(FALLBACK_TEMPLATES, '');
+  refresh();
+  window.parent.postMessage({ type: 'movo:form-ready', pageId: PAGE_ID }, '*');
+})();
+</script>
+</body>
+</html>

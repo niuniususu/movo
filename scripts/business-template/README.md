@@ -17,7 +17,14 @@
 | [reference/instructions.md](reference/instructions.md) | Agent instructions 骨架：固定顺序、门禁提示、`{{..._TOOL}}` 占位符 |
 | [reference/setup.mjs](reference/setup.mjs) | setup 骨架：建/更新 external HTTP 工具 → 算编译名 → 建/发布 Agent → 读回校验 → 公共接口探测 → 业务冒烟 |
 | [reference/e2e-skeleton.mjs](reference/e2e-skeleton.mjs) | E2E 骨架：可跑的 API 冒烟 + 浏览器级 E2E 步骤注释 |
-| [selftest.mjs](selftest.mjs) | 模板自身离线自检（文件、语法、helper 契约、骨架可跑） |
+| [selftest.mjs](selftest.mjs) | 模板自身离线自检（文件、语法、helper 契约、骨架可跑、编排文档与示例组件齐全） |
+| [examples/result-card.component.html](examples/result-card.component.html) | 可直接复制的**自定义组件**示例（接收 `movo:component-init` 数据、`MovoComponent.emit` 发动作、自包含无外链） |
+| [examples/ai-generate-component-prompt.md](examples/ai-generate-component-prompt.md) | 「让 AI 生成组件」的提示模板 + 审核清单 + 业务侧接线片段 |
+
+两个完整走通的实例（都只用 external HTTP 工具 + 本模板的配置方式，不写 DSH 插件）：
+
+- [`../complaint-demo/`](../complaint-demo/README.md)：`open_form`（内联表单 + 真实上传 `file`）→ `job`（进度推送）→ `artifact`（可编辑回复 + 批注修订）。
+- [`../poster-demo/`](../poster-demo/README.md)：用户在对话输入框上传方案文档（平台解析卡）→ `open_form`（抽屉确认表单，无 file）→ `job`（进度卡）→ `custom.posterResult`（自定义结果组件：图 + 下载 / 再来一张 / 我要修改），并有对话改稿与问答分支。
 
 运行模板自检（离线，不需要 Docker / 模型；其中的 `node --check` 语法检查由 `selftest.mjs` 对每个参考脚本执行）：
 
@@ -175,8 +182,127 @@ window.MovoForm.onChange('vouchers', fn) // 上传状态变化时回调；也可
 | 业务接口「被要求」返回 UI | 不需要也不应该。业务接口只返回业务 JSON，`uiBindings` 负责 UI |
 | 改完 Agent 草稿没生效 | 只 `PATCH` 了草稿、没 `publish`；或发布后再改草稿（旧快照保持冻结）。重新 `publish` 出新版本 |
 
-## 5. 边界
+## 5. 流程 / 组件 / 工具怎么编排
+
+一个业务 = **工具**（external HTTP，业务能力）+ **uiBindings**（工具结果 JSON → 哪种 UI 指令）+ **pages**（指令用到的表单 / 组件 HTML）+ **flows**（步骤顺序、硬门禁、步骤徽标）+ **instructions**（模型何时调哪个工具、怎么处理组件动作）。
+
+### 5.1 三种东西的分工
+
+| 你定义的东西 | 位置 | 作用 |
+|---|---|---|
+| external HTTP 工具 | admin `/api/tools`（setup 脚本写） | 给模型调用的业务能力；返回业务 JSON（无 `__movo_ui`） |
+| `uiBindings[]` | Agent 版本配置（发布冻结） | 成功工具结果 + `when` 为真 → 物化出一条 movo.ui 指令（`open_form` / `job` / `artifact` / `custom.<name>`） |
+| `pages[]` | Agent 版本配置 | 指令指向的界面：`kind:"form"` 交互表单（inline/drawer）或 `kind:"component"` 自定义 HTML 组件（inline） |
+| `flows[]` | Agent 版本配置 | 一串步骤与标题；既是硬门禁（前置步骤没 done 就抑制该指令），也是步骤徽标与 `movo_runs` 台账的来源 |
+
+**编排一个业务的思路**：先写 `instructions` 里希望模型走的顺序（例如「先确认信息 → 再生成 → 最后出结果」）→ 每一步选一种内置组件或自定义组件 → 决定哪个工具的结果映射成哪种指令（`uiBindings`）→ 把这几步写成 `flows[].steps[]`（顺序 = 门禁顺序，带 `title`）→ 组件上的动作由 instructions 规定模型收到 `[组件操作]` 后调用哪个工具，从而形成闭环。
+
+### 5.2 内置组件清单（优先复用）
+
+| 界面 | 触发方式（指令） | 配置 / 数据 | 说明 |
+|---|---|---|---|
+| **附件解析卡** | 平台自动：用户在对话输入框上传文档（docx/pdf/txt/md/html/…）后由解析层给出 | 不需要业务配置 | 显示文件名、解析状态（解析中/已解析 N 页 N 字/失败/不支持）与可展开的 markdown 预览；同时把解析摘要注入回合提示词供模型读取，**不写入用户消息正文**。业务不要自己再做「上传解析」表单 |
+| **交互表单**（inline / drawer） | `{"type":"open_form","pageId":"<pageId>","title":"…","data":{…}}`（`data` 可整值引用 `$.formData` 做预填） | `pages[]`：`kind:"form"`（缺省），`display:"inline"` 或 `"drawer"`，`schema.fields[]`，可选 `ttlSeconds` | 用户提交 → `[交互页提交] {interactionId,pageId,action,values,labels,…}` 作为用户消息回到同一会话；`schema` 做提交校验；`file` 字段走 `MovoForm` 上传 helper |
+| **Job 进度卡** | `{"type":"job","jobId":"$.ticketId","pushToken":"$.callbackToken","title":"…"}` | 业务服务主动推 `POST /askai-api/api/jobs/{jobId}/progress`（`x-movo-job-token`） | 0→100 原地更新（SSE）；`done` 后该 flow 步骤才 `done`；`pushToken` 不会出现在公开 `payload.ui` |
+| **Artifact 可编辑卡** | `{"type":"artifact","title":"$.title","data":{"html":"$.draftHtml","summary":"$.summary"}}`（修订加 `"artifactId":"$.documentRef"`） | 业务返回完整静态 HTML（自包含、无脚本） | 对话内卡片 + 右侧栏查看/编辑正文/批注提交给 AI 修订/版本历史；支持 `[路书批注]` 修订闭环 |
+| **A2UI 展示卡** | 现有 A2UI 指令 / 展示能力（沿用平台既有协议） | 既有 A2UI 数据 | 结构化展示类内容，非本模板重点，按现有文档使用 |
+| **自定义 HTML 组件** | `{"type":"custom.<name>","componentId":"<pageId>","title":"…","data":{…}}` | `pages[]`：`kind:"component"`，`html` 自包含（≤250,000 字符），`display` 缺省 `inline` | 内联卡片（opaque 沙箱 iframe）；展示图片/图表/结果，按钮经 `MovoComponent.emit(action, data)` 把 `[组件操作]` 发回会话；**契约见 §6** |
+
+什么时候用自定义组件：内置四件套（表单 / Job / Artifact / 解析卡）表达不了的结果展示（如图片结果 + 多个动作按钮、仪表盘式摘要）。能用内置的就别写组件。
+
+### 5.3 flows：门禁 + 步骤徽标
+
+```jsonc
+"flows": [{
+  "id": "poster",
+  "title": "AI 海报生成",
+  "steps": [
+    { "type": "open_form", "pageId": "poster-form", "title": "确认海报信息" },
+    { "type": "job", "title": "生成海报" },
+    { "type": "custom", "componentId": "poster-result", "title": "生成结果" }
+  ]
+}]
+```
+
+- 步骤类型：`open_form`（按 `pageId` 匹配指令）、`job`、`artifact`、`custom`（按 `componentId` 匹配 `custom.*` 指令的 `componentId`；admin 也接受 `pageId` 别名，推荐写 `componentId`）。
+- `title`（可选，≤100 字符）用于前端步骤徽标与 `movo_runs` 的 `steps[].title`；不写时前端用步骤类型/id 兜底。
+- **门禁**：某条 UI 指令命中 flow 的某一步时，只有它之前的所有步骤都 `done`（或 `"optional": true` 且未开始）才放行；否则**抑制该指令**（不建交互 / 不注册 job / 不建产出物 / 不出组件，`payload.ui` 不出现），工具调用本身仍成功，模型只拿到业务 JSON，服务端记 warning。`open_form` 步骤在交互 `submitted` 后 done；`job` 在 job `done` 后 done；`artifact` / `custom` 在该指令成功处理（handler 返回公开指令）后 done；全部满足 → run `completed`。
+- 步数统计：`open_form / job / artifact / custom` 之外的类型不参与。没有 `flows` 的 Agent 不建 run、不门禁、行为不变。
+- **复用语义**：同一会话里同一 flow 完成后再发新的 `open_form`/`job`/`custom` 指令会复用这个（已完成的）run 并继续放行（例如「再来一张」：`poster_generate` → `poster_edit`）；所以 instructions 要教模型在同一会话里继续用同一份字段/工单号。`movo_runs` 只落库 + API（`GET /api/runs?sessionId=…`、`GET /api/runs/{runId}`），不提供独立流程页或回退 UI。
+- **步骤徽标**：指令命中 flow 时，公开 `payload.ui` 附带标量元数据
+
+```jsonc
+run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepIndex: 1, stepCount: 3, stepTitle: "生成海报" }
+```
+
+  `stepIndex` 是 0 基序号；前端在交互卡、Job 卡、Artifact 卡、自定义组件卡上显示 `第 {stepIndex+1}/{stepCount} 步 · {stepTitle||flowTitle}`。无 run 的指令不带 `run`，不显示徽标。`GET /api/runs?sessionId=` 返回的 `steps[]` 也带 `title`。
+
+### 5.4 uiBindings → 指令 → 组件对照
+
+| 工具结果（业务 JSON） | `uiBindings[].ui` 写法 | 物化出的指令 | 前端组件 | 用户动作怎么回来 |
+|---|---|---|---|---|
+| `{ok:true, formId, title, formData:{parsed,templates}}` | `{"type":"open_form","pageId":"poster-form","title":"$.title","data":"$.formData"}` | `open_form`（`data` 走 `dataRef`，浏览器按 `interactionId` 取） | 交互表单（`pages` 里 `kind:"form"` 的那一页；`display` 决定 inline/drawer） | `[交互页提交] {...}` 用户消息 |
+| `{ok:true, ticketId, callbackToken, jobTitle}` | `{"type":"job","jobId":"$.ticketId","pushToken":"$.callbackToken","title":"$.jobTitle"}` | `job`（公开视图剥离 pushToken） | Job 进度卡（内置） | 无需动作；业务服务推进度到 `done` |
+| `{ok:true, title, draftHtml, summary}` | `{"type":"artifact","title":"$.title","data":{"html":"$.draftHtml","summary":"$.summary"}}` | `artifact`（HTML 只存服务端） | Artifact 可编辑卡（内置） | 编辑保存新版本 / 批注 → `[路书批注] {...}` |
+| `{ok:true, title, imageUrl, version, …}` | `{"type":"custom.posterResult","componentId":"poster-result","title":"$.title","data":{"imageUrl":"$.imageUrl","version":"$.version","…":"$.…"}}` | `custom.posterResult`（`data` 存为 payload，公开视图给 `dataRef`） | 自定义组件（`pages` 里 `id:"poster-result", kind:"component"`） | 组件 `MovoComponent.emit(action, data)` → `[组件操作] {...}` 用户消息 |
+| 纯查询（如查进度） | 不配绑定 | 无 UI | — | — |
+
+- `type` 必须是字面量；`custom.*` 的 `ui` **必须带 `componentId`** 且发布时指向某个 `kind:"component"` 的 page。
+- 一个工具只能有一条绑定：想让同一工具既出进度卡又出结果卡，就把它拆成两个工具（例：`poster_generate` → job；`poster_edit` → 结果组件 / 修改版）。
+- `when` 为假 / 路径取不到 / 类型不符 → 不产出 UI + warning，工具结果照常回给模型（`ok:false` 的业务失败因此天然不会出组件）。
+- `custom` 指令的 `data` 建议只放组件需要的字段；平台对 `data` 有 256K 字符上限、消息流里不要塞巨型 data URL（示例海报 SVG 约 10KB，安全）。
+
+## 6. 自定义组件契约
+
+`pages[]` 里加一条 `kind:"component"` 的页面，再由 `uiBindings` 产出 `custom.<name>` 指令触发它。组件 HTML 由平台管理员（你的 setup 脚本）配置，与交互页同一信任级；运行在 `sandbox="allow-scripts allow-forms"`、`referrerpolicy="no-referrer"` 的 opaque origin iframe 里。
+
+### 6.1 配置形状
+
+```jsonc
+// pages[]（组件页：title 必填 ≤200，html 必填 ≤250_000 字符，id 唯一；无需 schema / ttlSeconds）
+{ "id": "poster-result", "kind": "component", "title": "海报生成结果", "description": "…", "html": "<!doctype html>…" }
+
+// uiBindings[]（tool 用编译名；custom.* 必须带 componentId 且指向上面的组件页）
+{ "tool": "<编译名>", "when": "$.ok",
+  "ui": { "type": "custom.posterResult", "componentId": "poster-result", "title": "$.title",
+          "data": { "imageUrl": "$.imageUrl", "version": "$.version", "ticketId": "$.ticketId" } } }
+
+// flows[].steps[]（放在需要的前置步骤之后）
+{ "type": "custom", "componentId": "poster-result", "title": "生成结果" }
+```
+
+### 6.2 运行时桥协议（组件 HTML 可见的全局 `MovoComponent` 与消息）
+
+| 方向 | 消息 / API | 说明 |
+|---|---|---|
+| 宿主 → 组件 | `movo:component-init` `{componentId, data}` | `data` 就是 `uiBindings.ui.data` 物化后的原始对象（宿主从 `payload.ui.dataRef` 取回）。组件每次收到 init 都应重新渲染 |
+| 组件 → 宿主 | `movo:component-ready` `{componentId}` | 页面脚本加载后上报一次；宿主随后（或已提前）下发 init |
+| 组件 → 宿主 | `MovoComponent.emit(action, payload)`（桥注入） | 宿主校验消息来源后，把 `[组件操作] {"componentId":"…","action":"…","data":{…}}`（单行 JSON）作为**用户消息**发回当前会话；`action` + `data` 序列化 ≤ 8000 字符，超出宿主拒绝并提示 |
+| 组件 → 宿主（可选） | `movo:component-height` | 高度上报可选手法；不写则由宿主桥自动处理，不要用 `100vh` 撑满 |
+
+**硬性约束**
+
+- **自包含**：单个 HTML 文件，内联 CSS/JS/图片（图片用 `data:` URL）；不得引用外链脚本、样式、字体、图片（无 `http(s)://` 资源、`<script src>`、`<link>`、`@import`、`url(http…)`）。
+- **opaque origin**：无 `localStorage`/`sessionStorage`/cookie、无同源 `fetch`/XHR、不校验 `event.origin`（页面看到的是 `'null'`）；只走 `postMessage` 与 DOM。不要访问 `window.top`/父页面 DOM（跨源会被拒）。
+- **安全写入**：业务流程数据只用 `textContent` / `setAttribute` / `createElement` 写入 DOM，不要把数据拼进 `innerHTML`；图片 `src` 只接受 `data:image/…` 等可信值。HTML 由平台管理员配置，与交互页同信任级。
+- **动作闭环**：每个动作的 `action` 名与 `payload` 字段要和 `instructions` 里约定的处理方式一一对应（例：`regenerate` → 再调生成工具；`modify` → 把 `data.instruction` 传给修订工具）。纯展示动作（如下载 `<a download>`）不必 emit；若沙箱限制下载，保留真实 `href` 让用户可右键保存，并在 README 说明。
+- **健壮**：字段缺失、空数据、非 `data:` 图片 URL 都要有占位与禁用态；动作发出后禁用按钮防重复点击，下次 init 时恢复。
+- **样式**：宽度按消息流内联卡片设计（约 560–720px），≤560px 时自适应换行；系统字体栈；可选 CSS 变量集中配色；总大小建议 ≤ 60KB（硬上限 250,000 字符）。
+- 组件只负责显示与收集动作，不要在组件里做业务判断或直连业务接口。
+
+### 6.3 可复制示例
+
+- 只读示例：[`examples/result-card.component.html`](examples/result-card.component.html)（通用结果卡：标题/摘要/键值列表 + 「确认无误」`emit('accept')` + 「我要修改」`emit('revise',{instruction})`）。
+- 带图片与多动作的实例：[`../poster-demo/poster-result.html`](../poster-demo/poster-result.html)（海报图 + 下载 + 「再来一张」`emit('regenerate',{ticketId,templateId,variant})` + 「我要修改」`emit('modify',{ticketId,instruction})`）。
+- 自检参考：`../poster-demo/selftest.mjs` 用最小 DOM shim 验证 ready / init 渲染 / 各按钮 emit 的 action 与 payload / 无图兜底；发布后由 verifier 在真实 E2E 中点按钮验证 `[组件操作]` 回到会话并由模型调用工具出新结果。
+
+## 7. 让 AI 生成组件
+
+「AI 现场生成组件」是**作者阶段**能力：把 [`examples/ai-generate-component-prompt.md`](examples/ai-generate-component-prompt.md) 里的提示模板连同你的数据形状、动作清单交给 AI，产出一个自包含 HTML；你审核、改写进 `pages[]`、配好 `uiBindings` 与 `instructions`，再 `publish`（版本冻结）。运行时不自动发布组件。提示模板已包含：运行环境与硬性约束（自包含 / opaque / 安全写入 / emit 8000 字符上限 / 高度）、init 数据形状、界面与交互、代码要求、输出格式，以及一份「审核清单」和业务侧接线片段。生成后至少过一遍审核清单并用无头测试或真实验收点一遍按钮。
+
+## 8. 边界
 
 - 模板只提供**可复制的参考实现 + 清单**，不做 CLI 生成器、不做 Admin 可视化编辑。
 - 不引入 DSH 插件、不改平台源码 / 部署 / compose；业务侧需要的任何平台能力缺口，回报给项目负责人并记为平台缺口。
 - 真实模型编排仍由 Agent 的 instructions + 工具驱动；`movo_runs` 台账只落库 + API，不提供用户可见的流程 UI。
+- 「AI 生成组件」只发生在作者阶段；运行时不自动生成/发布组件，组件随 Agent 版本冻结。

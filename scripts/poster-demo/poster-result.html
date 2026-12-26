@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>海报生成结果</title>
+<!--
+  自定义 HTML 组件（T-0099 §2.2/§2.3）：业务 Agent pages[].kind = "component"，内联渲染在对话消息流里。
+  契约要点（组件作者须知）：
+   1. 自包含单文件 HTML：不引用外链脚本/样式/字体/图片；不使用 localStorage/sessionStorage、不做同源 fetch；
+      不做 event.origin 校验（组件运行在 opaque origin 的沙箱 iframe 里）。
+   2. 启动后向宿主上报就绪：window.parent.postMessage({type:'movo:component-ready', componentId:'poster-result'}, '*')。
+   3. 监听宿主下发的数据：window.addEventListener('message', e => e.data.type === 'movo:component-init' → e.data.data 即指令 data)。
+   4. 用户动作：MovoComponent.emit(action, payload) → 宿主向同一会话发用户消息
+      [组件操作] {"componentId":"poster-result","action":"…","data":{…}}；宿主限制序列化 ≤ 8000 字符。
+      emit 返回 Promise<{ok:boolean,error?,message?}>（被宿主拒绝/超时时 ok=false，组件据此恢复按钮并提示）。
+      这里用 action：regenerate（再来一张）/ modify（我要修改，data 带 instruction）。下载是纯前端 <a download>，不发消息。
+   5. 高度自适应由宿主桥处理（可选上报）；组件只需正常排版、不要用 100vh 撑满。
+-->
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#2563eb; --brand-ink:#1d4ed8; --soft:#eff6ff; --paper:#ffffff; --bg:#f8fafc; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 6px 20px rgba(15,23,42,.06); }
+  .head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px 10px; }
+  .eyebrow { margin: 0 0 2px; color: var(--brand); font-size: 11px; font-weight: 700; letter-spacing: .1em; }
+  h2 { margin: 0; font-size: 16px; line-height: 1.4; word-break: break-word; }
+  .chips { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; flex: none; max-width: 55%; }
+  .chip { font-size: 11px; color: #1e40af; background: var(--soft); border: 1px solid #bfdbfe; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+  .chip.gray { color: var(--muted); background: var(--bg); border-color: var(--line); }
+  .stage { padding: 0 16px; }
+  .frame { background: #0b1220; border-radius: 12px; padding: 10px; display: flex; justify-content: center; }
+  .frame img { display: block; width: auto; max-width: 100%; max-height: 520px; height: auto; border-radius: 8px; background: #fff; }
+  .placeholder { min-height: 180px; display: flex; align-items: center; justify-content: center; color: #cbd5e1; font-size: 13px; text-align: center; padding: 20px; }
+  .meta { padding: 12px 16px 0; }
+  .summary { margin: 0; color: #334155; font-size: 13px; word-break: break-word; }
+  .hint { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+  .hint.bad { color: #b45309; }
+  .hint.ok { color: #047857; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px 14px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; color: #334155; background: #fff; cursor: pointer; text-decoration: none; transition: border-color .15s, background .15s, color .15s; }
+  .btn:hover { border-color: #93c5fd; background: #f8fbff; color: var(--brand-ink); }
+  .btn.primary { border-color: var(--brand); background: var(--brand); color: #fff; }
+  .btn.primary:hover { background: var(--brand-ink); color: #fff; }
+  .btn.ghost { border-style: dashed; }
+  .btn[disabled], .btn.disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
+  .spacer { flex: 1 1 auto; }
+  .modify { margin: 0 16px 14px; padding: 12px; border: 1px solid #bfdbfe; background: #f8fbff; border-radius: 10px; display: none; }
+  .modify.open { display: block; }
+  .modify label { display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+  .modify textarea { width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); background: #fff; outline: none; }
+  .modify textarea:focus { border-color: #60a5fa; box-shadow: 0 0 0 3px rgba(37,99,235,.14); }
+  .modify .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .modify .tip { color: var(--muted); font-size: 12px; }
+  .footnote { padding: 0 16px 12px; color: #94a3b8; font-size: 11px; }
+  @media (max-width: 560px) { .chips { max-width: 100%; margin-left: 0; } .head { flex-wrap: wrap; } .frame img { max-height: 420px; } }
+</style>
+</head>
+<body>
+<div class="card" id="card" data-component="poster-result">
+  <div class="head">
+    <div>
+      <p class="eyebrow">海报生成结果 · MOCK 预览</p>
+      <h2 id="poster-title">海报生成结果</h2>
+    </div>
+    <div class="chips" id="chips" aria-label="版本信息"></div>
+  </div>
+
+  <div class="stage">
+    <div class="frame">
+      <img id="poster-image" alt="生成的海报" style="display:none" />
+      <div class="placeholder" id="poster-placeholder">等待海报数据…</div>
+    </div>
+  </div>
+
+  <div class="meta">
+    <p class="summary" id="poster-summary"></p>
+    <p class="hint" id="poster-hint" role="status" aria-live="polite"></p>
+  </div>
+
+  <div class="actions">
+    <a class="btn ghost disabled" id="btn-download" download="poster.svg" href="#" role="button" aria-disabled="true">下载 SVG</a>
+    <span class="spacer"></span>
+    <button class="btn" id="btn-regenerate" type="button">再来一张</button>
+    <button class="btn primary" id="btn-modify" type="button">我要修改</button>
+  </div>
+
+  <div class="modify" id="modify-panel">
+    <label for="modify-input">告诉海报设计师你想怎么改</label>
+    <textarea id="modify-input" maxlength="300" placeholder="例如：标题改短一点、换成白纸编辑模板、把活动地点改成上海·西岸艺术中心 B2 厅…"></textarea>
+    <div class="row">
+      <span class="tip" id="modify-tip">修改要求会作为一条 [组件操作] 消息发给海报设计师，生成新版本。</span>
+      <span class="spacer"></span>
+      <button class="btn" id="btn-modify-cancel" type="button">取消</button>
+      <button class="btn primary" id="btn-modify-send" type="button">发送修改要求</button>
+    </div>
+  </div>
+
+  <div class="footnote">这是 mock 业务服务生成的 SVG 示例预览，不是真实出图服务；下方按钮的操作记录会发回当前对话。</div>
+</div>
+
+<script>
+(function () {
+  var COMPONENT_ID = 'poster-result';
+  var state = { data: null, sent: false };
+
+  function byId(id) { return document.getElementById(id); }
+  function txt(id, value) { var n = byId(id); if (n) n.textContent = value == null ? '' : String(value); }
+
+  // 向宿主发组件动作：[组件操作] {componentId, action, data}；优先用桥注入的 MovoComponent.emit，兼容直接 postMessage。
+  // 返回值：MovoComponent.emit 的 Promise（宿主会回 ok/error/message）或 true（原始 postMessage 回退）/ false（无法发送）。
+  function emit(action, data) {
+    var payload = data && typeof data === 'object' ? data : {};
+    try {
+      if (window.MovoComponent && typeof window.MovoComponent.emit === 'function') {
+        var result = window.MovoComponent.emit(action, payload);
+        return result && typeof result.then === 'function' ? result : true;
+      }
+    } catch (e) { /* fall through to raw bridge message */ }
+    try {
+      window.parent.postMessage({ type: 'movo:component-action', componentId: COMPONENT_ID, action: action, data: payload }, '*');
+      return true;
+    } catch (e2) { return false; }
+  }
+
+  function setHint(message, tone) {
+    var n = byId('poster-hint');
+    if (!n) return;
+    n.textContent = message || '';
+    n.className = 'hint' + (tone ? ' ' + tone : '');
+  }
+
+  function lockActions(reason) {
+    state.sent = true;
+    var regen = byId('btn-regenerate');
+    var modify = byId('btn-modify');
+    if (regen) regen.disabled = true;
+    if (modify) modify.disabled = true;
+    setHint(reason || '已发送，等待新的结果回到对话…', '');
+  }
+
+  function unlockActions() {
+    state.sent = false;
+    var regen = byId('btn-regenerate');
+    var modify = byId('btn-modify');
+    if (regen) regen.disabled = false;
+    if (modify) modify.disabled = false;
+  }
+
+  // 发送动作并统一处理三种结果：桥返回 Promise（成功/被拒/超时）、原始 postMessage 回退（true）、无法发送（false）。
+  function send(action, payload, sentText, failurePrefix) {
+    var result = emit(action, payload);
+    if (result === false) { setHint('当前不在对话里，无法发送操作。请在对话中打开这张卡片。', 'bad'); return; }
+    if (result !== true && result && typeof result.then === 'function') {
+      lockActions('正在发送…');
+      result.then(function (res) {
+        if (res && res.ok === false) {
+          unlockActions();
+          setHint((failurePrefix || '发送失败') + '：' + (res.message || res.error || '宿主未接受'), 'bad');
+        } else {
+          lockActions(sentText);
+        }
+      }, function () {
+        unlockActions();
+        setHint((failurePrefix || '发送失败') + '：宿主未响应，请重试。', 'bad');
+      });
+      return;
+    }
+    lockActions(sentText);
+  }
+
+  function addChip(text, gray) {
+    var chips = byId('chips');
+    if (!chips) return;
+    var span = document.createElement('span');
+    span.className = 'chip' + (gray ? ' gray' : '');
+    span.textContent = text;
+    chips.appendChild(span);
+  }
+
+  function render(data) {
+    data = data && typeof data === 'object' ? data : {};
+    state.data = data;
+    state.sent = false;
+    var image = byId('poster-image');
+    var placeholder = byId('poster-placeholder');
+    var download = byId('btn-download');
+    var name = data.eventName || data.title || '海报生成结果';
+    txt('poster-title', name);
+    txt('poster-summary', data.summary || '');
+    var chips = byId('chips');
+    if (chips) chips.textContent = '';
+    if (data.templateName) addChip(data.templateName, false);
+    if (data.version) addChip('第 ' + data.version + ' 版', false);
+    else addChip('待生成', true);
+    if (data.variant && Number(data.variant) > 1) addChip('第 ' + data.variant + ' 张', true);
+
+    var url = typeof data.imageUrl === 'string' && data.imageUrl.indexOf('data:image/') === 0 ? data.imageUrl : '';
+    if (url && image) {
+      image.src = url;
+      image.style.display = 'block';
+      image.alt = (name || '海报') + (data.version ? '（第 ' + data.version + ' 版）' : '');
+      if (placeholder) placeholder.style.display = 'none';
+    } else if (placeholder) {
+      placeholder.style.display = 'flex';
+      placeholder.textContent = data.imageUrl ? '图片数据格式不可用' : '还没有可展示的海报图';
+      image.style.display = 'none';
+    }
+
+    if (download) {
+      if (url) {
+        download.href = url;
+        download.setAttribute('download', String(data.fileName || 'poster.svg'));
+        download.classList.remove('disabled');
+        download.setAttribute('aria-disabled', 'false');
+      } else {
+        download.href = '#';
+        download.classList.add('disabled');
+        download.setAttribute('aria-disabled', 'true');
+      }
+    }
+    var regen = byId('btn-regenerate');
+    var modify = byId('btn-modify');
+    if (regen) regen.disabled = false;
+    if (modify) modify.disabled = false;
+    var panel = byId('modify-panel');
+    if (panel) panel.classList.remove('open');
+    if (data.version && data.version > 1) setHint('已更新为第 ' + data.version + ' 版；可继续修改或再来一张。', 'ok');
+    else setHint('海报已生成：可以直接下载、再来一张，或告诉设计师怎么改。', '');
+  }
+
+  byId('btn-regenerate').addEventListener('click', function () {
+    if (state.sent) return;
+    var d = state.data || {};
+    var nextVariant = (Number(d.variant) || 1) + 1;
+    send('regenerate', {
+      ticketId: d.ticketId || '',
+      templateId: d.templateId || '',
+      variant: nextVariant,
+      version: Number(d.version) || 1
+    }, '已发送「再来一张」，新的海报生成后会出现在对话里…', '「再来一张」发送失败');
+  });
+
+  byId('btn-modify').addEventListener('click', function () {
+    if (state.sent) return;
+    var panel = byId('modify-panel');
+    if (panel) panel.classList.toggle('open');
+    var input = byId('modify-input');
+    if (input && panel && panel.classList.contains('open')) { try { input.focus(); } catch (e) { /* ignore */ } }
+  });
+  byId('btn-modify-cancel').addEventListener('click', function () {
+    var panel = byId('modify-panel');
+    if (panel) panel.classList.remove('open');
+  });
+  byId('btn-modify-send').addEventListener('click', function () {
+    if (state.sent) return;
+    var input = byId('modify-input');
+    var instruction = input ? String(input.value || '').trim() : '';
+    if (!instruction) { txt('modify-tip', '请先写一句修改要求，例如「换成白纸编辑模板」'); return; }
+    var d = state.data || {};
+    send('modify', {
+      ticketId: d.ticketId || '',
+      instruction: instruction,
+      templateId: d.templateId || '',
+      version: Number(d.version) || 1
+    }, '已发送修改要求，新版海报生成后会出现在对话里…', '修改要求发送失败');
+  });
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:component-init') {
+      // 宿主契约：{type:'movo:component-init', componentId, data}；data 即指令 data 对象（payload 原始 data）。
+      render(msg.data && typeof msg.data === 'object' ? msg.data : {});
+    }
+  });
+
+  // 无头自测钩子（selftest.mjs 用最小 DOM shim 驱动）。
+  window.__posterResult = { render: render, emit: emit, state: state };
+
+  try { window.parent.postMessage({ type: 'movo:component-ready', componentId: COMPONENT_ID }, '*'); } catch (e) { /* ignore */ }
+})();
+</script>
+</body>
+</html>
