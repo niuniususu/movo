@@ -9,6 +9,11 @@
 # The ACR `latest` image is newer than the fork base for a few upstream files;
 # copying the whole app/ tree would roll those files back.
 #
+# The context has two sub-directories:
+#   app/    staged delta of services/chat-api/app since the fork base commit
+#   vendor/ offline Python wheels copied from deploy/local-overlay/vendor
+#           (pip itself + redis-py + async-timeout) by build.ps1
+#
 # Build (normally done through build.ps1):
 #   docker build -f deploy/local-overlay/chat-api.Dockerfile ^
 #     --build-arg BASE_IMAGE=registry.cn-beijing.aliyuncs.com/himovo-cn/movo-chat-api:latest ^
@@ -22,12 +27,25 @@ WORKDIR /app
 # Container layout: app package lives at /app/app (WORKDIR /app, PYTHONPATH=/app).
 # COPY merges the staged delta files into the existing package directory.
 COPY app/ /app/app/
+COPY vendor/ /tmp/vendor/
 
 # Persistent Job Hub fan-out (Mongo stays authoritative when Redis is down).
-# The overlay base image only gets app/ copied, so pip install explicitly here.
-# The base image ships python without pip (and without ensurepip's bundled
-# wheels), so bootstrap pip with the official get-pip script first.
-RUN curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py \
-    && python /tmp/get-pip.py --no-cache-dir --quiet \
-    && rm -f /tmp/get-pip.py \
-    && python -m pip install --no-cache-dir --disable-pip-version-check redis==5.0.8
+# The overlay base image only gets app/ copied, so redis-py is installed here.
+# It ships python WITHOUT pip (and ensurepip lacks its bundled wheels), so pip
+# itself is executed straight from the vendored pip wheel (zipapp).
+#
+# t15: the install is fully OFFLINE and reproducible — no get-pip.py download
+# and no PyPI index access during `docker build` (both were flaky: curl exit 18
+# / PyPI timeouts). All artifacts live in deploy/local-overlay/vendor and are
+# pinned by SHA256SUMS (checked below):
+#   pip-24.0-py3-none-any.whl               bootstrap pip (zipapp)
+#   redis-5.0.8-py3-none-any.whl            target dependency
+#   async_timeout-4.0.3-py3-none-any.whl    required by redis-py on Python 3.10
+# The only remaining build-time network access is pulling the BASE_IMAGE itself.
+RUN cd /tmp/vendor && sha256sum -c SHA256SUMS \
+    && python /tmp/vendor/pip-24.0-py3-none-any.whl/pip install \
+        --no-cache-dir --disable-pip-version-check --no-index \
+        --find-links=/tmp/vendor --retries 5 --timeout 60 \
+        redis==5.0.8 \
+    && rm -rf /tmp/vendor \
+    && python -c "import redis; print('redis-py', redis.__version__)"

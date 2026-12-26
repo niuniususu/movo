@@ -217,6 +217,17 @@ function Build-BackendOverlay {
         Write-Host "   + $f"
     }
 
+    # t15: chat-api installs redis-py fully offline from wheels vendored in the
+    # repo (deploy/local-overlay/vendor, pinned by SHA256SUMS). They must be in
+    # the docker build context next to the staged app/ delta.
+    $vendorSrc = Join-Path $PSScriptRoot 'vendor'
+    if ($Name -eq 'chat-api' -and (Test-Path -LiteralPath $vendorSrc)) {
+        $vendorDst = Join-Path $stage 'vendor'
+        Copy-Item -LiteralPath $vendorSrc -Destination $vendorDst -Recurse -Force
+        $vendorCount = @(Get-ChildItem -LiteralPath $vendorDst -File).Count
+        Write-Host "   + deploy/local-overlay/vendor ($vendorCount files, offline wheels)"
+    }
+
     $baseImage = Resolve-BaseImage $latestTag
     $head = (Invoke-Git @('rev-parse', 'HEAD'))[0]
     $manifest = @(
