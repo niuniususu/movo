@@ -43,6 +43,19 @@ FLOW_STEP_TYPES = frozenset({"open_form", "job", "artifact"})
 MAX_CONFIG_BYTES = 2_000_000  # pages + flows total (compact JSON, UTF-8 bytes)
 MAX_SCHEMA_BYTES = 64_000
 
+# Declarative uiBindings (T-0098 §2): tool result JSON -> movo.ui directive.
+# The tool name is the compiled runtime tool name (payload.name), which follows
+# the ToolProfileDefinition name pattern. Bindings are validated at publish time
+# and frozen into the version snapshot; old agents default to [].
+UI_BINDING_TOOL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]{0,127}$")
+UI_DIRECTIVE_TYPE_RE = re.compile(
+    r"^(open_form|job|artifact|custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$"
+)
+MAX_UI_BINDINGS = 50
+MAX_UI_BINDING_CHARS = 64_000
+MAX_UI_PATH_CHARS = 512
+FORBIDDEN_UI_PATH_SEGMENTS = frozenset({"__proto__", "constructor", "prototype"})
+
 
 def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc)
@@ -76,6 +89,8 @@ class BusinessAgentPayload(BaseModel):
     pages: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
     # Declarative capability list: [{id, title, steps:[{type:"open_form",pageId}|{type:"job"}]}].
     flows: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    # Declarative UI mapping: [{tool, when?, ui:{...}}] — business JSON -> movo.ui.
+    uiBindings: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_UI_BINDINGS)
     reasoningLevel: str = Field(default="", max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
@@ -98,6 +113,7 @@ class BusinessAgentPatch(BaseModel):
     entry: dict[str, Any] | None = None
     pages: list[dict[str, Any]] | None = Field(default=None, max_length=20)
     flows: list[dict[str, Any]] | None = Field(default=None, max_length=50)
+    uiBindings: list[dict[str, Any]] | None = Field(default=None, max_length=MAX_UI_BINDINGS)
     reasoningLevel: str | None = Field(default=None, max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
@@ -127,6 +143,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "entry": dict(doc.get("entry") or {}),
         "pages": list(doc.get("pages") or []),
         "flows": list(doc.get("flows") or []),
+        "uiBindings": list(doc.get("ui_bindings") or []),
         "reasoningLevel": doc.get("reasoning_level", ""),
         "status": doc.get("status", "draft"),
         "draftRevision": int(doc.get("draft_revision") or 1),
@@ -162,6 +179,7 @@ def _doc_fields(payload: BusinessAgentPayload) -> dict[str, Any]:
         "entry": dict(payload.entry),
         "pages": [dict(page) for page in payload.pages],
         "flows": [dict(flow) for flow in payload.flows],
+        "ui_bindings": [dict(binding) for binding in payload.uiBindings],
         "reasoning_level": payload.reasoningLevel.strip(),
     }
 
@@ -347,6 +365,81 @@ def _validate_flows(flows: Any, page_ids: set[str]) -> None:
                     raise HTTPException(status_code=400, detail=f"flow {fid} references unknown page: {page_id}")
 
 
+def _validate_ui_path(path: Any, where: str) -> None:
+    """Validate a JSONPath-lite reference (``$.a.b.0``) used by uiBindings."""
+    if not isinstance(path, str) or not path.startswith("$.") or len(path) > MAX_UI_PATH_CHARS:
+        raise HTTPException(status_code=400, detail=f"{where} must be a path string starting with '$.'")
+    for segment in path[2:].split("."):
+        if not segment:
+            raise HTTPException(status_code=400, detail=f"{where} has an empty path segment")
+        if segment in FORBIDDEN_UI_PATH_SEGMENTS:
+            raise HTTPException(status_code=400, detail=f"{where} contains a forbidden path segment: {segment}")
+
+
+def _validate_ui_template(value: Any, where: str) -> None:
+    """Check every ``$.`` reference and reject forbidden object keys in a ui template."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if str(key) in FORBIDDEN_UI_PATH_SEGMENTS:
+                raise HTTPException(status_code=400, detail=f"{where} contains a forbidden key: {key}")
+            _validate_ui_template(inner, where)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_ui_template(item, where)
+    elif isinstance(value, str):
+        if value.startswith("$$."):
+            return  # escaped literal
+        if value.startswith("$."):
+            _validate_ui_path(value, where)
+
+
+def _validate_ui_bindings(bindings: Any) -> None:
+    """Validate the optional declarative ``uiBindings`` capability list."""
+    if bindings is None:
+        return
+    if not isinstance(bindings, list) or len(bindings) > MAX_UI_BINDINGS:
+        raise HTTPException(status_code=400, detail=f"uiBindings must be an array (max {MAX_UI_BINDINGS})")
+    seen: set[str] = set()
+    for index, binding in enumerate(bindings):
+        where = f"uiBindings[{index}]"
+        if not isinstance(binding, dict):
+            raise HTTPException(status_code=400, detail=f"{where} must be an object")
+        tool = binding.get("tool")
+        if not isinstance(tool, str) or not UI_BINDING_TOOL_RE.match(tool):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{where} tool must be a valid tool name (^[a-zA-Z][a-zA-Z0-9_]{{0,127}}$)",
+            )
+        if tool in seen:
+            raise HTTPException(status_code=400, detail=f"duplicate uiBinding for tool: {tool}")
+        seen.add(tool)
+        for key in binding:
+            if str(key) in FORBIDDEN_UI_PATH_SEGMENTS:
+                raise HTTPException(status_code=400, detail=f"{where} contains a forbidden key: {key}")
+        when = binding.get("when")
+        if when is not None:
+            _validate_ui_path(when, f"{where} when")
+        ui = binding.get("ui")
+        if not isinstance(ui, dict):
+            raise HTTPException(status_code=400, detail=f"{where} ui must be an object")
+        ui_type = ui.get("type")
+        if not isinstance(ui_type, str) or not UI_DIRECTIVE_TYPE_RE.match(ui_type.strip()):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{where} ui.type must be open_form, job, artifact or custom.<name>",
+            )
+        _validate_ui_template(ui, f"{where} ui")
+        try:
+            size = len(json.dumps(ui, ensure_ascii=False, separators=(",", ":")))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"{where} ui must be JSON serializable")
+        if size > MAX_UI_BINDING_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{where} ui is too large (max {MAX_UI_BINDING_CHARS} chars)",
+            )
+
+
 async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
     if not KEY_RE.match(str(doc.get("key") or "")):
         raise HTTPException(status_code=400, detail="key must match ^[a-z][a-z0-9_-]{1,47}$")
@@ -399,6 +492,7 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
                 )
     flows = doc.get("flows") or []
     _validate_flows(flows, seen_pages)
+    _validate_ui_bindings(doc.get("ui_bindings"))
     try:
         total_bytes = len(
             json.dumps({"pages": doc.get("pages") or [], "flows": flows}, ensure_ascii=False).encode("utf-8")
@@ -464,6 +558,7 @@ async def update_agent(agent_id: str, payload: BusinessAgentPatch, current_user:
         "pluginIds": "plugin_ids",
         "subAgents": "sub_agents", "cards": "cards", "entry": "entry", "pages": "pages",
         "flows": "flows",
+        "uiBindings": "ui_bindings",
         "reasoningLevel": "reasoning_level",
     }
     plugin_ids = await _validate_plugin_ids(main_id, patch["pluginIds"] or []) if "pluginIds" in patch else None
@@ -505,6 +600,7 @@ async def publish_agent(agent_id: str, current_user: dict = Depends(get_current_
     pins = await _resolve_skill_pins(db, main_id, doc)
     snapshot = {k: v for k, v in doc.items() if k not in {"_id", "main_id", "status", "published_version", "published_at", "created_at", "created_by", "updated_at", "updated_by", "draft_revision"}}
     snapshot["skill_pins"] = pins
+    snapshot.setdefault("ui_bindings", [])
     await db[VERSIONS].insert_one({
         "_id": uuid.uuid4().hex,
         "main_id": main_id,

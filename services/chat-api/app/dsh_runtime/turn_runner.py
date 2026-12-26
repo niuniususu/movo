@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 from app.memory.turn import prepare_memory
 from app.memory.jobs import finish_memory
-from app.business_agents import conversation_agent
+from app.business_agents import conversation_agent, load_published_agent
 from app.dsh_runtime.bindings import KernelBindingRepository
 from app.dsh_runtime.credential_lease import ActiveTurnCredentialLease
 from app.dsh_runtime.contracts import ContentBlock, SendMode, SendRequest, TemporalContext
@@ -44,6 +44,7 @@ from app.knowledge_references.admission import reference_prompt
 from app.enterprise_capabilities.knowledge.usage_tracking import record_answer_usage
 from app.movo_ui.protocol import UiContext, extract_directive
 from app.movo_ui.service import handle_tool_ui, raw_tool_value
+from app.movo_ui.ui_bindings import derive_binding_directive
 
 
 logger = logging.getLogger(__name__)
@@ -226,6 +227,10 @@ class DshTurnRunner:
             # page schema / default TTL for interactions created by tool results.
             agent_key: str | None = None
             agent_version: int | None = None
+            # T-0098: turn-level memo for the uiBindings late-binding probe. An
+            # unbound conversation pays the bounded RACE-01 retry at most once
+            # per turn before the binding is looked up for declarative bindings.
+            ui_binding_probe: dict[str, Any] = {}
             try:
                 agent_binding = await conversation_agent(
                     str(binding["tenant_id"]), str(binding["conversation_id"])
@@ -331,6 +336,7 @@ class DshTurnRunner:
                         user_id=str(image_owner_user_id or binding.get("user_id") or ""),
                         agent_key=agent_key,
                         agent_version=agent_version,
+                        ui_binding_probe=ui_binding_probe,
                     )
                     if resolved_key is not None and agent_key is None:
                         # Remember the late-resolved binding for the rest of the turn.
@@ -602,18 +608,70 @@ class DshTurnRunner:
         user_id: str,
         agent_key: str | None,
         agent_version: int | None,
+        ui_binding_probe: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any] | None, str | None, int | None]:
         """movo.ui v2: normalized public directive for a successful tool item.
 
         Returns ``(directive, agent_key, agent_version)``; when the directive
         needed a business agent but the turn started without one (RACE-01),
         the binding is re-resolved here before the handler runs.
+
+        T-0098: an explicit ``__movo_ui`` in the raw tool result always wins.
+        Without one, the business agent version's ``uiBindings[]`` may map the
+        tool's business JSON to a directive (whole-value JSONPath-lite). The
+        agent binding is resolved first — including the RACE-01 late binding —
+        so a binding-only tool of a freshly bound agent still maps. The
+        materialised directive is wrapped as ``__movo_ui`` and goes through the
+        same ``handle_tool_ui`` path as a plugin-provided directive.
         """
         try:
             raw_value = raw_tool_value(event_payload)
-            if raw_value is None or extract_directive(raw_value) is None:
+            if raw_value is None:
                 return None, agent_key, agent_version
-            if agent_key is None:
+            explicit_present = extract_directive(raw_value) is not None or (
+                isinstance(raw_value, dict) and "__movo_ui" in raw_value
+            )
+            binding_ui: dict[str, Any] | None = None
+            if not explicit_present:
+                # Declarative uiBindings only apply to a decoded business JSON
+                # object/array; plain-text tool results keep today's behaviour.
+                if not isinstance(raw_value, (dict, list)):
+                    return None, agent_key, agent_version
+                if agent_key is None:
+                    probe = ui_binding_probe if ui_binding_probe is not None else {}
+                    if probe.get("attempted"):
+                        return None, agent_key, agent_version
+                    probe["attempted"] = True
+                    agent_key, agent_version = await DshTurnRunner._late_agent_binding(
+                        binding, message_id=message_id
+                    )
+                    if agent_key is None:
+                        return None, agent_key, agent_version
+                main_id = str(binding.get("tenant_id") or "")
+                try:
+                    agent = await load_published_agent(main_id, agent_key)
+                except Exception:
+                    logger.warning(
+                        "failed to load business agent for uiBindings",
+                        extra={
+                            "event": "movo.ui.ui_binding_agent_load_failed",
+                            "message_id": message_id,
+                            "agent_key": agent_key,
+                        },
+                    )
+                    agent = None
+                binding_ui = derive_binding_directive(
+                    agent,
+                    str(tool_payload.get("name") or ""),
+                    raw_value,
+                    main_id=main_id,
+                    session_id=str(binding.get("conversation_id") or ""),
+                    message_id=message_id,
+                    agent_key=agent_key or "",
+                )
+                if binding_ui is None:
+                    return None, agent_key, agent_version
+            elif agent_key is None:
                 agent_key, agent_version = await DshTurnRunner._late_agent_binding(
                     binding, message_id=message_id
                 )
@@ -627,6 +685,11 @@ class DshTurnRunner:
                 agent_key=agent_key,
                 agent_version=agent_version,
             )
+            if binding_ui is not None:
+                # Same chain as an explicit directive: extract -> normalize ->
+                # handler (interaction/job/artifact persistence, page schema,
+                # title/TTL, public token-free view).
+                return await handle_tool_ui(ctx, {"__movo_ui": binding_ui}), agent_key, agent_version
             return await handle_tool_ui(ctx, raw_value), agent_key, agent_version
         except Exception:
             logger.exception(
