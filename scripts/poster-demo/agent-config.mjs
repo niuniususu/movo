@@ -176,6 +176,12 @@ export function buildPages(formHtml, resultHtml) {
       description: '自定义 HTML 组件：展示生成的海报图，提供 下载 / 再来一张（MovoComponent.emit("regenerate")）/ 我要修改（emit("modify",{instruction})）。',
       html: resultHtml,
       display: 'inline',
+      // T-0101: component action metadata -> the host renders `[组件操作]` as a
+      // friendly card (page title + Chinese action/field labels, not raw JSON).
+      actions: [
+        { name: 'regenerate', label: '再来一张', fields: { ticketId: '工单号', templateId: '模板', variant: '变体', version: '版本' } },
+        { name: 'modify', label: '我要修改', fields: { ticketId: '工单号', instruction: '修改要求', templateId: '模板', version: '版本' } },
+      ],
     },
   ]
 }

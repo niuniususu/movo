@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-26T07:21:08.917Z",
+  "startedAt": "2026-12-26T10:21:51.600Z",
   "task": "T-0099 poster-agent (t13)",
   "base": "http://localhost:3000",
   "mock": {
@@ -14,10 +14,10 @@
         "tpl-editorial",
         "tpl-festival"
       ],
-      "jobs": 2,
+      "jobs": 14,
       "pushEnabled": true,
       "gatewayBaseUrl": "http://localhost:3000",
-      "time": "2026-12-26T07:21:08.944Z"
+      "time": "2026-12-26T10:21:51.629Z"
     }
   },
   "degraded": false,
@@ -63,7 +63,7 @@
     "key": "poster-agent",
     "name": "海报设计师",
     "status": "active",
-    "publishedVersion": 2,
+    "publishedVersion": 4,
     "pluginIds": [],
     "toolAllowlist": [
       "askai_http_poster_prepare_dc24c28188",
@@ -179,10 +179,10 @@
           "tpl-editorial",
           "tpl-festival"
         ],
-        "jobs": 2,
+        "jobs": 14,
         "pushEnabled": true,
         "gatewayBaseUrl": "http://localhost:3000",
-        "time": "2026-12-26T07:21:08.944Z"
+        "time": "2026-12-26T10:21:51.629Z"
       }
     },
     "externalTools": {
@@ -193,7 +193,7 @@
       "ok": true,
       "detail": {
         "status": "active",
-        "publishedVersion": 2
+        "publishedVersion": 4
       }
     },
     "agentNoPlugin": {
@@ -316,7 +316,7 @@
     "mockGenerate": {
       "ok": true,
       "detail": {
-        "ticketId": "pst-20261226-84E46F4F",
+        "ticketId": "pst-20261226-4E62895A",
         "templateId": "tpl-aurora",
         "jobTitle": "海报生成进度"
       }
@@ -325,8 +325,8 @@
       "ok": true,
       "detail": {
         "ok": true,
-        "ticketId": "pst-20261226-84E46F4F",
-        "posterId": "pstn_64594c5eb0",
+        "ticketId": "pst-20261226-4E62895A",
+        "posterId": "pstn_a63f81e423",
         "status": "done",
         "stage": "已完成",
         "percent": 100,
@@ -337,8 +337,8 @@
         "templateId": "tpl-aurora",
         "templateName": "星云极光",
         "message": "海报已生成，可调用 poster_edit 取结果或出修改版。",
-        "createdAt": "2026-12-26T07:21:09.160Z",
-        "updatedAt": "2026-12-26T07:21:09.161Z"
+        "createdAt": "2026-12-26T10:21:51.804Z",
+        "updatedAt": "2026-12-26T10:21:51.804Z"
       }
     },
     "mockResult": {
@@ -369,7 +369,7 @@
     "mockRegenerate": {
       "ok": true,
       "detail": {
-        "ticketId": "pst-20261226-D99578D1",
+        "ticketId": "pst-20261226-3BECFAC2",
         "variant": 2
       }
     },
@@ -404,7 +404,7 @@
       "ok": true,
       "detail": {
         "type": "job",
-        "jobId": "pst-20261226-84E46F4F",
+        "jobId": "pst-20261226-4E62895A",
         "pushToken": "<redacted>",
         "title": "海报生成进度"
       }
@@ -444,17 +444,17 @@
     },
     "businessSmoke": {
       "ok": true,
-      "detail": "ticket=pst-20261226-84E46F4F; result v1 3550 chars; modify v2 tpl-editorial; regenerate variant 2"
+      "detail": "ticket=pst-20261226-4E62895A; result v1 3550 chars; modify v2 tpl-editorial; regenerate variant 2"
     }
   },
   "steps": [
-    "mock health: {\"ok\":true,\"service\":\"poster-demo-mock\",\"port\":17893,\"templates\":[\"tpl-aurora\",\"tpl-editorial\",\"tpl-festival\"],\"jobs\":2,\"pushEnabled\":true,\"gatewayBaseUrl\":\"http://localhost:3000\",\"time\":\"2026-12-26T07:21:08.944Z\"}",
+    "mock health: {\"ok\":true,\"service\":\"poster-demo-mock\",\"port\":17893,\"templates\":[\"tpl-aurora\",\"tpl-editorial\",\"tpl-festival\"],\"jobs\":14,\"pushEnabled\":true,\"gatewayBaseUrl\":\"http://localhost:3000\",\"time\":\"2026-12-26T10:21:51.629Z\"}",
     "tool updated: poster_prepare id=8ed2f27809484013a153a71201c64b80 active → compiled=askai_http_poster_prepare_dc24c28188",
     "tool updated: poster_generate id=272487439ea243a283f7f573fb47d1b5 active → compiled=askai_http_poster_generate_2426e166f5",
     "tool updated: poster_edit id=b08e70d361304357997ba7ec5d5d8202 active → compiled=askai_http_poster_edit_1d686855f1",
     "save agent: 200 {\"id\":\"cd337e58213a4c07865c4d9a01cef036\",\"key\":\"poster-agent\",\"name\":\"海报设计师\",\"description\":\"上传方案文档 → 平台解析 → 确认海报信息（抽屉）→ 异步生成进度 → 自定义结果组件（下载 / 再来一张 / 我要修改）→ 对话内修改与问答。\",\"icon\":\"\",\"themeId\":\"\",\"instructions\":\"# 海报设计师 · instructions\\n\\n你是「海报设计师」，负责把用户上传的活动方案文档变成一张",
-    "publish: 200 {\"id\":\"cd337e58213a4c07865c4d9a01cef036\",\"key\":\"poster-agent\",\"publishedVersion\":2}",
-    "agent: {\"id\":\"cd337e58213a4c07865c4d9a01cef036\",\"key\":\"poster-agent\",\"name\":\"海报设计师\",\"status\":\"active\",\"publishedVersion\":2,\"pluginIds\":[],\"toolAllowlist\":[\"askai_http_poster_prepare_dc24c28188\",\"askai_http_poster_generate_2426e166f5\",\"askai_http_poster_edit_1d686855f1\"],\"pages\":[{\"id\":\"poster-form\",\"kind\":\"form\",\"title\":\"确认海报信息\",\"display\":\"drawer\",\"ttlSeconds\":1800,\"htmlChars\":12804,\"hasSchema\":true,\"schemaFields\":[\"eventName:text*\",\"date:text\",\"venue:text\",\"size:text\",\"tone:text\",\"templateId:select*\"]},{\"id\":\"poster-result\",\"kind\":\"component\",\"title\":\"海报生成结果\",\"display\":\"inline\",\"ttlSeconds\":null,\"htmlChars\":13132,\"hasSchema\":false,\"schemaFields\":[]}],\"flows\":[{\"id\":\"poster\",\"title\":\"AI 海报生成\",\"steps\":[{\"type\":\"open_form\",\"pageId\":\"poster-form\",\"title\":\"确认海报信息\"},{\"type\":\"job\",\"title\":\"生成海报\"},{\"type\":\"custom\",\"componentId\":\"poster-result\",\"title\":\"生成结果\"}]}],\"uiBindings\":[{\"tool\":\"askai_http_poster_prepare_dc24c28188\",\"when\":\"$.ok\",\"uiType\":\"open_form\"},{\"tool\":\"askai_http_poster_generate_2426e166f5\",\"when\":\"$.ok\",\"uiType\":\"job\"},{\"tool\":\"askai_http_poster_edit_1d686855f1\",\"when\":\"$.ok\",\"uiType\":\"custom.posterResult\",\"componentId\":\"poster-result\"}]}",
+    "publish: 200 {\"id\":\"cd337e58213a4c07865c4d9a01cef036\",\"key\":\"poster-agent\",\"publishedVersion\":4}",
+    "agent: {\"id\":\"cd337e58213a4c07865c4d9a01cef036\",\"key\":\"poster-agent\",\"name\":\"海报设计师\",\"status\":\"active\",\"publishedVersion\":4,\"pluginIds\":[],\"toolAllowlist\":[\"askai_http_poster_prepare_dc24c28188\",\"askai_http_poster_generate_2426e166f5\",\"askai_http_poster_edit_1d686855f1\"],\"pages\":[{\"id\":\"poster-form\",\"kind\":\"form\",\"title\":\"确认海报信息\",\"display\":\"drawer\",\"ttlSeconds\":1800,\"htmlChars\":12804,\"hasSchema\":true,\"schemaFields\":[\"eventName:text*\",\"date:text\",\"venue:text\",\"size:text\",\"tone:text\",\"templateId:select*\"]},{\"id\":\"poster-result\",\"kind\":\"component\",\"title\":\"海报生成结果\",\"display\":\"inline\",\"ttlSeconds\":null,\"htmlChars\":13132,\"hasSchema\":false,\"schemaFields\":[]}],\"flows\":[{\"id\":\"poster\",\"title\":\"AI 海报生成\",\"steps\":[{\"type\":\"open_form\",\"pageId\":\"poster-form\",\"title\":\"确认海报信息\"},{\"type\":\"job\",\"title\":\"生成海报\"},{\"type\":\"custom\",\"componentId\":\"poster-result\",\"title\":\"生成结果\"}]}],\"uiBindings\":[{\"tool\":\"askai_http_poster_prepare_dc24c28188\",\"when\":\"$.ok\",\"uiType\":\"open_form\"},{\"tool\":\"askai_http_poster_generate_2426e166f5\",\"when\":\"$.ok\",\"uiType\":\"job\"},{\"tool\":\"askai_http_poster_edit_1d686855f1\",\"when\":\"$.ok\",\"uiType\":\"custom.posterResult\",\"componentId\":\"poster-result\"}]}",
     "probe pages: 200 form: 200 result: 200 manifest: 200 types: [\"artifact\",\"job\",\"open_form\",\"custom.*\"]",
     "SETUP OK (no degradation) agent=poster-agent tools=3 checks=26"
   ],
@@ -462,7 +462,7 @@
   "agentBefore": {
     "id": "cd337e58213a4c07865c4d9a01cef036",
     "status": "active",
-    "publishedVersion": 1
+    "publishedVersion": 3
   },
   "agentAction": "updated",
   "probes": {
@@ -536,7 +536,29 @@
           "title": "海报生成结果",
           "description": "自定义 HTML 组件：展示生成的海报图，提供 下载 / 再来一张（MovoComponent.emit(\"regenerate\")）/ 我要修改（emit(\"modify\",{instruction})）。",
           "kind": "component",
-          "display": "inline"
+          "display": "inline",
+          "actions": [
+            {
+              "name": "regenerate",
+              "label": "再来一张",
+              "fields": {
+                "ticketId": "工单号",
+                "templateId": "模板",
+                "variant": "变体",
+                "version": "版本"
+              }
+            },
+            {
+              "name": "modify",
+              "label": "我要修改",
+              "fields": {
+                "ticketId": "工单号",
+                "instruction": "修改要求",
+                "templateId": "模板",
+                "version": "版本"
+              }
+            }
+          ]
         }
       ],
       "flows": [
@@ -629,7 +651,7 @@
           "html": "<12804 chars>"
         },
         "agentKey": "poster-agent",
-        "version": 2,
+        "version": 4,
         "flows": [
           {
             "id": "poster",
@@ -663,10 +685,32 @@
           "description": "自定义 HTML 组件：展示生成的海报图，提供 下载 / 再来一张（MovoComponent.emit(\"regenerate\")）/ 我要修改（emit(\"modify\",{instruction})）。",
           "kind": "component",
           "display": "inline",
+          "actions": [
+            {
+              "name": "regenerate",
+              "label": "再来一张",
+              "fields": {
+                "ticketId": "工单号",
+                "templateId": "模板",
+                "variant": "变体",
+                "version": "版本"
+              }
+            },
+            {
+              "name": "modify",
+              "label": "我要修改",
+              "fields": {
+                "ticketId": "工单号",
+                "instruction": "修改要求",
+                "templateId": "模板",
+                "version": "版本"
+              }
+            }
+          ],
           "html": "<13132 chars>"
         },
         "agentKey": "poster-agent",
-        "version": 2,
+        "version": 4,
         "flows": [
           {
             "id": "poster",
@@ -713,7 +757,7 @@
         },
         "agent": {
           "key": "poster-agent",
-          "version": 2
+          "version": 4
         },
         "pages": [
           {
@@ -783,7 +827,29 @@
             "title": "海报生成结果",
             "description": "自定义 HTML 组件：展示生成的海报图，提供 下载 / 再来一张（MovoComponent.emit(\"regenerate\")）/ 我要修改（emit(\"modify\",{instruction})）。",
             "kind": "component",
-            "display": "inline"
+            "display": "inline",
+            "actions": [
+              {
+                "name": "regenerate",
+                "label": "再来一张",
+                "fields": {
+                  "ticketId": "工单号",
+                  "templateId": "模板",
+                  "variant": "变体",
+                  "version": "版本"
+                }
+              },
+              {
+                "name": "modify",
+                "label": "我要修改",
+                "fields": {
+                  "ticketId": "工单号",
+                  "instruction": "修改要求",
+                  "templateId": "模板",
+                  "version": "版本"
+                }
+              }
+            ]
           }
         ],
         "flows": [
@@ -843,7 +909,7 @@
       "missing": []
     },
     "generate": {
-      "ticketId": "pst-20261226-84E46F4F",
+      "ticketId": "pst-20261226-4E62895A",
       "jobTitle": "海报生成进度",
       "templateId": "tpl-aurora",
       "variant": 1,
@@ -851,8 +917,8 @@
     },
     "status": {
       "ok": true,
-      "ticketId": "pst-20261226-84E46F4F",
-      "posterId": "pstn_64594c5eb0",
+      "ticketId": "pst-20261226-4E62895A",
+      "posterId": "pstn_a63f81e423",
       "status": "done",
       "stage": "已完成",
       "percent": 100,
@@ -863,8 +929,8 @@
       "templateId": "tpl-aurora",
       "templateName": "星云极光",
       "message": "海报已生成，可调用 poster_edit 取结果或出修改版。",
-      "createdAt": "2026-12-26T07:21:09.160Z",
-      "updatedAt": "2026-12-26T07:21:09.161Z"
+      "createdAt": "2026-12-26T10:21:51.804Z",
+      "updatedAt": "2026-12-26T10:21:51.804Z"
     },
     "result": {
       "version": 1,
@@ -886,7 +952,7 @@
       "summary": "星空之夜发布会 · 白纸编辑 · 第 2 版（已按修改要求调整：把标题改成「星空之夜发布会」，换成白纸编辑模板，亮点改为 AI 笔记 2.0 首）"
     },
     "regenerate": {
-      "ticketId": "pst-20261226-D99578D1",
+      "ticketId": "pst-20261226-3BECFAC2",
       "variant": 2,
       "imageChars": 3566
     },
@@ -904,7 +970,7 @@
       },
       "job": {
         "type": "job",
-        "jobId": "pst-20261226-84E46F4F",
+        "jobId": "pst-20261226-4E62895A",
         "pushToken": "<redacted>",
         "title": "海报生成进度"
       },
@@ -936,5 +1002,5 @@
     }
   },
   "ok": true,
-  "finishedAt": "2026-12-26T07:21:09.169Z"
+  "finishedAt": "2026-12-26T10:21:51.806Z"
 }
