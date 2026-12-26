@@ -9,7 +9,7 @@ import uuid
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.api.deps import get_current_admin_user
 from app.api.time_utils import utc_iso
@@ -67,6 +67,7 @@ def _serialize(doc: dict[str, Any]) -> dict[str, Any]:
         "id": str(doc.get("_id") or ""),
         "mainId": str(doc.get("main_id") or "default"),
         "name": str(doc.get("name") or ""),
+        "displayName": str(doc.get("display_name") or ""),
         "type": str(doc.get("type") or "http"),
         "description": str(doc.get("description") or ""),
         "usageHint": str(doc.get("usage_hint") or ""),
@@ -89,6 +90,9 @@ def _normalize_payload(payload: dict[str, Any], *, partial: bool = False) -> dic
         if not name:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="工具名称不能为空")
         patch["name"] = name[:120]
+    if not partial or "displayName" in payload or "display_name" in payload:
+        raw_display_name = payload.get("displayName", payload.get("display_name", ""))
+        patch["display_name"] = str(raw_display_name or "").strip()[:60]
     if not partial or "type" in payload:
         tool_type = str(payload.get("type") or "http").strip().lower()
         if tool_type not in TOOL_TYPES:
@@ -181,7 +185,14 @@ def _backend_data(response: Any) -> Any:
 
 
 class ToolPayload(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     name: str = Field(min_length=1, max_length=120)
+    displayName: Optional[str] = Field(
+        default=None,
+        max_length=60,
+        validation_alias=AliasChoices("displayName", "display_name"),
+    )
     type: str = Field(pattern=r"^(http|mcp)$")
     description: str = ""
     usageHint: str = ""
@@ -191,7 +202,14 @@ class ToolPayload(BaseModel):
 
 
 class ToolPatchPayload(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    displayName: Optional[str] = Field(
+        default=None,
+        max_length=60,
+        validation_alias=AliasChoices("displayName", "display_name"),
+    )
     type: Optional[str] = Field(default=None, pattern=r"^(http|mcp)$")
     description: Optional[str] = None
     usageHint: Optional[str] = None

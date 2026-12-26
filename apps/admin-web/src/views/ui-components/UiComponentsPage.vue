@@ -9,6 +9,9 @@
         <p class="page-subtitle">
           集中管理可复用的表单、自定义组件与 HTML 模板。组件库是业务 Agent 页面配置的统一来源，可以预览、复制，也可以从已有 Agent 导入。
         </p>
+        <p class="page-relation-hint">
+          UI 组件不是工具——工具负责干活，组件负责展示与收集交互；组件建好后到「业务 Agent → 流水线向导 → 绑定 UI」里使用。
+        </p>
       </div>
       <div class="page-head-actions">
         <n-button secondary @click="openImport">
@@ -544,6 +547,18 @@ onMounted(() => {
   color: #62728b;
   font-size: 13px;
   line-height: 1.65;
+}
+
+.page-relation-hint {
+  display: inline-block;
+  max-width: 840px;
+  margin: 6px 0 0 44px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: #edf4ff;
+  color: #35527f;
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .page-head-actions {
@@ -1137,7 +1152,8 @@ onMounted(() => {
 }
 
 @media (max-width: 900px) {
-  .page-subtitle {
+  .page-subtitle,
+  .page-relation-hint {
     margin-left: 0;
   }
 

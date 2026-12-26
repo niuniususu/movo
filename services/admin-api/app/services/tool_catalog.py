@@ -68,6 +68,7 @@ def _base(
         "key": name,
         "name": label,
         "label": label,
+        "displayName": label,
         "description": description,
         "category": category,
         "layer": _BASE[0],
@@ -374,6 +375,7 @@ async def _plugin_items(main_id: str) -> list[dict[str, Any]]:
                     "key": f"{plugin_name}:{tool}",
                     "name": meta["label"],
                     "label": meta["label"],
+                    "displayName": meta["label"],
                     "description": meta["description"],
                     "category": "插件工具",
                     "layer": "plugin",
@@ -406,6 +408,7 @@ async def _business_items(main_id: str) -> list[dict[str, Any]]:
         {
             "_id": 1,
             "name": 1,
+            "display_name": 1,
             "type": 1,
             "status": 1,
             "description": 1,
@@ -421,6 +424,7 @@ async def _business_items(main_id: str) -> list[dict[str, Any]]:
             continue
         tool_type = str(row.get("type") or "http").strip().lower()
         name = str(row.get("name") or "").strip() or tool_id
+        display_name = str(row.get("display_name") or "").strip()
         compiled_names: list[str]
         if tool_type == "mcp":
             compiled_names = compiled_mcp_tool_names(tool_id, row.get("discovered_tools"))
@@ -432,7 +436,8 @@ async def _business_items(main_id: str) -> list[dict[str, Any]]:
             {
                 "key": f"tool:{tool_id}",
                 "name": name,
-                "label": name,
+                "label": display_name or name,
+                "displayName": display_name,
                 "description": description,
                 "category": "业务工具",
                 "layer": "business",

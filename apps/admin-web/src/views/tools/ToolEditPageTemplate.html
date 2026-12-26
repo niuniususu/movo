@@ -75,6 +75,18 @@
                   </n-form-item-gi>
                 </n-grid>
 
+                <n-form-item label="中文显示名称（选填）">
+                  <n-input
+                    v-model:value="form.displayName"
+                    maxlength="60"
+                    show-count
+                    placeholder="例如：生成投标书"
+                  />
+                  <template #feedback>
+                    在工具中心与业务 Agent 配置里显示的中文名，不改变模型调用名
+                  </template>
+                </n-form-item>
+
                 <n-form-item :label="t('legacy.tool_description')" path="description">
                   <div class="description-input-wrap">
                     <n-button class="generate-desc-button" quaternary circle :loading="generatingDescription" @click="generateDescriptionFromName" :title="t('legacy.ai_generate_description')">

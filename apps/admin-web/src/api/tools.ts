@@ -8,6 +8,8 @@ export interface ExternalToolItem {
   id: string;
   mainId: string;
   name: string;
+  /** 工具中心与业务 Agent 配置里展示的中文名；不改变模型调用名。 */
+  displayName?: string;
   type: ToolType;
   description: string;
   usageHint: string;
@@ -24,6 +26,7 @@ export interface ExternalToolItem {
 
 export interface ToolPayload {
   name: string;
+  displayName?: string;
   type: ToolType;
   description: string;
   usageHint: string;
@@ -114,6 +117,8 @@ export interface ToolCatalogItem {
   key: string;
   name?: string;
   label?: string;
+  /** 业务工具的中文显示名（后端 displayName || name 写入 label）。 */
+  displayName?: string;
   description?: string;
   category: string;
   layer: ToolLayer;
@@ -193,6 +198,7 @@ function normalizeToolCatalogItem(raw: any): ToolCatalogItem {
     key,
     name,
     label: catalogText(raw?.label) || name,
+    displayName: catalogText(raw?.displayName) || catalogText(raw?.display_name) || undefined,
     description: typeof raw?.description === 'string' ? raw.description : '',
     category: catalogText(raw?.category) || '其他',
     layer,

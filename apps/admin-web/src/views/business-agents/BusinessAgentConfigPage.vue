@@ -314,6 +314,12 @@
 
                 <!-- 工具与审批 -->
                 <div v-else-if="activeSection === 'tools'" class="config-section" data-section-body="tools">
+                  <p class="field-hint tool-binding-hint">
+                    基础工具由平台提供（不可新增、删除或编辑），按需绑定；非空 allowlist 只放行勾选的平台工具；插件工具在「插件」步骤绑定，无需加入 allowlist。
+                  </p>
+                  <p v-if="toolCatalogFailed" class="field-hint field-hint-error tool-binding-hint">
+                    工具目录加载失败，已回退为旧版工具列表。
+                  </p>
                   <div class="field-block">
                     <n-form-item :label="t('businessAgents.form.toolAllowlist')">
                       <n-select
@@ -573,6 +579,7 @@ import {
   NSwitch,
   NTag,
   useMessage,
+  type SelectGroupOption,
   type SelectOption,
 } from 'naive-ui';
 import {
@@ -610,7 +617,7 @@ import {
   type BusinessAgentTheme,
 } from '@/api/business-agents';
 import { fetchSkills, type SkillItem } from '@/api/skills';
-import { fetchTools, type ExternalToolItem } from '@/api/tools';
+import { fetchToolCatalog, fetchTools, type ExternalToolItem, type ToolCatalogItem } from '@/api/tools';
 import { fetchModelInstances, fetchReasoningPresets, type ModelInstanceItem } from '@/api/models';
 import { fetchDirectoryTree, type KnowledgeDirectoryNode } from '@/api/knowledge-directories';
 import { t } from '@/composables/i18n';
@@ -667,6 +674,8 @@ const baseSnapshot = ref('');
 
 const skills = ref<SkillItem[]>([]);
 const tools = ref<ExternalToolItem[]>([]);
+const toolCatalogItems = ref<ToolCatalogItem[]>([]);
+const toolCatalogFailed = ref(false);
 const models = ref<ModelInstanceItem[]>([]);
 const directories = ref<KnowledgeDirectoryNode[]>([]);
 const reasoningLevels = ref<string[]>([]);
@@ -821,9 +830,10 @@ function applyAgent(detail: BusinessAgent): void {
 async function loadOptions(): Promise<void> {
   optionsLoading.value = true;
   try {
-    const [skillResult, toolResult, modelResult, directoryResult, presetResult, themeResult, pluginResult] = await Promise.allSettled([
+    const [skillResult, toolResult, catalogResult, modelResult, directoryResult, presetResult, themeResult, pluginResult] = await Promise.allSettled([
       fetchSkills(),
       fetchTools(),
+      fetchToolCatalog(),
       fetchModelInstances(),
       fetchDirectoryTree(),
       fetchReasoningPresets(),
@@ -832,6 +842,13 @@ async function loadOptions(): Promise<void> {
     ]);
     if (skillResult.status === 'fulfilled') skills.value = skillResult.value || [];
     if (toolResult.status === 'fulfilled') tools.value = toolResult.value || [];
+    if (catalogResult.status === 'fulfilled') {
+      toolCatalogItems.value = Array.isArray(catalogResult.value?.items) ? catalogResult.value.items : [];
+      toolCatalogFailed.value = false;
+    } else {
+      toolCatalogItems.value = [];
+      toolCatalogFailed.value = true;
+    }
     if (modelResult.status === 'fulfilled') models.value = modelResult.value || [];
     if (directoryResult.status === 'fulfilled') directories.value = directoryResult.value || [];
     if (presetResult.status === 'fulfilled') {
@@ -989,20 +1006,131 @@ const toolOptions = computed<SelectOption[]>(() => {
   return [...names.entries()].map(([value, label]) => ({ label, value }));
 });
 
-const toolAllowlistOptions = computed<SelectOption[]>(() => {
-  const options = [...toolOptions.value];
-  // Keep already-saved names selectable even when the tool is no longer listed.
-  for (const name of form.toolAllowlist) {
-    if (!options.some((option) => option.value === name)) options.push({ label: name, value: name });
+/* -------------------------------------------------------------------------- */
+/* 统一工具目录（T-0107b）：基础工具 / 业务工具 / 插件工具                    */
+/* -------------------------------------------------------------------------- */
+
+/** 目录成功返回且非空时按统一目录展示；否则回退旧的 fetchTools() 列表。 */
+const toolCatalogReady = computed(() => !toolCatalogFailed.value && toolCatalogItems.value.length > 0);
+
+function catalogOptionText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function uniqueCatalogNames(values: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const raw of values) {
+    const name = catalogOptionText(raw);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
   }
-  return options;
+  return names;
+}
+
+function catalogDisplayValue(item: ToolCatalogItem): string {
+  return catalogOptionText(item.label) || catalogOptionText(item.name) || item.key;
+}
+
+function baseToolOption(item: ToolCatalogItem): SelectOption {
+  const display = catalogDisplayValue(item);
+  const callName = catalogOptionText(item.allowlistName) || catalogOptionText(item.controlName) || item.key;
+  // 目录里有些基础工具的中文 label 已经带英文调用名（如「外部搜索（web_search）」），不重复追加；
+  // 「代码执行（沙箱）」这类中文补充说明不算调用名，仍补上真实的 allowlist 名。
+  const hasAsciiCallName = /[（(][^（）()]*[A-Za-z][^（）()]*[）)]/.test(display);
+  const label = !callName || display.includes(callName) || hasAsciiCallName ? display : `${display}（${callName}）`;
+  return { label: label || callName || item.key, value: callName || item.key };
+}
+
+function businessToolOptions(item: ToolCatalogItem): SelectOption[] {
+  const rawName = catalogOptionText(item.name) || item.key;
+  const display = catalogOptionText(item.displayName) || catalogOptionText(item.label) || rawName;
+  const names = uniqueCatalogNames([
+    item.allowlistName,
+    item.compiledName,
+    ...(Array.isArray(item.compiledNames) ? item.compiledNames : []),
+  ]);
+  const targets = names.length ? names : [item.key];
+  const baseLabel = display && rawName && display !== rawName ? `${display}（${rawName}）` : (display || rawName);
+  // MCP 连接可能编译出多个调用名：每个调用名单独一项，勾选哪项就写入哪个 allowlist 值。
+  if (targets.length === 1) return [{ label: baseLabel, value: targets[0] }];
+  return targets.map((value) => ({ label: `${baseLabel} · ${value}`, value }));
+}
+
+function pluginToolOption(item: ToolCatalogItem): SelectOption {
+  const display = catalogDisplayValue(item);
+  const callName = catalogOptionText(item.compiledName) || catalogOptionText(item.name) || item.key;
+  return {
+    label: display && callName && display !== callName ? `${display}（${callName}）` : (display || callName),
+    value: item.key,
+    // 插件工具由插件绑定控制，仅展示说明，绝不能写入 allowlist。
+    disabled: true,
+  };
+}
+
+const toolCatalogGroups = computed(() => {
+  const base: SelectOption[] = [];
+  const business: SelectOption[] = [];
+  const plugin: SelectOption[] = [];
+  for (const item of toolCatalogItems.value) {
+    if (item.layer === 'base') base.push(baseToolOption(item));
+    else if (item.layer === 'business') business.push(...businessToolOptions(item));
+    else plugin.push(pluginToolOption(item));
+  }
+  return { base, business, plugin };
+});
+
+function savedToolOption(name: string): SelectOption {
+  return { label: `${name}（已保存，未在目录）`, value: name };
+}
+
+const toolAllowlistOptions = computed<Array<SelectOption | SelectGroupOption>>(() => {
+  if (!toolCatalogReady.value) {
+    const options = [...toolOptions.value];
+    // 保持旧行为：已保存但不在列表里的名称仍可显示、可移除。
+    for (const name of form.toolAllowlist) {
+      if (!options.some((option) => option.value === name)) options.push({ label: name, value: name });
+    }
+    return options;
+  }
+  const { base, business, plugin } = toolCatalogGroups.value;
+  const groups: SelectGroupOption[] = [];
+  if (base.length) groups.push({ type: 'group', key: 'base', label: '基础工具（平台内置）', children: base });
+  if (business.length) groups.push({ type: 'group', key: 'business', label: '业务工具', children: business });
+  if (plugin.length) {
+    groups.push({ type: 'group', key: 'plugin', label: '插件工具（由插件管理，无需加入 allowlist）', children: plugin });
+  }
+  const covered = new Set<string>();
+  for (const option of [...base, ...business, ...plugin]) covered.add(String(option.value));
+  const unknown: SelectOption[] = [];
+  for (const name of form.toolAllowlist) {
+    if (!name || covered.has(name)) continue;
+    covered.add(name);
+    unknown.push(savedToolOption(name));
+  }
+  if (unknown.length) groups.push({ type: 'group', key: 'saved', label: '已保存但不在目录中', children: unknown });
+  return groups;
 });
 
 const toolApprovalOptions = computed<SelectOption[]>(() => {
-  const options = [...toolOptions.value];
-  // Keep already-saved names selectable even when the tool is no longer listed.
+  if (!toolCatalogReady.value) {
+    const options = [...toolOptions.value];
+    // 保持旧行为：已保存但不在列表里的名称仍可显示、可移除。
+    for (const name of form.toolApproval) {
+      if (!options.some((option) => option.value === name)) options.push({ label: name, value: name });
+    }
+    return options;
+  }
+  // 审批只针对可编译的工具（基础 + 业务）；插件工具不参与 allowlist / 审批。
+  const { base, business } = toolCatalogGroups.value;
+  const options: SelectOption[] = [...base, ...business];
+  const covered = new Set<string>();
+  for (const option of options) covered.add(String(option.value));
   for (const name of form.toolApproval) {
-    if (!options.some((option) => option.value === name)) options.push({ label: name, value: name });
+    if (!name || covered.has(name)) continue;
+    covered.add(name);
+    options.push(savedToolOption(name));
   }
   return options;
 });
@@ -1639,6 +1767,9 @@ onMounted(() => {
 }
 .field-hint-error {
   color: #c4374d;
+}
+.tool-binding-hint {
+  margin-bottom: 14px;
 }
 .label-with-badge {
   display: inline-flex;
