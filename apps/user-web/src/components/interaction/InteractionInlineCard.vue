@@ -182,7 +182,13 @@ function measure(): void {
     const html = doc.documentElement
     const body = doc.body
     const height = Math.max(html?.scrollHeight || 0, body?.scrollHeight || 0, html?.offsetHeight || 0)
-    if (height > 120) frameHeight.value = Math.min(Math.max(height + 2, 320), 2200)
+    if (height <= 120) return
+    // Tall forms scroll inside the card (the page's own sticky submit bar stays
+    // pinned at the bottom of the iframe); cap the card so the whole header + form
+    // header stays visible in the conversation instead of pushing its top off-screen.
+    const viewport = typeof window !== 'undefined' ? window.innerHeight : 1000
+    const maxHeight = Math.max(360, Math.min(860, Math.round(viewport * 0.68)))
+    frameHeight.value = Math.min(Math.max(height + 2, 320), maxHeight)
   } catch { /* keep the previous height */ }
 }
 
