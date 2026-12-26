@@ -101,6 +101,7 @@ def page_public_meta(page: dict[str, Any]) -> dict[str, Any]:
         "id": str(page.get("id") or ""),
         "title": str(page.get("title") or ""),
         "description": str(page.get("description") or ""),
+        "display": "inline" if page.get("display") == "inline" else "drawer",
     }
     if isinstance(page.get("schema"), dict):
         meta["schema"] = page["schema"]

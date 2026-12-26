@@ -1,6 +1,6 @@
 {
   "name": "movo-travel-tools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Travel planning tools for MOVO T-0096: open the trip form, run a real web search through the host search bridge, and publish an editable HTML roadbook artifact.",
   "type": "module",
   "main": "index.js",

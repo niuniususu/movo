@@ -2,7 +2,7 @@
 
 > 设计契约：`D:\movo-poc\poc\t96-design.md` §5。本目录只放业务场景资产（DSH 插件、搜索桥、表单页、业务 Agent setup、说明），**不改** `services/`、`apps/`、`deploy/`。
 
-用户提出行程需求 → 对话右侧弹出「确认行程需求」表单 → 提交后 `travel-roadbook`（路书规划师）**真实联网搜索** → 生成自包含 HTML 路书 → `travel_save_roadbook` 返回 `movo.ui` v2 `artifact` 指令 → 对话里出现路书卡片，右侧栏可预览/下载/编辑文字/框选评论 → `[路书批注]` 消息回到模型 → 带 `artifactId` 再保存 → 新版本 v3，批注自动 resolved。
+用户提出行程需求 → 对话内直接渲染「确认行程需求」表单卡片（`pages[].display: "inline"`，无需打开抽屉）→ 提交后 `travel-roadbook`（路书规划师）**真实联网搜索** → 生成自包含 HTML 路书 → `travel_save_roadbook` 返回 `movo.ui` v2 `artifact` 指令 → 对话里出现路书卡片，右侧栏可预览/下载/编辑文字/框选评论 → `[路书批注]` 消息回到模型 → 带 `artifactId` 再保存 → 新版本 v3，批注自动 resolved。
 
 ## 文件
 
@@ -12,7 +12,7 @@
 | `plugin/package/cordis.patch.yml` | 注册 host-only 行 `movo-travel-tools` |
 | `plugin/package/index.js` | 三个工具：`travel_plan_form` / `travel_search` / `travel_save_roadbook` |
 | `search-bridge.py` | 宿主机搜索桥（`0.0.0.0:17890`，`/health`、`/search?q=&n=`），调 `@liustack/modsearch` CLI（keenable，免 key） |
-| `travel-form.html` | 行程需求表单页（自包含，`movo:form-init` / `movo:form-submit` 桥） |
+| `travel-form.html` | 行程需求表单页（自包含，`movo:form-init` / `movo:form-submit` 桥；对话内联渲染，`display: inline`） |
 | `instructions.md` | 业务 Agent `travel-roadbook` 的 instructions（setup 读取后写入 Agent） |
 | `setup.mjs` | 打包 tgz → 上传/启用/校验插件 → 创建或更新并发布 `travel-roadbook` → 探测 pages/manifest |
 | `selftest.mjs` | 离线自测（mock fetch 验插件工具返回形状、schema 子集、表单静态检查） |

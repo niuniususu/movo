@@ -389,6 +389,14 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
                     status_code=400,
                     detail=f"page {pid} ttlSeconds must be an integer between {PAGE_TTL_MIN} and {PAGE_TTL_MAX}",
                 )
+        # Optional presentation (T-0097): inline renders in the conversation stream,
+        # drawer keeps the right-side drawer. Absent means drawer (backward compatible).
+        if "display" in page and page.get("display") is not None:
+            if page.get("display") not in ("inline", "drawer"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"page {pid} display must be 'inline' or 'drawer'",
+                )
     flows = doc.get("flows") or []
     _validate_flows(flows, seen_pages)
     try:

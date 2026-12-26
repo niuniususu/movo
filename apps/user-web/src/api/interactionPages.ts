@@ -16,6 +16,8 @@ export interface InteractionPageMeta {
   description?: string
   schema?: Record<string, any> | null
   ttlSeconds?: number
+  /** Where the page is presented: `inline` in the message stream, otherwise the right-side drawer. */
+  display?: 'inline' | 'drawer' | string
 }
 
 export interface InteractionPage extends InteractionPageMeta {
@@ -294,6 +296,7 @@ export async function getInteractionPage(pageId: string, params: {
       html: page.html,
       schema: page.schema && typeof page.schema === 'object' ? page.schema : null,
       ttlSeconds: typeof page.ttlSeconds === 'number' ? page.ttlSeconds : undefined,
+      display: page.display === 'inline' ? 'inline' : 'drawer',
       agentKey: String(body?.agentKey || ''),
       version: Number(body?.version || 0),
     }

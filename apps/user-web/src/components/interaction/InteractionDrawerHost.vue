@@ -16,7 +16,7 @@
  *    (`GET /job-artifacts?sessionId=`, durable across reloads/restarts).
  *  - `对话历史` drawer: past sessions + this conversation's turn outline.
  */
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   InteractionHttpError,
   cancelInteraction,
@@ -44,6 +44,7 @@ import { noteUnknownUiDirective, readUiDirective } from './movoUi'
 import { jobResultRevision } from './jobResults'
 import { listArtifacts, type ArtifactSummary } from '../../api/artifactDocs'
 import { collectArtifactDirectives } from '../artifact/artifactStore'
+import { clearInteractionRecords, interactionRecords, mergeInteractionRecords } from './interactionStore'
 
 const props = defineProps<{
   messages: any[]
@@ -75,7 +76,8 @@ const historyOpen = ref(false)
 const busy = ref(false)
 const notice = ref('')
 const now = ref(Date.now())
-const interactionMap = reactive<Record<string, InteractionPublic>>({})
+/** Shared with InteractionInlineCard (T-0097): one reactive map for both presentations. */
+const interactionMap = interactionRecords
 const jobArtifacts = ref<JobArtifactPublic[]>([])
 const artifactsLoading = ref(false)
 /** Editable HTML documents / 路书 of this conversation (T-0096, server-side list). */
@@ -150,17 +152,29 @@ async function loadPage(pageId: string, agentKey?: string): Promise<InteractionP
 /* ------------------------------------------------------------------ */
 
 function mergeInteractions(list: InteractionPublic[]): void {
-  for (const item of list || []) {
-    if (!item || typeof item.id !== 'string') continue
-    const existing = interactionMap[item.id]
-    // A terminal state never regresses to pending in local cache.
-    if (existing && existing.status !== 'pending' && item.status === 'pending') continue
-    interactionMap[item.id] = { ...(existing || {}), ...item } as InteractionPublic
-  }
+  mergeInteractionRecords(list)
 }
 
 function clearInteractions(): void {
-  for (const key of Object.keys(interactionMap)) delete interactionMap[key]
+  clearInteractionRecords()
+}
+
+/**
+ * Whether the page is configured for in-conversation rendering (`display: "inline"`).
+ * Inline pages are rendered by `InteractionInlineCard` inside the message stream, so the
+ * host must not auto-pop the drawer for them; the manual toolbar entry still opens it.
+ */
+async function isInlinePage(pageId: string | undefined): Promise<boolean> {
+  const id = String(pageId || '')
+  if (!id) return false
+  const meta = pages.value.find((page) => page.id === id)
+  if (meta) return meta.display === 'inline'
+  try {
+    const page = await loadPage(id)
+    return page?.display === 'inline'
+  } catch {
+    return false
+  }
 }
 
 function pendingForPage(pageId: string): InteractionPublic | null {
@@ -291,11 +305,17 @@ async function refreshPending(options: { autoOpen?: boolean } = {}): Promise<voi
     if (props.sessionId !== sid) return
     mergeInteractions(items)
     if (options.autoOpen) {
-      const candidate = items
+      const candidates = items
         .filter((item) => item && !dismissed.has(item.id)
           && !(show.value && activeInteraction.value?.id === item.id))
-        .sort((a, b) => createdMs(b) - createdMs(a))[0]
-      if (candidate) await openInteraction(candidate)
+        .sort((a, b) => createdMs(b) - createdMs(a))
+      for (const candidate of candidates) {
+        // Pages configured `display: "inline"` render in the message stream; never
+        // pop the drawer for them (the manual toolbar entry still opens it on demand).
+        if (await isInlinePage(candidate.pageId)) continue
+        await openInteraction(candidate)
+        break
+      }
     }
   } catch {
     // Keep the UI usable; manual open still asks the server for pending records.
@@ -550,8 +570,23 @@ watch(openFormDirectives, (list) => {
     const marker = item.interactionId || item.key
     if (handled.has(marker)) continue
     handled.add(marker)
-    if (item.interactionId) void openById(item.interactionId)
-    else if (item.pageId) void openLegacyPage(item.pageId, item.data)
+    if (item.interactionId) {
+      // v2 open_form: inline-configured pages are rendered by InteractionInlineCard;
+      // drawer-configured pages keep auto-opening the drawer.
+      const id = item.interactionId
+      const directivePageId = item.pageId
+      void (async () => {
+        try {
+          if (directivePageId ? await isInlinePage(directivePageId) : false) return
+          const fresh = await getInteraction(id, { authToken: props.authToken })
+          mergeInteractions([fresh])
+          if (await isInlinePage(fresh.pageId)) return
+          await showInteraction(fresh)
+        } catch { /* the inline card / manual open will surface the server state */ }
+      })()
+    } else if (item.pageId) {
+      void openLegacyPage(item.pageId, item.data)
+    }
   }
 }, { immediate: true })
 

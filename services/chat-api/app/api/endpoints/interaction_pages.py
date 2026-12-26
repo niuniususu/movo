@@ -39,6 +39,10 @@ def _page_meta(page: dict[str, Any]) -> dict[str, Any]:
         "id": str(page.get("id") or ""),
         "title": str(page.get("title") or ""),
         "description": str(page.get("description") or ""),
+        # T-0097: where the page is presented — `inline` renders in the message
+        # stream, everything else keeps the right-side drawer. Default is drawer
+        # so existing agents keep their behaviour.
+        "display": "inline" if page.get("display") == "inline" else "drawer",
     }
     schema = page.get("schema")
     if isinstance(schema, dict):

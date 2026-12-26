@@ -541,6 +541,7 @@ useChatWindowLifecycle({
               @open-citation="openCitation(msg, $event)"
               @a2ui-action="prompt => emit('send', { text: prompt, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
               @artifact-doc-open="artifactId => requestOpenArtifact(artifactId)"
+              @interaction-continuation="text => emit('send', { text, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
             />
             <UserMessageContent
               v-else

@@ -8,6 +8,8 @@ import AssistantMessageActions from './AssistantMessageActions.vue'
 import A2uiBlock from '../a2ui/A2uiBlock.vue'
 import { extractA2uiPayloads } from '../a2ui/extract'
 import JobCards from '../interaction/JobCards.vue'
+import InteractionInlineCard from '../interaction/InteractionInlineCard.vue'
+import { readUiDirective } from '../interaction/movoUi'
 import ArtifactCard from '../artifact/ArtifactCard.vue'
 import { readArtifactDirective } from '../artifact/artifactStore'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
@@ -50,6 +52,7 @@ const emit = defineEmits<{
   (e: 'open-citation', reference: string): void
   (e: 'a2ui-action', prompt: string): void
   (e: 'artifact-doc-open', artifactId: string): void
+  (e: 'interaction-continuation', text: string): void
 }>()
 
 const store = computed(() => ensureMessageExecutionV3(props.message))
@@ -80,6 +83,30 @@ const artifactCards = computed(() => {
   return out
 })
 const intlLocale = computed(() => (props.locale === 'en' ? 'en-US' : 'zh-CN'))
+// In-conversation interaction pages (T-0097): v2 `open_form` directives carrying a
+// server interaction id. `InteractionInlineCard` itself decides whether the page is
+// configured `display: "inline"`; drawer pages render nothing here and keep their
+// existing drawer behaviour.
+const inlineForms = computed(() => {
+  const state = store.value.state
+  const out: Array<{ key: string; interactionId: string; pageId?: string }> = []
+  const seen = new Set<string>()
+  for (const id of state.order || []) {
+    const item = state.items?.[id]
+    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
+    const directive = readUiDirective(item.payload, item)
+    if (!directive || directive.type !== 'open_form') continue
+    const interactionId = directive.interactionId ? String(directive.interactionId) : ''
+    if (!interactionId || seen.has(interactionId)) continue
+    seen.add(interactionId)
+    out.push({
+      key: `${item.id}:${interactionId}`,
+      interactionId,
+      pageId: directive.pageId ? String(directive.pageId) : undefined,
+    })
+  }
+  return out
+})
 provide(imageEditingKey, computed(() => imageEditingContext(props.sessionId, props.message)))
 const artifactPaths = computed(() => {
   const state = store.value.state
@@ -134,6 +161,17 @@ const artifactPaths = computed(() => {
     @image-preview="emit('image-preview', $event)"
     @open-citation="emit('open-citation', $event)"
   />
+  <div v-if="inlineForms.length" class="movo-inline-forms" data-movo-inline-forms>
+    <InteractionInlineCard
+      v-for="form in inlineForms"
+      :key="form.key"
+      :interaction-id="form.interactionId"
+      :page-id="form.pageId"
+      :auth-token="authToken"
+      :session-id="sessionId"
+      @send-continuation="text => emit('interaction-continuation', text)"
+    />
+  </div>
   <CodeTaskChangeCard
     v-if="message._codeChanges"
     class="mt-3"

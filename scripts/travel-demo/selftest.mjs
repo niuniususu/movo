@@ -38,7 +38,7 @@ async function checkAsync(name, fn) {
 check('package.json: name/version/dsh.bundle.patch', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'movo-travel-tools')
-  assert.equal(pkg.version, '0.1.0')
+  assert.equal(pkg.version, '0.2.0')
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.dsh && pkg.dsh.bundle && pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.ok(fs.existsSync(path.join(PKG_DIR, 'cordis.patch.yml')))

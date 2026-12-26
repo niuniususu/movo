@@ -1,6 +1,6 @@
 // T-0096 travel scenario setup: pack + upload + enable the movo-travel-tools plugin,
 // create/update + publish the `travel-roadbook` business agent (路书规划师) with the
-// travel-form page (html + schema + ttlSeconds 1800) and the declarative roadbook flow,
+// travel-form page (html + schema + ttlSeconds 1800 + display inline) and the declarative roadbook flow,
 // then probe the public interaction-pages / ui manifest endpoints.
 //
 // Run with the bundled node (or any Node >= 20):
@@ -26,10 +26,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASE = (process.env.MOVO_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '')
 const TOKENS_PATH = process.env.MOVO_TOKENS || 'D:/movo-poc/poc/tokens.json'
 const OUT_PATH = process.env.MOVO_TRAVEL_SETUP_OUT || path.join(HERE, 'dist', 'setup.json')
-const TGZ_PATH = process.env.MOVO_TRAVEL_TGZ || path.join(HERE, 'dist', 'movo-travel-tools-0.1.0.tgz')
+const TGZ_PATH = process.env.MOVO_TRAVEL_TGZ || path.join(HERE, 'dist', 'movo-travel-tools-0.2.0.tgz')
 
 const PLUGIN_NAME = 'movo-travel-tools'
-const PLUGIN_VERSION = '0.1.0'
+const PLUGIN_VERSION = '0.2.0'
 const AGENT_KEY = 'travel-roadbook'
 const AGENT_NAME = '路书规划师'
 const AGENT_DESC = '行程规划 + 路书直出：对话内表单补齐需求 → 真实联网搜索 → 生成可编辑 HTML 路书产出物 → 框选批注后修订新版本。'
@@ -102,6 +102,8 @@ function buildConfig() {
       description: '填写目的地、出发日期、天数、人数、预算档、兴趣偏好、节奏与交通方式；提交后真实联网搜索并生成可编辑路书。',
       html,
       ttlSeconds: 1800,
+      // T-0097: render the form inline in the conversation (not in the right-side drawer).
+      display: 'inline',
       schema: {
         fields: [
           { name: 'destination', label: '目的地', type: 'text', required: true },
@@ -291,6 +293,7 @@ async function main() {
     pages: (gd.pages || []).map((p) => ({
       id: p.id,
       title: p.title,
+      display: p.display,
       ttlSeconds: p.ttlSeconds,
       htmlChars: (p.html || '').length,
       schemaFields: ((p.schema && p.schema.fields) || []).map((f) => `${f.name}:${f.type}${f.required ? '*' : ''}`),
