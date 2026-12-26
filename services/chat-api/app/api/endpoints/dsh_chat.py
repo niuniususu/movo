@@ -13,7 +13,7 @@ import os
 from typing import Any, Literal
 
 from bson import ObjectId
-from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,6 +46,7 @@ from app.dsh_runtime.turn_cancellation import (
 )
 from app.utils.oss_uploader import AliyunOSSUploader
 from app.utils.uploads import read_upload_with_limit
+from app.services import attachment_parse
 from app.dsh_runtime.desktop_binding import DesktopSessionIdentity
 from app.dsh_runtime.turn_admission import admit_skill_selection
 from app.governance.position_policy import MongoEmployeePolicyResolver
@@ -867,25 +868,45 @@ async def upload_chat_image(
     file: UploadFile = File(...),
     authorization: str | None = Header(default=None),
 ) -> ApiResponse:
-    _, authenticated_user_id, _ = await _identity(authorization)
+    tenant_id, authenticated_user_id, _ = await _identity(authorization)
     if not (file.content_type or "").startswith("image/"):
         raise HTTPException(status_code=400, detail="Only image uploads are supported")
     settings = get_settings()
     content = await read_upload_with_limit(file, max_bytes=settings.MAX_UPLOAD_IMAGE_BYTES, label="Image upload")
     uploader = AliyunOSSUploader()
+    filename = file.filename or "chat_image.bin"
     url, object_path = uploader.upload_bytes_with_path(
         content,
         user_id=authenticated_user_id,
-        file_name=file.filename or "chat_image.bin",
+        file_name=filename,
         content_type=file.content_type,
+    )
+    # T-0099 §1.1: images ride the same chat_uploads record. OCR is not wired
+    # into this layer yet, so they are recorded as `unsupported` (the original
+    # upload and preview are unaffected).
+    await get_db().chat_uploads.update_one(
+        {"_id": object_path},
+        {
+            "$set": {
+                "user_id": authenticated_user_id,
+                "main_id": tenant_id,
+                "filename": filename,
+                "content_type": file.content_type,
+                "size": len(content),
+                **attachment_parse.unsupported_fields("image_ocr_unsupported"),
+            }
+        },
+        upsert=True,
     )
     return ApiResponse(code=0, message="success", data={
         "object_path": object_path,
         "url": url,
         "signed_url": uploader.sign_url(object_path),
-        "filename": file.filename,
+        "filename": filename,
         "content_type": file.content_type,
         "size": len(content),
+        "parse_status": attachment_parse.STATUS_UNSUPPORTED,
+        "parse_key": object_path,
     })
 
 
@@ -912,9 +933,20 @@ async def upload_chat_document(
     )
     await get_db().chat_uploads.update_one(
         {"_id": object_path},
-        {"$set": {"user_id": authenticated_user_id, "main_id": tenant_id, "filename": filename}},
+        {
+            "$set": {
+                "user_id": authenticated_user_id,
+                "main_id": tenant_id,
+                "filename": filename,
+                "content_type": file.content_type,
+                "size": len(content),
+                **attachment_parse.pending_fields(),
+            }
+        },
         upsert=True,
     )
+    # T-0099 §1.1: parse in the background; the upload response returns at once.
+    attachment_parse.start_parse_task(object_path, main_id=tenant_id, user_id=authenticated_user_id)
     return ApiResponse(code=0, message="success", data={
         "object_path": object_path,
         "url": url,
@@ -922,8 +954,53 @@ async def upload_chat_document(
         "filename": filename,
         "content_type": file.content_type,
         "size": len(content),
+        "parse_status": attachment_parse.STATUS_PENDING,
+        "parse_key": object_path,
     })
 
+
+@router.get("/chat/uploads/parse")
+async def get_chat_upload_parse(
+    object_path: str = Query(default=""),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """T-0099 §1.1: owner-scoped parse status/preview for one chat upload.
+
+    The owner is always the bearer token's user + tenant; another user's upload
+    (or an unknown object_path) is a 404.  ``markdown`` is only present once
+    parse_status is ``done``.
+    """
+    tenant_id, authenticated_user_id, _ = await _identity(authorization)
+    key = str(object_path or "").strip()
+    if not key:
+        raise HTTPException(status_code=404, detail="Chat upload not found")
+    db = get_db()
+    lookup = {"_id": key, "main_id": tenant_id, "user_id": authenticated_user_id}
+    document = await db.chat_uploads.find_one(lookup)
+    if not isinstance(document, dict):
+        raise HTTPException(status_code=404, detail="Chat upload not found")
+    status = str(document.get("parse_status") or "")
+    if status not in attachment_parse.PARSE_STATUSES:
+        # Legacy upload (pre T-0099): initialise lazily and parse on demand.
+        await db.chat_uploads.update_one(
+            {**lookup, "parse_status": {"$exists": False}},
+            {"$set": attachment_parse.pending_fields()},
+        )
+        document = {**document, **attachment_parse.pending_fields()}
+        status = attachment_parse.STATUS_PENDING
+    if status == attachment_parse.STATUS_PENDING and not attachment_parse.is_parse_task_active(key):
+        # Covers a worker restart that left a pending row behind; the worker
+        # itself claims atomically, so repeated polls cannot double-parse.
+        attachment_parse.start_parse_task(key, main_id=tenant_id, user_id=authenticated_user_id)
+    elif (
+        status == attachment_parse.STATUS_PARSING
+        and not attachment_parse.is_parse_task_active(key)
+        and attachment_parse.is_stale_parsing(document)
+    ):
+        # Recovery from a crashed worker: only after the 240 s stale window
+        # (comfortably past the 180 s parse timeout) does a poll re-arm it.
+        attachment_parse.start_parse_task(key, main_id=tenant_id, user_id=authenticated_user_id)
+    return attachment_parse.parse_public_view(document, key)
 
 @router.get("/dsh/conversations/{conversation_id}/sides")
 async def side_list(conversation_id: str, authorization: str | None = Header(default=None)):

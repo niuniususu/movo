@@ -282,12 +282,33 @@ class DshTurnRunner:
             prompt = await continuation_text(self._conversations, binding, message_id, text)
             delivery_prompt = turn_output_prompt(binding, message_id)
             references = reference_prompt((turn_context or {}).get("knowledge_references") or [])
+            # T-0099 §1.1: platform-parsed attachment summaries/excerpts for the
+            # model. The user message stays exactly as persisted; only this
+            # outgoing prompt gains a section. Any failure just omits it.
+            attachment_context = ""
+            try:
+                from app.dsh_runtime.attachment_prompt import attachment_parse_prompt, compose_outgoing_text
+
+                attachment_context = await attachment_parse_prompt(
+                    list((turn_context or {}).get("documents") or []),
+                    main_id=str(binding["tenant_id"]),
+                    user_id=image_owner_user_id or str(binding["user_id"]),
+                )
+            except Exception:  # noqa: BLE001 - attachment summaries never block a turn
+                logger.warning(
+                    "attachment parse prompt enrichment failed",
+                    extra={"event": "attachment.parse_prompt_failed", "message_id": message_id},
+                    exc_info=True,
+                )
+            outgoing_text = compose_outgoing_text(
+                text, prompt, references, delivery_prompt, attachment_context
+            )
             await self._gateway.send(
                 SendRequest(
                     session_id=str(binding["kernel_session_id"]),
                     request_id=request_id,
                     mode=SendMode.FOLLOWUP,
-                    content=[ContentBlock(type="text", data={"text": text if text.strip() == "/compact" else prompt + references + delivery_prompt}), *image_blocks],
+                    content=[ContentBlock(type="text", data={"text": outgoing_text}), *image_blocks],
                     temporal_context=temporal_context,
                     turn_context=kernel_turn_context(turn_context),
                 )
