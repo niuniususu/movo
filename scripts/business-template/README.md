@@ -321,6 +321,28 @@ run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepInd
 
 旧栈限制同 §5.5：`pages[].actions` 的校验/读回/公共输出属于 T-0101 F1 新栈；旧栈上 `setup.mjs` 会在 actions 检查失败（预期），离线自检（selftest）与业务冒烟（e2e-smoke）不依赖新栈。
 
+### 5.7 基础联网工具（web_search / web_extract / ocr_image）
+
+平台已安装并启用 org 级 DSH 插件 `movo-web-tools@0.1.0`（安装 id `6b2fc688df4c5cecf8dce9cc`），所有业务 Agent 都可以用，不必各写一套。可见性规则：
+
+- `pluginIds: []` → 自动看到全部已启用的 org 插件（当前 8 个 active Agent 属于这种）。
+- `pluginIds` 非空 → 只看绑定的插件；要用这三个工具就把 `6b2fc688df4c5cecf8dce9cc` 追加进 `pluginIds` 再 publish（`travel-roadbook` / `poster-demo-mock` / `a2ui-demo` 已追加；`web-scout` 是专用参考 Agent）。
+- `toolAllowlist` 只过滤平台编译的工具，**不过滤 DSH 插件工具**；空数组 = 不限制。插件工具由 DSH runtime host 容器通过与宿主机桥 `http://host.docker.internal:17896` 调用，宿主机桥未启动时先执行 `scripts/web-infra/README.md` 的启动命令（`venv\Scripts\python.exe scripts\web-infra\bridge.py 17896`）。
+
+| 工具 | 参数 | 返回（JSON 文本块，失败也是 `ok:false,error`） |
+|---|---|---|
+| `web_search` | `query`（必填）、`max_results` 1–10（默认 5） | `{ok, query, engine:"keenable", items:[{title,url,snippet,source,publishedAt}], count}`；免费 Keenable 搜索 |
+| `web_extract` | `url`（必填，http/https） | `{ok, title, author, published, language, markdown, truncated, contentChars, extractorType, ...}`；html → webxtract 本地提取正文，非 HTML 返回 `not_html`；最多约 20000 字符 |
+| `ocr_image` | `image_url` 或 `image_base64`（至少一个） | `{ok, text, lines:[{text,score}], engine:"rapidocr", ms}`；本地 RapidOCR 识别图片文字 |
+
+链路：`web_search`（免费渠道 Keenable）→ 对最有价值的 1–3 个 URL 调 `web_extract`（webxtract）→ 需要认字时 `ocr_image`（RapidOCR 本地）。图片**理解**（描述/推理画面）暂未启用：能力目录里已有 `image_extract_facts`（`vision.extract_facts@v1`），但当前没有配置 vision 模型实例；等配置好视觉模型后再接入，不要在本轮假装可用。
+
+写 instructions 时的最小约定（可直接参考 `scripts/web-infra/instructions.md`）：
+
+- 先搜索再读正文；回答附上**标题 + 真实链接 + 日期（有则写）**，正文读不到就说明，不要拿摘要/标题编造。
+- 用户给图片 URL 或要求识别图片文字时调 `ocr_image(image_url=用户给的链接)`；本机样本 `http://host.docker.internal:17896/sample/ocr-test.png`。
+- 明确要求模型「不要输出 `__movo_ui`，不要输出 JSON 或工具指令」。
+
 ## 6. 自定义组件契约
 
 `pages[]` 里加一条 `kind:"component"` 的页面，再由 `uiBindings` 产出 `custom.<name>` 指令触发它。组件 HTML 由平台管理员（你的 setup 脚本）配置，与交互页同一信任级；运行在 `sandbox="allow-scripts allow-forms"`、`referrerpolicy="no-referrer"` 的 opaque origin iframe 里。

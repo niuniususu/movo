@@ -1,0 +1,7 @@
+# movo-web-tools — bundle patch.
+#
+# One host-only row registers the three web infrastructure tools:
+# web_search / web_extract / ocr_image.
+- insert:
+    - id: movo-web-tools
+      name: movo-web-tools

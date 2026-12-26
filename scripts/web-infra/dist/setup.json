@@ -1,0 +1,401 @@
+{
+  "startedAt": "2026-12-26T13:51:55.854Z",
+  "base": "http://localhost:3000",
+  "bridge": {
+    "started": true,
+    "pid": 26164,
+    "url": "http://127.0.0.1:17896",
+    "python": "D:\\movo-poc\\movo\\scripts\\web-infra\\.venv\\Scripts\\python.exe",
+    "log": "D:\\movo-poc\\poc\\t104-evidence\\bridge.log",
+    "ok": true,
+    "service": "movo-web-infra",
+    "port": 17896,
+    "search": {
+      "engine": "keenable"
+    },
+    "extract": {
+      "engine": "webxtract"
+    },
+    "ocr": {
+      "engine": "rapidocr",
+      "available": true
+    }
+  },
+  "plugin": {
+    "id": "6b2fc688df4c5cecf8dce9cc",
+    "name": "movo-web-tools",
+    "version": "0.1.0",
+    "enabled": true,
+    "availability": {
+      "status": "session_exposed",
+      "reason": "invocation_not_verified",
+      "dsh_version": "0.3.0-rc.2",
+      "plugin_version": "0.1.0",
+      "release_compatibility_checked": true,
+      "checks": {
+        "package": true,
+        "runtime": true,
+        "session": true,
+        "invocation": false
+      },
+      "discovered_tools": [
+        "ocr_image",
+        "web_extract",
+        "web_search"
+      ],
+      "session_tools": [
+        "ocr_image",
+        "web_extract",
+        "web_search"
+      ],
+      "workspace_required_tools": [],
+      "capabilities": {
+        "skills": [],
+        "commands": [],
+        "modelProviders": [],
+        "clientModules": [],
+        "webRoutes": [
+          {
+            "kind": "prefix",
+            "path": "/api"
+          },
+          {
+            "kind": "exact",
+            "path": "/connect"
+          },
+          {
+            "kind": "prefix",
+            "path": "/plugins"
+          }
+        ],
+        "remoteEndpoints": [
+          "directoryPicker/createDirectory",
+          "directoryPicker/list",
+          "directoryPicker/pick",
+          "fileUploads/upload",
+          "session/attachment",
+          "session/cancel",
+          "session/control",
+          "session/create",
+          "session/events",
+          "session/follow",
+          "session/fork",
+          "session/list",
+          "session/observeEvent",
+          "session/observeProjections",
+          "session/observeState",
+          "session/page",
+          "session/projections",
+          "session/prompt",
+          "session/rename",
+          "session/search",
+          "session/selectModel",
+          "session/state",
+          "session/updateQueue",
+          "session/wait",
+          "skills/list",
+          "workspace/archiveAllSessions",
+          "workspace/archiveSession",
+          "workspace/create",
+          "workspace/delete",
+          "workspace/follow",
+          "workspace/initializeDefault",
+          "workspace/insertBefore",
+          "workspace/insertSessionBefore",
+          "workspace/pinSession",
+          "workspace/rename",
+          "workspace/unarchiveSession",
+          "workspace/unpinSession"
+        ],
+        "mcpServers": [],
+        "rows": [
+          {
+            "rowId": "movo-web-tools",
+            "moduleName": "movo-web-tools",
+            "entryId": "include:movo-web-tools"
+          }
+        ],
+        "overrides": [],
+        "toolContracts": [
+          {
+            "name": "ocr_image",
+            "description": "识别图片中的文字（本地 RapidOCR，无需外网）：返回纯文本 text 与逐行 lines（text、score）。用户给图片 URL 或要求识别图片文字时调用；image_url 直接传用户给的公网图片链接，也可以传 http://host.docker.internal:17896/sample/ocr-test.png 样本。没有图片地址时可用 image_base64（裸 base64 或 data:image/... 数据 URL）。对复杂版面、手写、模糊图片效果有限，识别不到时如实说明。",
+            "schema": {
+              "additionalProperties": false,
+              "properties": {
+                "image_base64": {
+                  "description": "图片内容：裸 base64 或 data:image/png;base64,... 数据 URL，≤10MB。与 image_url 至少给一个。",
+                  "type": "string"
+                },
+                "image_url": {
+                  "description": "图片地址（http/https 公网图片；本桥的 /sample/ 样本也允许）。与 image_base64 至少给一个。",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          {
+            "name": "web_extract",
+            "description": "抓取指定 URL 的 HTML 并用 webxtract 提取正文：返回标题、作者、发布时间、语言与正文 Markdown（最多约 20000 字符，超出时 truncated=true）。用于读搜索结果或用户给出的网页正文；只支持 http/https 的 HTML 页面，PDF、图片、JSON 等非 HTML 返回 not_html。SSRF 防护会拒绝内网/回环地址；抓不到时不要编造正文，直接说明。",
+            "schema": {
+              "additionalProperties": false,
+              "properties": {
+                "url": {
+                  "description": "要提取正文的 http/https 网页地址（例如 web_search 返回的 URL）。",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "type": "object"
+            }
+          },
+          {
+            "name": "web_search",
+            "description": "联网搜索（免费渠道 Keenable）：返回与查询相关的网页结果，每条含标题、URL、摘要、来源、发布时间。需要网页正文时，对搜索结果里的 URL 再调用 web_extract。搜索结果只是线索，回答用户时要读取正文并附上来源链接。",
+            "schema": {
+              "additionalProperties": false,
+              "properties": {
+                "max_results": {
+                  "description": "返回结果条数，1–10，默认 5。",
+                  "maximum": 10,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "query": {
+                  "description": "搜索关键词，尽量具体；支持中文，例如「杭州西湖 2027 年度会务服务 招标公告」。",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ],
+              "type": "object"
+            }
+          }
+        ],
+        "on_demand_assessment_version": 1
+      }
+    }
+  },
+  "agent": {
+    "id": "01ccf5716a2745f59f6e1b19d6b92a00",
+    "key": "web-scout",
+    "name": "联网研究员",
+    "description": "联网检索与网页阅读：web_search 搜索 → web_extract 提取正文 → ocr_image 识别图片文字；找来源、读正文、带引用回答",
+    "status": "active",
+    "publishedVersion": 1,
+    "pluginIds": [
+      "6b2fc688df4c5cecf8dce9cc"
+    ],
+    "toolAllowlist": [],
+    "pages": 0,
+    "flows": 0,
+    "instructionsChars": 724
+  },
+  "agentsUpdated": [
+    {
+      "id": "fff484f612c04dc583f14afcc87eeed5",
+      "key": "travel-roadbook",
+      "name": "路书规划师",
+      "before": {
+        "pluginIds": [
+          "6b2f420cdf4c5cecf8d895db"
+        ],
+        "publishedVersion": 3,
+        "status": "active"
+      },
+      "after": {
+        "pluginIds": [
+          "6b2f420cdf4c5cecf8d895db",
+          "6b2fc688df4c5cecf8dce9cc"
+        ],
+        "publishedVersion": 4,
+        "status": "active"
+      }
+    },
+    {
+      "id": "01ae426935c74f28bb83ec6a7e2ae3e8",
+      "key": "poster-demo-mock",
+      "name": "海报工作台（MOCK 交互页演示）",
+      "before": {
+        "pluginIds": [
+          "6b2e9997e3068194a8f36a1e"
+        ],
+        "publishedVersion": 5,
+        "status": "active"
+      },
+      "after": {
+        "pluginIds": [
+          "6b2e9997e3068194a8f36a1e",
+          "6b2fc688df4c5cecf8dce9cc"
+        ],
+        "publishedVersion": 6,
+        "status": "active"
+      }
+    },
+    {
+      "id": "993bce561a5c44aeb68f21dc59e94375",
+      "key": "a2ui-demo",
+      "name": "A2UI 数据可视化演示",
+      "before": {
+        "pluginIds": [
+          "6b2e8739e3068194a8f2d9ca"
+        ],
+        "publishedVersion": 1,
+        "status": "active"
+      },
+      "after": {
+        "pluginIds": [
+          "6b2e8739e3068194a8f2d9ca",
+          "6b2fc688df4c5cecf8dce9cc"
+        ],
+        "publishedVersion": 2,
+        "status": "active"
+      }
+    }
+  ],
+  "agentsSkipped": [],
+  "activeAgents": [
+    {
+      "id": "993bce561a5c44aeb68f21dc59e94375",
+      "key": "a2ui-demo",
+      "name": "A2UI 数据可视化演示",
+      "publishedVersion": 2,
+      "pluginIds": [
+        "6b2e8739e3068194a8f2d9ca",
+        "6b2fc688df4c5cecf8dce9cc"
+      ],
+      "seesWebTools": true
+    },
+    {
+      "id": "01ae426935c74f28bb83ec6a7e2ae3e8",
+      "key": "poster-demo-mock",
+      "name": "海报工作台（MOCK 交互页演示）",
+      "publishedVersion": 6,
+      "pluginIds": [
+        "6b2e9997e3068194a8f36a1e",
+        "6b2fc688df4c5cecf8dce9cc"
+      ],
+      "seesWebTools": true
+    },
+    {
+      "id": "fff484f612c04dc583f14afcc87eeed5",
+      "key": "travel-roadbook",
+      "name": "路书规划师",
+      "publishedVersion": 4,
+      "pluginIds": [
+        "6b2f420cdf4c5cecf8d895db",
+        "6b2fc688df4c5cecf8dce9cc"
+      ],
+      "seesWebTools": true
+    },
+    {
+      "id": "01ccf5716a2745f59f6e1b19d6b92a00",
+      "key": "web-scout",
+      "name": "联网研究员",
+      "publishedVersion": 1,
+      "pluginIds": [
+        "6b2fc688df4c5cecf8dce9cc"
+      ],
+      "seesWebTools": true
+    },
+    {
+      "id": "f0bea50757194a48a2c139988b770250",
+      "key": "bid-desk",
+      "name": "标书编制助手",
+      "publishedVersion": 1,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "cd337e58213a4c07865c4d9a01cef036",
+      "key": "poster-agent",
+      "name": "海报设计师",
+      "publishedVersion": 4,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "d05bc3dc06b54b44a62667e9d7233f75",
+      "key": "group-trip-desk",
+      "name": "团队出行方案比选",
+      "publishedVersion": 2,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "190732af396241d68b99a0fd2e44bd2f",
+      "key": "complaint-desk",
+      "name": "投诉处理专员",
+      "publishedVersion": 3,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "212c981a917845f4a925dea64594a13c",
+      "key": "workflow-demo",
+      "name": "工作流示例助手 · 会议行动项",
+      "publishedVersion": 1,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "fbc4df69fd2947fa9a0e69575f21710a",
+      "key": "sales-consultant",
+      "name": "售前总顾问",
+      "publishedVersion": 1,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "7d83cca1cb154c7aa3514ce4559917a9",
+      "key": "procurement",
+      "name": "采购比价助手",
+      "publishedVersion": 1,
+      "pluginIds": [],
+      "seesWebTools": true
+    },
+    {
+      "id": "b14d0c33731e45339ec14d01da584337",
+      "key": "contract-review",
+      "name": "合同审查助手",
+      "publishedVersion": 1,
+      "pluginIds": [],
+      "seesWebTools": true
+    }
+  ],
+  "steps": [
+    "+0.0s spawned bridge python pid 26164 exe D:\\movo-poc\\movo\\scripts\\web-infra\\.venv\\Scripts\\python.exe log D:\\movo-poc\\poc\\t104-evidence\\bridge.log",
+    "+2.1s bridge healthy: port 17896 ocr.available= true",
+    "+2.1s packed: D:\\movo-poc\\movo\\scripts\\web-infra\\dist\\movo-web-tools-0.1.0.tgz 4416 bytes",
+    "+12.4s upload: 200 {\"code\":0,\"message\":\"success\",\"data\":{\"id\":\"6b2fc688df4c5cecf8dce9cc\",\"name\":\"movo-web-tools\",\"version\":\"0.1.0\",\"spec\":\"archive:6b6396c0019fc832cabd3e8f35ba88d8969145463266f2cb0208bf8ba100594c\",\"description\":\"MOVO T-0104a org-level web infrastructure tools: free web search, web page extraction, and local OCR through the host web-infra bridge.\",\"tool_names\":[\"ocr_image\",\"web_extract\",\"web_search\"],",
+    "+12.4s plugin row: {\"id\":\"6b2fc688df4c5cecf8dce9cc\",\"name\":\"movo-web-tools\",\"version\":\"0.1.0\",\"enabled\":false}",
+    "+22.7s verify: 200 {\"code\":0,\"message\":\"success\",\"data\":{\"id\":\"6b2fc688df4c5cecf8dce9cc\",\"name\":\"movo-web-tools\",\"version\":\"0.1.0\",\"spec\":\"archive:6b6396c0019fc832cabd3e8f35ba88d8969145463266f2cb0208bf8ba100594c\",\"description\":\"MOVO T-0104a org-level web infrastructure tools: free web search, web page extraction, and ",
+    "+22.8s enable: 200 {\"code\":0,\"message\":\"success\",\"data\":{\"id\":\"6b2fc688df4c5cecf8dce9cc\",\"name\":\"movo-web-tools\",\"version\":\"0.1.0\",\"spec\":\"archive:6b6396c0019fc832cabd3e8f35ba88d8969145463266f2cb0208bf8ba100594c\",\"description\":\"MOVO T-0104a org-level web infr",
+    "+22.8s plugin availability: {\"status\":\"session_exposed\",\"reason\":\"invocation_not_verified\",\"discovered\":[\"ocr_image\",\"web_extract\",\"web_search\"]}",
+    "+22.8s save agent: 201 {\"id\":\"01ccf5716a2745f59f6e1b19d6b92a00\",\"key\":\"web-scout\",\"name\":\"联网研究员\",\"description\":\"联网检索与网页阅读：web_search 搜索 → web_extract 提取正文 → ocr_image 识别图片文字；找来源、读正文、带引用回答\",\"icon\":\"\",\"themeId\":\"\",\"instructions\":\"# 联网研究员（web-scout）\\n\\n你是 MOVO 的联网研究员，负责用基础联网工具找来源、读正文、带",
+    "+22.8s publish web-scout: 200 {\"id\":\"01ccf5716a2745f59f6e1b19d6b92a00\",\"key\":\"web-scout\",\"publishedVersion\":1}",
+    "+22.8s web-scout: {\"id\":\"01ccf5716a2745f59f6e1b19d6b92a00\",\"key\":\"web-scout\",\"status\":\"active\",\"publishedVersion\":1,\"pluginIds\":[\"6b2fc688df4c5cecf8dce9cc\"]}",
+    "+22.8s active agents: 12 empty pluginIds (auto-visible): bid-desk,poster-agent,group-trip-desk,complaint-desk,workflow-demo,sales-consultant,procurement,contract-review",
+    "+22.8s non-empty pluginIds: web-scout,travel-roadbook,poster-demo-mock,a2ui-demo",
+    "+22.9s publish travel-roadbook : 200 {\"id\":\"fff484f612c04dc583f14afcc87eeed5\",\"key\":\"travel-roadbook\",\"publishedVersion\":4}",
+    "+22.9s bound travel-roadbook {\"pluginIds\":[\"6b2f420cdf4c5cecf8d895db\",\"6b2fc688df4c5cecf8dce9cc\"],\"publishedVersion\":4,\"status\":\"active\"} before pv= 3",
+    "+22.9s publish poster-demo-mock : 200 {\"id\":\"01ae426935c74f28bb83ec6a7e2ae3e8\",\"key\":\"poster-demo-mock\",\"publishedVersion\":6}",
+    "+22.9s bound poster-demo-mock {\"pluginIds\":[\"6b2e9997e3068194a8f36a1e\",\"6b2fc688df4c5cecf8dce9cc\"],\"publishedVersion\":6,\"status\":\"active\"} before pv= 5",
+    "+22.9s publish a2ui-demo : 200 {\"id\":\"993bce561a5c44aeb68f21dc59e94375\",\"key\":\"a2ui-demo\",\"publishedVersion\":2}",
+    "+22.9s bound a2ui-demo {\"pluginIds\":[\"6b2e8739e3068194a8f2d9ca\",\"6b2fc688df4c5cecf8dce9cc\"],\"publishedVersion\":2,\"status\":\"active\"} before pv= 1",
+    "+22.9s SETUP OK plugin=6b2fc688df4c5cecf8dce9cc (movo-web-tools@0.1.0, availability=session_exposed) agent=web-scout pv=1 bound=travel-roadbook,poster-demo-mock,a2ui-demo bridge=17896"
+  ],
+  "tgz": "D:\\movo-poc\\movo\\scripts\\web-infra\\dist\\movo-web-tools-0.1.0.tgz",
+  "upload": {
+    "status": 200,
+    "body": "{\"code\":0,\"message\":\"success\",\"data\":{\"id\":\"6b2fc688df4c5cecf8dce9cc\",\"name\":\"movo-web-tools\",\"version\":\"0.1.0\",\"spec\":\"archive:6b6396c0019fc832cabd3e8f35ba88d8969145463266f2cb0208bf8ba100594c\",\"description\":\"MOVO T-0104a org-level web infrastructure tools: free web search, web page extraction, and local OCR through the host web-infra bridge.\",\"tool_names\":[\"ocr_image\",\"web_extract\",\"web_search\"],\"enabled\":false,\"scope\":\"organization\",\"engine\":\"dsh\",\"source\":\"upload\",\"archive_id\":\"ba3f47f1be2c4292aab37f51033b3a5b\",\"availability\":{\"status\":\"session_exposed\",\"reason\":\"invocation_not_verified\",\"dsh_version\":\"0.3.0-rc.2\",\"plugin_version\":\"0.1.0\",\"release_compatibility_checked\":true,\"checks\":{\"package\":true,\"runtime\":true,\"session\":true,\"invocation\":false},\"discovered_tools\":[\"ocr_image\",\"web_extract\",\"web_search\"],\"session_tools\":[\"ocr_image\",\"web_extract\",\"web_search\"],\"workspace_required_tools\":[],\"capabilities\":{\"skills\":[],\"commands\":[],\"modelProviders\":[],\"clientModules\":[],\"webRoutes"
+  },
+  "agentBefore": null,
+  "agentAction": "created",
+  "ok": true,
+  "finishedAt": "2026-12-26T13:52:18.789Z"
+}
