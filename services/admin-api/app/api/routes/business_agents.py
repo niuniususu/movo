@@ -56,6 +56,14 @@ MAX_PAGE_TITLE_CHARS = 200
 MAX_STEP_TITLE_CHARS = 100
 MAX_CONFIG_BYTES = 2_000_000  # pages + flows total (compact JSON, UTF-8 bytes)
 MAX_SCHEMA_BYTES = 64_000
+# T-0101: component-page action metadata (labels for host-rendered buttons).
+PAGE_ACTION_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
+MAX_PAGE_ACTIONS = 20
+MAX_PAGE_ACTION_LABEL_CHARS = 60
+MAX_PAGE_ACTION_FIELDS = 30
+MAX_PAGE_ACTION_FIELD_KEY_CHARS = 64
+MAX_PAGE_ACTION_FIELD_VALUE_CHARS = 120
+PAGE_ACTION_KEYS = frozenset({"name", "label", "fields"})
 
 # Declarative uiBindings (T-0098 §2): tool result JSON -> movo.ui directive.
 # The tool name is the compiled runtime tool name (payload.name), which follows
@@ -393,6 +401,66 @@ def _validate_page_schema(pid: str, schema: Any) -> None:
         raise HTTPException(status_code=400, detail=f"page {pid} schema is too large (max {MAX_SCHEMA_BYTES} chars)")
 
 
+def _validate_page_actions(page: dict[str, Any], page_kind: str) -> None:
+    """Validate optional component-page ``actions`` metadata (T-0101)."""
+    if "actions" not in page:
+        return
+    pid = str(page.get("id") or "")
+    if page_kind != "component":
+        raise HTTPException(
+            status_code=400,
+            detail=f"page {pid} actions are only allowed on kind=component pages (remove actions or use kind=component)",
+        )
+    actions = page.get("actions")
+    if not isinstance(actions, list) or len(actions) > MAX_PAGE_ACTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"page {pid} actions must be an array (max {MAX_PAGE_ACTIONS})",
+        )
+    seen: set[str] = set()
+    for index, action in enumerate(actions):
+        where = f"page {pid} actions[{index}]"
+        if not isinstance(action, dict):
+            raise HTTPException(status_code=400, detail=f"{where} must be an object")
+        unknown = sorted(str(key) for key in action if key not in PAGE_ACTION_KEYS)
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"{where} has unknown keys: {', '.join(unknown)}")
+        name = action.get("name")
+        if not isinstance(name, str) or not PAGE_ACTION_NAME_RE.match(name):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{where} name must match ^[A-Za-z][A-Za-z0-9_.:-]{{0,63}}$",
+            )
+        if name in seen:
+            raise HTTPException(status_code=400, detail=f"page {pid} has duplicate action name: {name}")
+        seen.add(name)
+        label = action.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > MAX_PAGE_ACTION_LABEL_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"page {pid} action {name} label must be a non-empty string (max {MAX_PAGE_ACTION_LABEL_CHARS} chars)",
+            )
+        if "fields" not in action:
+            continue
+        fields = action.get("fields")
+        if not isinstance(fields, dict) or len(fields) > MAX_PAGE_ACTION_FIELDS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"page {pid} action {name} fields must be an object (max {MAX_PAGE_ACTION_FIELDS} keys)",
+            )
+        for key, value in fields.items():
+            if not isinstance(key, str) or not key.strip() or len(key) > MAX_PAGE_ACTION_FIELD_KEY_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"page {pid} action {name} fields keys must be non-empty strings (max {MAX_PAGE_ACTION_FIELD_KEY_CHARS} chars)",
+                )
+            if not isinstance(value, str) or not value.strip() or len(value) > MAX_PAGE_ACTION_FIELD_VALUE_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"page {pid} action {name} field {key} value must be a non-empty string (max {MAX_PAGE_ACTION_FIELD_VALUE_CHARS} chars)",
+                )
+
+
 def _validate_flows(flows: Any, page_ids: set[str], page_kinds: dict[str, str] | None = None) -> None:
     """Validate the optional declarative ``flows`` capability list."""
     if flows is None:
@@ -440,16 +508,25 @@ def _validate_flows(flows: Any, page_ids: set[str], page_kinds: dict[str, str] |
                     raise HTTPException(status_code=400, detail=f"flow {fid} references unknown page: {page_id}")
             if step_type == "custom":
                 # A custom component step names the component page it renders
-                # (``componentId``; ``pageId`` accepted as an alias).
+                # (``componentId``; ``pageId`` accepted as an alias). T-0101:
+                # the reference is mandatory and must be a kind=component page.
                 component_id = step.get("componentId", step.get("pageId"))
-                if component_id is not None:
-                    if not isinstance(component_id, str) or not re.match(PAGE_ID_PATTERN, component_id):
-                        raise HTTPException(status_code=400, detail=f"flow {fid} custom step needs a valid componentId")
-                    if page_kinds is not None and page_kinds.get(component_id) != "component":
+                if not isinstance(component_id, str) or not re.match(PAGE_ID_PATTERN, component_id):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"flow {fid} custom step needs componentId (or pageId) pointing to a kind=component page",
+                    )
+                if page_kinds is None:
+                    if component_id not in page_ids:
                         raise HTTPException(
                             status_code=400,
-                            detail=f"flow {fid} custom step must reference a component page: {component_id}",
+                            detail=f"flow {fid} custom step must reference a known component page via componentId: {component_id}",
                         )
+                elif page_kinds.get(component_id) != "component":
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"flow {fid} custom step must reference a kind=component page via componentId: {component_id}",
+                    )
 
 
 def _validate_ui_path(path: Any, where: str) -> None:
@@ -614,6 +691,8 @@ async def _validate_publish(main_id: str, doc: dict[str, Any]) -> None:
                     status_code=400,
                     detail=f"page {pid} display must be 'inline' or 'drawer'",
                 )
+        # T-0101: optional actions metadata (component pages only).
+        _validate_page_actions(page, kind)
     flows = doc.get("flows") or []
     _validate_flows(flows, seen_pages, page_kinds)
     _validate_ui_bindings(doc.get("ui_bindings"), page_kinds)

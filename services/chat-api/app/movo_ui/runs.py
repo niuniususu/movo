@@ -201,7 +201,9 @@ def _step_matches(step: Any, directive: dict[str, Any]) -> bool:
         if not directive_type.startswith("custom."):
             return False
         wanted = str(step.get("componentId") or "")
-        return not wanted or wanted == str(directive.get("componentId") or "")
+        if not wanted:
+            return False
+        return wanted == str(directive.get("componentId") or "")
     if step_type != directive_type:
         return False
     if step_type == "open_form":

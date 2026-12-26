@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from app.business_agents import conversation_agent, load_published_agent
@@ -27,6 +28,15 @@ from app.movo_ui.protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+# T-0101: component-page action metadata exposed by interaction-pages/manifest.
+MAX_PAGE_ACTIONS = 20
+PAGE_ACTION_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
+MAX_PAGE_ACTION_LABEL_CHARS = 60
+MAX_PAGE_ACTION_FIELDS = 30
+MAX_PAGE_ACTION_FIELD_KEY_CHARS = 64
+MAX_PAGE_ACTION_FIELD_VALUE_CHARS = 120
+PAGE_ACTION_KEYS = frozenset({"name", "label", "fields"})
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +105,43 @@ def find_page(agent: dict[str, Any] | None, page_id: str) -> dict[str, Any] | No
     return None
 
 
+def normalize_page_actions(actions: Any) -> list[dict[str, Any]]:
+    """Return public component-page ``actions`` metadata, or ``[]`` when invalid.
+
+    Admin-api validates this shape at publish time; the runtime repeats a
+    defensive check so old / hand-written snapshots never leak malformed data.
+    """
+    if not isinstance(actions, list) or not actions or len(actions) > MAX_PAGE_ACTIONS:
+        return []
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for action in actions:
+        if not isinstance(action, dict) or any(key not in PAGE_ACTION_KEYS for key in action):
+            return []
+        name = action.get("name")
+        if not isinstance(name, str) or not PAGE_ACTION_NAME_RE.match(name) or name in seen:
+            return []
+        seen.add(name)
+        label = action.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > MAX_PAGE_ACTION_LABEL_CHARS:
+            return []
+        item: dict[str, Any] = {"name": name, "label": label}
+        if "fields" in action:
+            fields = action.get("fields")
+            if not isinstance(fields, dict) or len(fields) > MAX_PAGE_ACTION_FIELDS:
+                return []
+            normalized_fields: dict[str, str] = {}
+            for key, value in fields.items():
+                if not isinstance(key, str) or not key.strip() or len(key) > MAX_PAGE_ACTION_FIELD_KEY_CHARS:
+                    return []
+                if not isinstance(value, str) or not value.strip() or len(value) > MAX_PAGE_ACTION_FIELD_VALUE_CHARS:
+                    return []
+                normalized_fields[key] = value
+            item["fields"] = normalized_fields
+        normalized.append(item)
+    return normalized
+
+
 def page_public_meta(page: dict[str, Any]) -> dict[str, Any]:
     """Page metadata exposed by interaction-pages/manifest (no HTML)."""
     # T-0099: ``kind`` is "component" for reusable custom HTML components and
@@ -115,6 +162,10 @@ def page_public_meta(page: dict[str, Any]) -> dict[str, Any]:
         meta["schema"] = page["schema"]
     if page.get("ttlSeconds") is not None:
         meta["ttlSeconds"] = clamp_ttl(page.get("ttlSeconds"))
+    if kind == "component":
+        actions = normalize_page_actions(page.get("actions"))
+        if actions:
+            meta["actions"] = actions
     return meta
 
 

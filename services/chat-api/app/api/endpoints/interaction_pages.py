@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.principal import ApiPrincipal, require_api_principal
 from app.business_agents import conversation_agent, load_published_agent
+from app.movo_ui.service import normalize_page_actions
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,10 @@ def _page_meta(page: dict[str, Any]) -> dict[str, Any]:
     ttl = page.get("ttlSeconds")
     if isinstance(ttl, int) and not isinstance(ttl, bool) and MIN_TTL_SECONDS <= ttl <= MAX_TTL_SECONDS:
         meta["ttlSeconds"] = ttl
+    if kind == "component":
+        actions = normalize_page_actions(page.get("actions"))
+        if actions:
+            meta["actions"] = actions
     return meta
 
 
