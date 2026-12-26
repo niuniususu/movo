@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>投标审校看板</title>
+<!--
+  自定义 HTML 组件（T-0103 bid-demo）：pages[].kind = "component", display = "inline"。
+  契约要点（业务模板 §5.5 / §6）：
+   1. 自包含单文件 HTML：无外链脚本/样式/字体/图片；不使用 localStorage/sessionStorage；不 fetch 宿主接口；
+      不校验 event.origin（opaque origin iframe），不用 100vh 撑满。
+   2. 启动后 window.parent.postMessage({type:'movo:component-ready', componentId:'bid-review'}, '*')。
+   3. 监听 movo:component-init：e.data.data = uiBindings 里 custom.bidReview 的 data
+      （ticketId/title/subtitle/version/summary/items/qualifications/gaps/chapters/feedbackEcho）。
+   4. 用户动作：MovoComponent.emit(action, payload) → 宿主发用户消息
+      [组件操作] {"componentId":"bid-review","action":"confirm","data":{"ticketId":"…","version":N}}
+      或 [组件操作] {... "action":"revise","data":{"instruction":"…"}}。
+      emit 返回 Promise<{ok,error?,message?}>；pending 时两个按钮都禁用并显示「处理中…」，失败恢复按钮与提示。
+      无 MovoComponent 时退回 postMessage movo:component-action，并在提示中说明走了兼容通道。
+   5. 所有动态文本用 textContent 写入；不在 HTML 里嵌凭证，不自己发业务请求。
+-->
+<style>
+  :root { --ink:#172331; --muted:#5f6d7e; --line:#dfe6ee; --paper:#ffffff; --bg:#f5f8fb; --brand:#1f4e79; --brand-ink:#173a5c; --brand-soft:#e8f0f8; --ok:#08694d; --ok-bg:#e6f5ee; --warn:#8a5511; --warn-bg:#fdf2dd; --bad:#a3281b; --bad-bg:#fdebe8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); font: 13px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .card { max-width: 900px; margin: 0 auto; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 8px 26px rgba(23, 35, 49, .08); }
+  .hero { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px 15px; background: linear-gradient(155deg, #eef4fb 0%, #fbfaf4 70%, #fcfdfe 100%); border-bottom: 1px solid var(--line); }
+  .hero-main { min-width: 0; }
+  .eyebrow { margin: 0 0 3px; color: var(--brand); font-size: 11px; font-weight: 700; letter-spacing: .13em; }
+  h2 { margin: 0; font-size: 20px; line-height: 1.35; letter-spacing: -.01em; word-break: break-word; }
+  .lead { margin: 5px 0 0; color: #526273; font-size: 12.5px; line-height: 1.6; word-break: break-word; }
+  .meta { margin-left: auto; display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; flex: none; max-width: 46%; }
+  .chip { display: inline-flex; align-items: center; font-size: 11px; line-height: 1.5; color: #2e5f52; background: var(--ok-bg); border: 1px solid #c4e6d7; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+  .chip.gray { color: var(--muted); background: #f4f6f9; border-color: var(--line); }
+  .chip.warm { color: var(--warn); background: var(--warn-bg); border-color: #efd9ad; }
+  .chip.blue { color: var(--brand-ink); background: var(--brand-soft); border-color: #c5d8ec; }
+  .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); background: #fcfdfe; }
+  .stat { padding: 12px 18px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .stat:last-child { border-right: 0; }
+  .stat-label { color: var(--muted); font-size: 11px; }
+  .stat-value { font-size: 20px; font-weight: 800; color: var(--brand-ink); letter-spacing: -.01em; line-height: 1.35; }
+  .stat-sub { color: var(--muted); font-size: 11px; line-height: 1.5; }
+  .bar { height: 5px; border-radius: 999px; background: #e4ebf3; overflow: hidden; margin-top: 5px; }
+  .bar-fill { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #2f7d5e, #3f8fbe); border-radius: 999px; transition: width .3s; }
+  .section { padding: 16px 20px 0; }
+  .section-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
+  .section-head h3 { margin: 0; font-size: 14px; letter-spacing: .01em; }
+  .section-note { margin-left: auto; color: var(--muted); font-size: 11px; text-align: right; }
+  .score-list { display: flex; flex-direction: column; gap: 6px; }
+  .score-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 10px; background: #fff; }
+  .score-row.status-covered { border-left-color: #1b8a68; }
+  .score-row.status-partial { border-left-color: #c4901a; background: #fffdf7; }
+  .score-row.status-missing { border-left-color: #c0392b; background: #fffafa; }
+  .score-id { flex: none; display: inline-grid; place-items: center; min-width: 34px; height: 26px; padding: 0 6px; border-radius: 7px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; font-weight: 800; }
+  .score-main { flex: 1 1 auto; min-width: 0; }
+  .score-title { margin: 0; font-size: 13px; line-height: 1.5; font-weight: 700; overflow-wrap: anywhere; }
+  .score-note { margin: 3px 0 0; color: #4e5d6e; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+  .score-chapter { margin: 2px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+  .score-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .score-max { color: #37475a; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .badge { display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px; white-space: nowrap; border: 1px solid transparent; }
+  .badge.status-covered { color: var(--ok); background: var(--ok-bg); border-color: #c4e6d7; }
+  .badge.status-partial { color: var(--warn); background: var(--warn-bg); border-color: #efd9ad; }
+  .badge.status-missing { color: var(--bad); background: var(--bad-bg); border-color: #f3c7c1; }
+  .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; }
+  .qual-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .qual { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+  .qual-mark { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; font-size: 11px; font-weight: 800; background: var(--ok-bg); color: var(--ok); }
+  .qual.status-warn .qual-mark { background: var(--warn-bg); color: var(--warn); }
+  .qual.status-missing .qual-mark { background: var(--bad-bg); color: var(--bad); }
+  .qual-body { min-width: 0; }
+  .qual-label { display: block; font-size: 12px; font-weight: 700; line-height: 1.5; color: #243343; overflow-wrap: anywhere; }
+  .qual-detail { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; overflow-wrap: anywhere; }
+  .gap-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .gap { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid #efd9ad; border-radius: 9px; background: #fffbf2; color: #6e4a12; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+  .gap-mark { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; font-size: 11px; font-weight: 800; background: var(--warn-bg); color: var(--warn); }
+  .empty { margin: 0; padding: 12px; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); font-size: 12px; text-align: center; background: #fbfcfe; }
+  .empty.ok-empty { color: var(--ok); border-color: #c4e6d7; background: #f3fbf7; }
+  .chapter-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .chapter { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; min-width: 0; }
+  .chapter-no { flex: none; font-size: 11px; font-weight: 700; color: var(--brand-ink); background: var(--brand-soft); border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+  .chapter-title { font-size: 12px; font-weight: 600; min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+  .chapter-meta { flex: 1 0 100%; color: var(--muted); font-size: 10.5px; margin-top: 1px; }
+  .actions { margin: 16px 20px 0; padding: 13px 14px; border: 1px solid #c5d8ec; border-radius: 12px; background: #f4f8fc; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; border: 1px solid #c5d8ec; border-radius: 9px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 700; color: var(--brand-ink); background: #f6fafd; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+  .btn:hover:not(:disabled) { background: #e5eff8; border-color: #9dbad5; }
+  .btn.primary { border-color: var(--brand); background: var(--brand); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: var(--brand-ink); border-color: var(--brand-ink); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  #btn-confirm { width: 100%; padding: 10px 16px; font-size: 13.5px; }
+  .actions-help { margin: 6px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+  .revise { margin: 12px 20px 0; padding: 12px 14px; border: 1px dashed #b9cbdc; border-radius: 12px; background: #f8fafc; }
+  .revise-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin-bottom: 6px; }
+  .revise-head label { color: #2c4357; font-size: 12px; font-weight: 700; }
+  .revise-help { color: var(--muted); font-size: 11px; }
+  .revise-row { display: flex; gap: 8px; align-items: flex-end; }
+  .revise-row textarea { flex: 1 1 auto; min-width: 0; min-height: 46px; resize: vertical; border: 1px solid #cbdae8; border-radius: 9px; padding: 7px 9px; font: inherit; font-size: 12px; color: var(--ink); background: #fff; outline: none; }
+  .revise-row textarea:focus { border-color: #5c8fbe; box-shadow: 0 0 0 3px rgba(31, 78, 121, .12); }
+  .revise-tip { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+  .action-hint { margin: 10px 20px 0; min-height: 18px; font-size: 12px; color: #4e5d6e; word-break: break-word; }
+  .action-hint.ok { color: var(--ok); }
+  .action-hint.bad { color: var(--bad); }
+  .footnote { margin: 8px 20px 0; padding: 0 0 15px; color: #8c99a8; font-size: 10.5px; line-height: 1.65; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 760px) {
+    .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat:nth-child(2) { border-right: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .two-col { grid-template-columns: 1fr; }
+    .chapter-list { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .hero { flex-wrap: wrap; }
+    .meta { max-width: 100%; margin-left: 0; justify-content: flex-start; }
+    .score-row { flex-wrap: wrap; }
+    .score-side { flex-direction: row; width: 100%; justify-content: flex-start; padding-left: 44px; align-items: center; }
+    .revise-row { flex-direction: column; align-items: stretch; }
+    .revise-row .btn { width: 100%; }
+  }
+  @media (max-width: 420px) {
+    .summary { grid-template-columns: 1fr; }
+    .stat { border-right: 0; border-top: 1px solid var(--line); }
+    .stat:first-child { border-top: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="card" id="bid-review-card" data-component="bid-review">
+  <div class="hero">
+    <div class="hero-main">
+      <p class="eyebrow">MOVO · 标书编制助手</p>
+      <h2 id="review-title">投标审校看板</h2>
+      <p class="lead" id="review-subtitle">查看评分项覆盖、资格条件与待补充项，确认审校后生成投标书。</p>
+    </div>
+    <div class="meta" id="review-meta" aria-label="版本与审校状态"></div>
+  </div>
+
+  <div class="summary" id="summary-grid" aria-label="审校摘要">
+    <div class="stat">
+      <span class="stat-label">评分项总分</span>
+      <span class="stat-value" id="summary-total">—</span>
+      <span class="stat-sub">共 <span id="summary-item-count">0</span> 个评分项</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">覆盖率</span>
+      <span class="stat-value" id="summary-coverage">—</span>
+      <span class="stat-sub">已覆盖 <span id="summary-covered">—</span> 分</span>
+      <div class="bar" id="coverage-bar-wrap" role="progressbar" aria-label="评分项覆盖率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="bar-fill" id="coverage-bar"></span></div>
+    </div>
+    <div class="stat">
+      <span class="stat-label">待补充缺口</span>
+      <span class="stat-value" id="summary-gaps">—</span>
+      <span class="stat-sub">部分覆盖 <span id="summary-partial">0</span> 项</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">章节总字数</span>
+      <span class="stat-value" id="summary-words">—</span>
+      <span class="stat-sub"><span id="summary-chapter-count">0</span> 章蓝图</span>
+    </div>
+  </div>
+
+  <section class="section">
+    <div class="section-head"><h3>评分项覆盖矩阵</h3><span class="section-note" id="score-note"></span></div>
+    <div class="score-list" id="score-matrix"></div>
+    <div class="empty" id="score-empty" style="display:none">评分项数据还没有准备好，请稍后重新获取审校结果。</div>
+  </section>
+
+  <div class="two-col">
+    <section class="section">
+      <div class="section-head"><h3>资格条件清单</h3><span class="section-note" id="qualification-note"></span></div>
+      <ul class="qual-list" id="qualification-list"></ul>
+      <div class="empty" id="qualification-empty" style="display:none">资格条件数据还没有准备好。</div>
+    </section>
+    <section class="section">
+      <div class="section-head"><h3>待补充 / 风险</h3><span class="section-note" id="gap-note"></span></div>
+      <ul class="gap-list" id="gaps-list"></ul>
+      <div class="empty ok-empty" id="gaps-empty" style="display:none">无待补充项</div>
+    </section>
+  </div>
+
+  <section class="section">
+    <div class="section-head"><h3>章节蓝图</h3><span class="section-note">确认审校后按蓝图出稿</span></div>
+    <ol class="chapter-list" id="chapters-list"></ol>
+    <div class="empty" id="chapters-empty" style="display:none">章节蓝图还没有准备好。</div>
+  </section>
+
+  <div class="actions">
+    <button class="btn primary" id="btn-confirm" type="button" disabled>确认审校，生成标书</button>
+    <p class="actions-help">确认后按当前版本生成完整投标书（mock 演示稿），仍可回对话继续修改。</p>
+  </div>
+
+  <div class="revise" id="revise-panel">
+    <div class="revise-head">
+      <label for="revise-input">需要修改</label>
+      <span class="revise-help">也可以直接在对话里说，比如「把第 3 章智慧会务写深一点，并补充大屏数据看板」「预算改成 150 万」。</span>
+    </div>
+    <div class="revise-row">
+      <textarea id="revise-input" maxlength="500" rows="2" placeholder="把第 3 章智慧会务写深一点，并补充大屏数据看板"></textarea>
+      <button class="btn" id="btn-revise" type="button" disabled>提交修改要求</button>
+    </div>
+    <p class="revise-tip">修改要求会发给标书编制助手，按新版本重新编制与审校。</p>
+  </div>
+
+  <p class="action-hint" id="action-hint" role="status" aria-live="polite"></p>
+  <p class="footnote">审校与报价为 mock 演示数据，仅用于流程演示，不构成真实投标或法务意见；正式投标前请由人工与法务复核。</p>
+</div>
+
+<script>
+(function () {
+  var COMPONENT_ID = 'bid-review';
+  var LABEL_CONFIRM = '确认审校，生成标书';
+  var LABEL_REVISE = '提交修改要求';
+  var LABEL_BUSY = '处理中…';
+  var LABEL_CONFIRMED = '已确认，正在生成标书…';
+  var STATUS_TEXT = { covered: '已覆盖', partial: '部分覆盖', missing: '待补充' };
+  var STATUS_CLASS = { covered: 'status-covered', partial: 'status-partial', missing: 'status-missing' };
+  var state = { data: null, busy: false, locked: false, confirmed: false };
+
+  function byId(id) { return document.getElementById(id); }
+  function txt(id, value) { var n = byId(id); if (n) n.textContent = value == null ? '' : String(value); }
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function asArray(value) { return Array.isArray(value) ? value : []; }
+  function str(value) { return value === undefined || value === null ? '' : String(value); }
+  function formatInt(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return '0';
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function clampPercent(value) {
+    var n = Number(value);
+    if (!isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  }
+  function shorten(value, max) {
+    var s = str(value);
+    return s.length > max ? s.slice(0, max) + '…' : s;
+  }
+  function statusClass(status) { return STATUS_CLASS[str(status)] || 'status-missing'; }
+  function statusText(status) { return STATUS_TEXT[str(status)] || '待补充'; }
+  function hasReview() {
+    return Boolean(state.data && str(state.data.ticketId) && asArray(state.data.items).length > 0);
+  }
+
+  // 向宿主发组件动作；优先用桥注入的 MovoComponent.emit（返回 Promise{ok,error,message}）。
+  function emit(action, payload) {
+    var data = payload && typeof payload === 'object' ? payload : {};
+    try {
+      if (window.MovoComponent && typeof window.MovoComponent.emit === 'function') {
+        var result = window.MovoComponent.emit(action, data);
+        if (result && typeof result.then === 'function') return result;
+        if (result === false) return Promise.resolve({ ok: false, error: 'unavailable', message: '当前不在对话里，无法发送操作。' });
+        return Promise.resolve({ ok: true });
+      }
+    } catch (e) { /* fall through to a raw bridge message */ }
+    try {
+      window.parent.postMessage({ type: 'movo:component-action', componentId: COMPONENT_ID, action: action, data: data }, '*');
+      return Promise.resolve({ ok: true, fallback: true });
+    } catch (e2) {
+      return Promise.resolve({ ok: false, error: 'post_failed', message: '无法把操作发送给宿主，请重试' });
+    }
+  }
+
+  function setHint(message, tone) {
+    var node = byId('action-hint');
+    if (!node) return;
+    node.textContent = message || '';
+    node.className = 'action-hint' + (tone ? ' ' + tone : '');
+  }
+  function failureText(result, fallback) {
+    if (result && typeof result === 'object') {
+      if (result.message) return String(result.message);
+      if (result.error) return String(result.error);
+    }
+    return fallback || '宿主未响应，请重试';
+  }
+
+  function syncButtons() {
+    var ready = hasReview();
+    var confirmBtn = byId('btn-confirm');
+    var reviseBtn = byId('btn-revise');
+    var input = byId('revise-input');
+    var text = input ? String(input.value || '').trim() : '';
+    if (confirmBtn) {
+      confirmBtn.disabled = Boolean(state.busy || state.locked || !ready);
+      confirmBtn.textContent = state.busy ? LABEL_BUSY : (state.confirmed ? LABEL_CONFIRMED : LABEL_CONFIRM);
+    }
+    if (reviseBtn) {
+      reviseBtn.disabled = Boolean(state.busy || state.locked || !ready || !text);
+      reviseBtn.textContent = state.busy ? LABEL_BUSY : LABEL_REVISE;
+    }
+  }
+  function setBusy(busy) {
+    state.busy = Boolean(busy);
+    syncButtons();
+  }
+  function addChip(text, tone) {
+    var meta = byId('review-meta');
+    if (!meta) return;
+    meta.appendChild(el('span', 'chip' + (tone ? ' ' + tone : ''), text));
+  }
+
+  function buildScoreRow(item, index) {
+    var data = item && typeof item === 'object' ? item : {};
+    var status = str(data.status) || 'missing';
+    var row = el('article', 'score-row ' + statusClass(status));
+    row.setAttribute('data-item-id', str(data.id));
+    row.setAttribute('data-status', status);
+    row.appendChild(el('span', 'score-id', str(data.id || ('S' + (index + 1)))));
+    var main = el('div', 'score-main');
+    main.appendChild(el('h4', 'score-title', str(data.title || '评分项')));
+    var note = str(data.note || '');
+    if (note) main.appendChild(el('p', 'score-note', note));
+    var chapter = str(data.chapter || '');
+    var chapterTitle = str(data.chapterTitle || '');
+    main.appendChild(el('p', 'score-chapter', '对应章节：' + chapter + (chapterTitle ? ' · ' + chapterTitle : '')));
+    row.appendChild(main);
+    var side = el('div', 'score-side');
+    var maxScore = Number(data.maxScore);
+    side.appendChild(el('span', 'score-max', isFinite(maxScore) ? formatInt(maxScore) + ' 分' : '— 分'));
+    side.appendChild(el('span', 'badge ' + statusClass(status), statusText(status)));
+    row.appendChild(side);
+    return row;
+  }
+
+  function buildQualification(item, index) {
+    var data = item && typeof item === 'object' ? item : {};
+    var status = str(data.status) || 'missing';
+    var li = el('li', 'qual status-' + (status === 'ok' ? 'ok' : (status === 'warn' ? 'warn' : 'missing')));
+    li.setAttribute('data-qual-index', String(index));
+    li.setAttribute('data-status', status);
+    li.appendChild(el('span', 'qual-mark', status === 'ok' ? '✓' : (status === 'missing' ? '×' : '!')));
+    var body = el('div', 'qual-body');
+    body.appendChild(el('strong', 'qual-label', str(data.label || '资格条件')));
+    var detail = str(data.detail || '');
+    if (detail) body.appendChild(el('p', 'qual-detail', detail));
+    li.appendChild(body);
+    return li;
+  }
+
+  function buildGap(gap) {
+    var li = el('li', 'gap');
+    li.appendChild(el('span', 'gap-mark', '!'));
+    li.appendChild(el('span', 'gap-text', str(gap)));
+    return li;
+  }
+
+  function buildChapter(item, index) {
+    var data = item && typeof item === 'object' ? item : {};
+    var no = Number(data.no);
+    if (!isFinite(no) || no <= 0) no = index + 1;
+    var li = el('li', 'chapter');
+    li.setAttribute('data-chapter-no', String(no));
+    li.appendChild(el('span', 'chapter-no', '第 ' + no + ' 章'));
+    li.appendChild(el('span', 'chapter-title', str(data.title || '章节标题待补充')));
+    var words = Number(data.words);
+    var score = Number(data.score);
+    li.appendChild(el('span', 'chapter-meta',
+      (isFinite(words) ? formatInt(words) : '—') + ' 字 · ' + (isFinite(score) ? formatInt(score) : '—') + ' 分'));
+    return li;
+  }
+
+  function render(data) {
+    data = data && typeof data === 'object' ? data : {};
+    state.data = data;
+    state.busy = false;
+    state.locked = false;
+    state.confirmed = false;
+
+    var summary = data.summary && typeof data.summary === 'object' ? data.summary : {};
+    var items = asArray(data.items);
+    var qualifications = asArray(data.qualifications);
+    var gaps = asArray(data.gaps);
+    var chapters = asArray(data.chapters);
+    var version = Number(data.version);
+    if (!isFinite(version) || version < 1) version = 1;
+
+    txt('review-title', data.title || '投标审校看板');
+    txt('review-subtitle', data.subtitle || '查看评分项覆盖、资格条件与待补充项，确认审校后生成投标书。');
+
+    var meta = byId('review-meta');
+    if (meta) meta.textContent = '';
+    addChip('第 ' + Math.round(version) + ' 版', version > 1 ? 'warm' : 'blue');
+    addChip('已审校', '');
+    var echo = str(data.feedbackEcho);
+    if (echo) addChip('已按要求调整：' + shorten(echo, 30), 'warm');
+
+    var totalScore = Number(summary.totalScore);
+    if (!isFinite(totalScore)) totalScore = 0;
+    var coveredScore = Number(summary.coveredScore);
+    if (!isFinite(coveredScore)) coveredScore = 0;
+    var coverage = clampPercent(summary.coverage);
+    var gapCount = isFinite(Number(summary.gapCount)) ? Number(summary.gapCount) : gaps.length;
+    var wordCount = Number(summary.wordCount);
+    if (!isFinite(wordCount)) wordCount = 0;
+
+    txt('summary-total', formatInt(totalScore) + ' 分');
+    txt('summary-item-count', formatInt(items.length));
+    txt('summary-coverage', coverage + '%');
+    txt('summary-covered', formatInt(coveredScore) + ' 分');
+    txt('summary-gaps', formatInt(gapCount) + ' 项');
+    txt('summary-partial', formatInt(isFinite(Number(summary.partialCount)) ? Number(summary.partialCount) : 0));
+    txt('summary-words', formatInt(wordCount) + ' 字');
+    txt('summary-chapter-count', formatInt(chapters.length));
+
+    var bar = byId('coverage-bar');
+    if (bar) bar.style.width = coverage + '%';
+    var barWrap = byId('coverage-bar-wrap');
+    if (barWrap) {
+      barWrap.setAttribute('aria-valuemin', '0');
+      barWrap.setAttribute('aria-valuemax', '100');
+      barWrap.setAttribute('aria-valuenow', String(coverage));
+    }
+
+    txt('score-note', items.length
+      ? (formatInt(isFinite(Number(summary.coveredCount)) ? Number(summary.coveredCount) : 0) + ' 项已覆盖 · '
+        + formatInt(isFinite(Number(summary.partialCount)) ? Number(summary.partialCount) : 0) + ' 项部分覆盖')
+      : '');
+    var matrix = byId('score-matrix');
+    if (matrix) matrix.textContent = '';
+    for (var i = 0; i < items.length; i += 1) {
+      if (matrix) matrix.appendChild(buildScoreRow(items[i], i));
+    }
+    var scoreEmpty = byId('score-empty');
+    if (scoreEmpty) {
+      scoreEmpty.style.display = items.length ? 'none' : 'block';
+      if (!items.length) scoreEmpty.textContent = '评分项数据还没有准备好，请稍后重新获取审校结果。';
+    }
+
+    txt('qualification-note', qualifications.length ? qualifications.length + ' 项' : '');
+    var qualList = byId('qualification-list');
+    if (qualList) qualList.textContent = '';
+    for (var q = 0; q < qualifications.length; q += 1) {
+      if (qualList) qualList.appendChild(buildQualification(qualifications[q], q));
+    }
+    var qualEmpty = byId('qualification-empty');
+    if (qualEmpty) {
+      qualEmpty.style.display = qualifications.length ? 'none' : 'block';
+      if (!qualifications.length) qualEmpty.textContent = '资格条件数据还没有准备好。';
+    }
+
+    txt('gap-note', gaps.length ? gaps.length + ' 项待补充' : '');
+    var gapList = byId('gaps-list');
+    if (gapList) gapList.textContent = '';
+    for (var g = 0; g < gaps.length; g += 1) {
+      if (gapList) gapList.appendChild(buildGap(gaps[g]));
+    }
+    if (gapList) gapList.style.display = gaps.length ? '' : 'none';
+    var gapsEmpty = byId('gaps-empty');
+    if (gapsEmpty) {
+      gapsEmpty.style.display = gaps.length ? 'none' : 'block';
+      if (!gaps.length) gapsEmpty.textContent = '无待补充项';
+    }
+
+    var chapterList = byId('chapters-list');
+    if (chapterList) chapterList.textContent = '';
+    for (var c = 0; c < chapters.length; c += 1) {
+      if (chapterList) chapterList.appendChild(buildChapter(chapters[c], c));
+    }
+    var chaptersEmpty = byId('chapters-empty');
+    if (chaptersEmpty) {
+      chaptersEmpty.style.display = chapters.length ? 'none' : 'block';
+      if (!chapters.length) chaptersEmpty.textContent = '章节蓝图还没有准备好。';
+    }
+
+    var input = byId('revise-input');
+    if (input) input.value = '';
+    syncButtons();
+    if (items.length) {
+      setHint('审校完成：可点「确认审校，生成标书」，或填写修改要求后重新编制。', '');
+    } else {
+      setHint('审校数据尚未准备好，请稍后重试或重新获取审校结果。', '');
+    }
+  }
+
+  function sendConfirm() {
+    if (state.busy || state.locked) return;
+    if (!hasReview()) return;
+    setBusy(true);
+    setHint('正在确认审校并生成标书…', '');
+    emit('confirm', { ticketId: str(state.data.ticketId), version: state.data.version }).then(function (result) {
+      if (result && result.ok === false) {
+        setBusy(false);
+        setHint('「确认审校，生成标书」发送失败：' + failureText(result, '宿主未响应，请重试'), 'bad');
+        return;
+      }
+      state.busy = false;
+      state.locked = true;
+      state.confirmed = true;
+      syncButtons();
+      setHint(result && result.fallback
+        ? '已通过兼容通道发送确认，正在为你生成投标书…（若没有响应，请直接在对话里说「确认审校，生成标书」）'
+        : '已确认审校，正在为你生成投标书…', 'ok');
+    }, function () {
+      setBusy(false);
+      setHint('「确认审校，生成标书」发送失败：宿主未响应，请重试', 'bad');
+    });
+  }
+
+  function sendRevise() {
+    if (state.busy || state.locked) return;
+    if (!hasReview()) return;
+    var input = byId('revise-input');
+    var instruction = input ? String(input.value || '').trim() : '';
+    if (!instruction) {
+      setHint('请先写一句修改要求，例如「把第 3 章智慧会务写深一点，并补充大屏数据看板」', 'bad');
+      syncButtons();
+      return;
+    }
+    setBusy(true);
+    setHint('正在发送修改要求…', '');
+    emit('revise', { instruction: instruction }).then(function (result) {
+      if (result && result.ok === false) {
+        setBusy(false);
+        setHint('「提交修改要求」发送失败：' + failureText(result, '宿主未响应，请重试'), 'bad');
+        return;
+      }
+      state.busy = false;
+      var input2 = byId('revise-input');
+      if (input2) input2.value = '';
+      syncButtons();
+      setHint(result && result.fallback
+        ? '已提交修改要求（兼容通道），新的审校看板生成后会出现在对话里…'
+        : '已提交修改要求，新的审校看板生成后会出现在对话里…', 'ok');
+    }, function () {
+      setBusy(false);
+      setHint('「提交修改要求」发送失败：宿主未响应，请重试', 'bad');
+    });
+  }
+
+  var reviseInput = byId('revise-input');
+  if (reviseInput && reviseInput.addEventListener) reviseInput.addEventListener('input', syncButtons);
+  var reviseButton = byId('btn-revise');
+  if (reviseButton && reviseButton.addEventListener) reviseButton.addEventListener('click', sendRevise);
+  var confirmButton = byId('btn-confirm');
+  if (confirmButton && confirmButton.addEventListener) confirmButton.addEventListener('click', sendConfirm);
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:component-init') {
+      // 宿主契约：{type:'movo:component-init', componentId, data}；data 即 custom.bidReview 的 data。
+      render(msg.data && typeof msg.data === 'object' ? msg.data : {});
+    }
+  });
+
+  // 无头自测钩子（selftest.mjs 用最小 DOM shim 驱动）。
+  window.__bidReview = {
+    render: render,
+    state: state,
+    confirm: sendConfirm,
+    sendRevise: sendRevise,
+    syncButtons: syncButtons,
+    emit: emit
+  };
+
+  try { window.parent.postMessage({ type: 'movo:component-ready', componentId: COMPONENT_ID }, '*'); } catch (e) { /* ignore */ }
+})();
+</script>
+</body>
+</html>

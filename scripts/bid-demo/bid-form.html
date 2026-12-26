@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>确认投标需求</title>
+<!--
+  交互表单（T-0103 bid-demo）：pages[].kind = "form", display = "inline"，无 file 字段、无 actions。
+  契约：
+   1. 自包含单文件 HTML：无外链脚本/样式/字体/图片；不使用 localStorage/sessionStorage；不 fetch 宿主接口；不校验 event.origin。
+   2. 启动后 postMessage({type:'movo:form-ready', pageId:'bid-form'}, '*')。
+   3. 监听 movo:form-init：e.data.data 是 open_form 指令的 data（bid_open_form 的 formData），据此预填。
+   4. 提交：postMessage({type:'movo:form-submit', pageId:'bid-form', action:'submit', values, labels}, '*')。
+      普通字段只靠 data-bind 收集；本页没有 file 字段。
+   5. 提交后按钮禁用防重复；再次收到 movo:form-init 时重置。
+  所有数据为 mock 演示数据，仅用于流程演示。
+-->
+<style>
+  :root { --ink:#16202e; --muted:#5f6b7b; --line:#dbe2ea; --paper:#ffffff; --bg:#f5f7fa; --brand:#1f4e79; --brand-ink:#173a5c; --brand-soft:#e8f0f9; --warn:#a15c12; --bad:#b42318; --gold:#9a7a2c; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: transparent; color: var(--ink); font: 14px/1.62 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 20px 22px 106px; }
+  .hero { display: flex; align-items: flex-start; gap: 14px; padding-bottom: 13px; border-bottom: 2px solid #1f4e79; }
+  .eyebrow { margin: 0 0 4px; color: var(--brand); font-size: 11px; font-weight: 700; letter-spacing: .14em; }
+  .hero h1 { margin: 0 0 4px; font-size: 22px; line-height: 1.3; letter-spacing: -.01em; }
+  .hero p { margin: 0; color: var(--muted); font-size: 13px; }
+  .badge { margin-left: auto; flex: none; font-size: 12px; color: var(--brand-ink); background: var(--brand-soft); border: 1px solid #c5d8ec; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .steps li { font-size: 12px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  .steps li b { color: var(--brand-ink); margin-right: 4px; }
+  .steps li.on { color: var(--brand-ink); background: var(--brand-soft); border-color: #c5d8ec; }
+  .mock-note { margin: 10px 0 0; padding: 7px 10px; border-left: 3px solid var(--gold); background: #fbf8ef; color: #6b5926; font-size: 12px; line-height: 1.6; border-radius: 0 6px 6px 0; }
+  h2 { font-size: 13px; margin: 20px 0 10px; display: flex; align-items: center; gap: 8px; letter-spacing: .01em; }
+  h2 .no { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--brand-soft); color: var(--brand-ink); font-size: 12px; font-weight: 700; }
+  h2 .tip { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  label { color: #3f4c5c; font-size: 12px; font-weight: 600; }
+  .req { color: #d43c2f; margin-left: 2px; }
+  input[type="text"], input[type="number"], input[type="date"], select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font: inherit; color: var(--ink); background: var(--paper); outline: none; transition: border-color .15s, box-shadow .15s; }
+  select { appearance: auto; }
+  input::placeholder, textarea::placeholder { color: #97a3b1; }
+  input:focus, select:focus, textarea:focus { border-color: #5c8fbe; box-shadow: 0 0 0 3px rgba(31, 78, 121, .13); }
+  textarea { resize: vertical; min-height: 76px; }
+  .hintline { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .foot { margin-top: 16px; padding: 10px 12px; border-radius: 9px; background: var(--bg); color: var(--muted); font-size: 12px; line-height: 1.7; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.96); border-top: 1px solid var(--line); padding: 11px 22px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+  .bar .hint { color: var(--muted); font-size: 12px; }
+  .bar .hint.bad { color: var(--warn); }
+  button.primary { border: 0; border-radius: 10px; padding: 9px 20px; font: inherit; font-weight: 700; color: #fff; background: var(--brand); cursor: pointer; box-shadow: 0 2px 8px rgba(31, 78, 121, .25); white-space: nowrap; }
+  button.primary:hover:not(:disabled) { background: var(--brand-ink); }
+  button.primary:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  @media (max-width: 660px) { .grid { grid-template-columns: 1fr; } .hero { flex-wrap: wrap; } .badge { margin-left: 0; } .wrap { padding: 16px 16px 104px; } .bar { padding-left: 16px; padding-right: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <p class="eyebrow">MOVO · 标书编制助手</p>
+      <h1>确认投标需求</h1>
+      <p>核对项目名称、采购人与截止时间，提交后生成审校看板和可修改的投标书演示稿。</p>
+    </div>
+    <span class="badge">mock 演示数据</span>
+  </div>
+
+  <ul class="steps" aria-label="流程">
+    <li class="on"><b>1</b>确认需求</li>
+    <li><b>2</b>编制与审校</li>
+    <li><b>3</b>投标审校</li>
+    <li><b>4</b>投标书</li>
+  </ul>
+  <p class="mock-note">mock 演示数据，仅用于流程演示，不构成真实投标或法务意见。所有项目、采购人、业绩与报价均为自造示例。</p>
+
+  <h2><span class="no">1</span>项目与采购人<span class="tip">带 <span class="req">*</span> 为必填</span></h2>
+  <div class="grid">
+    <div class="field full">
+      <label for="f-projectName">项目名称<span class="req">*</span></label>
+      <input id="f-projectName" data-bind="projectName" name="projectName" type="text" autocomplete="off" maxlength="120" required aria-required="true" placeholder="例如：杭州西湖景区 2027 年度会务服务项目" />
+    </div>
+    <div class="field full">
+      <label for="f-purchaser">采购人</label>
+      <input id="f-purchaser" data-bind="purchaser" name="purchaser" type="text" autocomplete="off" maxlength="120" placeholder="例如：杭州市西湖风景名胜区管理委员会" />
+    </div>
+  </div>
+
+  <h2><span class="no">2</span>投标信息</h2>
+  <div class="grid">
+    <div class="field">
+      <label for="f-bidDeadline">投标截止时间<span class="req">*</span></label>
+      <input id="f-bidDeadline" data-bind="bidDeadline" name="bidDeadline" type="date" required aria-required="true" />
+    </div>
+    <div class="field">
+      <label for="f-bidType">标书类型<span class="req">*</span></label>
+      <select id="f-bidType" data-bind="bidType" name="bidType" required aria-required="true">
+        <option value="">请选择</option>
+        <option value="技术标">技术标</option>
+        <option value="商务标">商务标</option>
+        <option value="技术+商务">技术+商务</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-budget">预算金额（元）</label>
+      <input id="f-budget" data-bind="budget" name="budget" type="number" inputmode="decimal" min="1" step="1" placeholder="例如：1200000" aria-describedby="budget-tip" />
+      <div class="hintline" id="budget-tip">可留空（mock 默认 1200000 元）；报价按预算的 94% 演示计算。</div>
+    </div>
+    <div class="field">
+      <label for="f-bidder">投标主体<span class="req">*</span></label>
+      <select id="f-bidder" data-bind="bidder" name="bidder" required aria-required="true">
+        <option value="">请选择</option>
+        <option value="浙江远行文旅有限公司">浙江远行文旅有限公司</option>
+        <option value="上海远行会展有限公司">上海远行会展有限公司</option>
+      </select>
+    </div>
+  </div>
+
+  <h2><span class="no">3</span>服务范围与补充说明<span class="tip">选填</span></h2>
+  <div class="grid">
+    <div class="field full">
+      <label for="f-serviceScope">服务范围与响应重点</label>
+      <textarea id="f-serviceScope" data-bind="serviceScope" name="serviceScope" maxlength="2000" rows="2" placeholder="例如：会务活动策划、嘉宾接待、物料制作、现场执行与应急保障…"></textarea>
+    </div>
+    <div class="field full">
+      <label for="f-notes">补充说明</label>
+      <textarea id="f-notes" data-bind="notes" name="notes" maxlength="1000" rows="2" placeholder="例如：需要驻场保障；重点关注智慧会务与应急方案…"></textarea>
+    </div>
+  </div>
+
+  <div class="foot">提交后你会看到「标书编制进度」卡与「投标审校看板」：可确认审校生成投标书，也可以填写修改要求（如「把第 3 章智慧会务写深一点，并补充大屏数据看板」「预算改成 150 万」）。</div>
+</div>
+
+<div class="bar">
+  <span class="hint" id="hint" role="status" aria-live="polite">请填写必填项</span>
+  <button class="primary" id="submit" type="button" data-action="submit" disabled>提交需求，开始编制</button>
+</div>
+
+<script>
+(function () {
+  var PAGE_ID = 'bid-form';
+  var ACTION = 'submit';
+  var submitted = false;
+  var BID_TYPES = ['技术标', '商务标', '技术+商务'];
+  var BIDDERS = ['浙江远行文旅有限公司', '上海远行会展有限公司'];
+  var LABELS = {
+    projectName: '项目名称',
+    purchaser: '采购人',
+    bidDeadline: '投标截止时间',
+    bidType: '标书类型',
+    budget: '预算金额（元）',
+    bidder: '投标主体',
+    serviceScope: '服务范围与响应重点',
+    notes: '补充说明'
+  };
+  var TEXT_IDS = {
+    projectName: 'f-projectName',
+    purchaser: 'f-purchaser',
+    bidDeadline: 'f-bidDeadline',
+    serviceScope: 'f-serviceScope',
+    notes: 'f-notes'
+  };
+  var NUMBER_IDS = { budget: 'f-budget' };
+  var SELECT_IDS = { bidType: 'f-bidType', bidder: 'f-bidder' };
+
+  function byId(id) { return document.getElementById(id); }
+  function valueOf(node) { return node ? String(node.value == null ? '' : node.value).trim() : ''; }
+  function numberOrEmpty(raw) {
+    var s = raw === undefined || raw === null ? '' : String(raw).trim();
+    if (!s) return '';
+    var n = Number(s);
+    return isFinite(n) ? n : s;
+  }
+
+  function collect() {
+    return {
+      projectName: valueOf(byId('f-projectName')),
+      purchaser: valueOf(byId('f-purchaser')),
+      bidDeadline: valueOf(byId('f-bidDeadline')),
+      bidType: valueOf(byId('f-bidType')),
+      budget: numberOrEmpty(valueOf(byId('f-budget'))),
+      bidder: valueOf(byId('f-bidder')),
+      serviceScope: valueOf(byId('f-serviceScope')),
+      notes: valueOf(byId('f-notes'))
+    };
+  }
+
+  function problemOf(v) {
+    v = v || {};
+    if (!String(v.projectName || '').trim()) return '请填写项目名称';
+    if (!String(v.bidDeadline || '').trim()) return '请选择投标截止时间';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v.bidDeadline || '').trim())) return '投标截止时间格式应为 YYYY-MM-DD';
+    if (BID_TYPES.indexOf(String(v.bidType || '')) < 0) return '请选择标书类型';
+    if (v.budget !== '' && v.budget !== null && v.budget !== undefined) {
+      var budget = Number(v.budget);
+      if (!isFinite(budget) || budget <= 0) return '预算金额请填写大于 0 的数字';
+    }
+    if (BIDDERS.indexOf(String(v.bidder || '')) < 0) return '请选择投标主体';
+    return '';
+  }
+
+  function refresh() {
+    var submit = byId('submit');
+    var hint = byId('hint');
+    if (submitted) {
+      if (submit) submit.disabled = true;
+      if (hint) { hint.textContent = '已提交，正在把投标需求发回对话…'; hint.className = 'hint'; }
+      return;
+    }
+    var problem = problemOf(collect());
+    if (submit) submit.disabled = Boolean(problem);
+    if (hint) {
+      hint.textContent = problem || '信息齐全，提交后开始编制并审校';
+      hint.className = problem ? 'hint bad' : 'hint';
+    }
+  }
+
+  function fill(data) {
+    data = data && typeof data === 'object' ? data : {};
+    var prefill = data.prefill && typeof data.prefill === 'object' ? data.prefill : {};
+    var source = {};
+    Object.keys(data).forEach(function (k) { source[k] = data[k]; });
+    Object.keys(prefill).forEach(function (k) { if (source[k] === undefined || source[k] === null || source[k] === '') source[k] = prefill[k]; });
+
+    Object.keys(TEXT_IDS).forEach(function (key) {
+      var node = byId(TEXT_IDS[key]);
+      if (!node) return;
+      var value = source[key];
+      node.value = value === undefined || value === null ? '' : String(value);
+    });
+    Object.keys(NUMBER_IDS).forEach(function (key) {
+      var node = byId(NUMBER_IDS[key]);
+      if (!node) return;
+      var value = source[key];
+      node.value = value === undefined || value === null || value === '' ? '' : String(value);
+    });
+    Object.keys(SELECT_IDS).forEach(function (key) {
+      var node = byId(SELECT_IDS[key]);
+      if (!node) return;
+      var value = source[key];
+      node.value = value === undefined || value === null ? '' : String(value);
+    });
+    refresh();
+  }
+
+  function submit() {
+    if (submitted) return;
+    var values = collect();
+    var problem = problemOf(values);
+    if (problem) { refresh(); return; }
+    submitted = true;
+    refresh();
+    window.parent.postMessage({
+      type: 'movo:form-submit',
+      pageId: PAGE_ID,
+      action: ACTION,
+      values: values,
+      labels: LABELS
+    }, '*');
+  }
+
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'movo:form-init') {
+      submitted = false;
+      fill(msg.data || {});
+    }
+  });
+  document.addEventListener('input', function () { refresh(); });
+  document.addEventListener('change', function () { refresh(); });
+  var clickNode = byId('submit');
+  if (clickNode && clickNode.addEventListener) clickNode.addEventListener('click', submit);
+
+  // 无头自测钩子（selftest.mjs 通过它驱动纯逻辑；不依赖真实 DOM 事件）。
+  window.__bidForm = {
+    PAGE_ID: PAGE_ID,
+    ACTION: ACTION,
+    LABELS: LABELS,
+    BID_TYPES: BID_TYPES,
+    BIDDERS: BIDDERS,
+    collect: collect,
+    problemOf: problemOf,
+    refresh: refresh,
+    fill: fill,
+    submit: submit,
+    get submitted() { return submitted; }
+  };
+
+  refresh();
+  window.parent.postMessage({ type: 'movo:form-ready', pageId: PAGE_ID }, '*');
+})();
+</script>
+</body>
+</html>

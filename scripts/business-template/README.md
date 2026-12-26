@@ -22,11 +22,12 @@
 | [examples/result-card.component.html](examples/result-card.component.html) | 可直接复制的**自定义组件**示例（接收 `movo:component-init` 数据、`MovoComponent.emit` 发动作、自包含无外链） |
 | [examples/ai-generate-component-prompt.md](examples/ai-generate-component-prompt.md) | 「让 AI 生成组件」的提示模板 + 审核清单 + 业务侧接线片段 |
 
-三个完整走通的实例（都只用 external HTTP 工具 + 本模板的配置方式，不写 DSH 插件）：
+四个完整走通的实例（都只用 external HTTP 工具 + 本模板的配置方式，不写 DSH 插件）：
 
 - [`../complaint-demo/`](../complaint-demo/README.md)：`open_form`（内联表单 + 真实上传 `file`）→ `job`（进度推送）→ `artifact`（可编辑回复 + 批注修订）。
 - [`../poster-demo/`](../poster-demo/README.md)：用户在对话输入框上传方案文档（平台解析卡）→ `open_form`（抽屉确认表单，无 file）→ `job`（进度卡）→ `custom.posterResult`（自定义结果组件：图 + 下载 / 再来一张 / 我要修改），并有对话改稿与问答分支。
 - [`../trip-demo/`](../trip-demo/README.md)：`open_form`（内联出行需求表单，无 file）→ `job`（8 阶段进度）→ `custom.tripOptions`（三套方案比较卡：choose / revise）→ `artifact`（选定方案后的出团确认书）；组件页带 `actions` 元数据，流程见 §5.5 / §5.6。
+- [`../bid-demo/`](../bid-demo/README.md)：标书编制助手 `bid-desk`（mock 端口 17895）：`open_form`（内联投标需求表单）→ `job`（8 阶段进度）→ **`custom.bidReview` 中途审校看板**（评分项覆盖矩阵 / 资格条件清单 / 待补充风险 / 章节蓝图；`confirm` → `bid_assemble` 出逐章投标书 artifact，「需要修改」→ 重新编制）→ `artifact`；同样带 `actions` 元数据，支持 feedback 改版（第 3 章深化、预算重算、泛化定制）。
 
 运行模板自检（离线，不需要 Docker / 模型；其中的 `node --check` 语法检查由 `selftest.mjs` 对每个参考脚本执行）：
 
