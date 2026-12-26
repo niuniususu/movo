@@ -8,6 +8,8 @@ import AssistantMessageActions from './AssistantMessageActions.vue'
 import A2uiBlock from '../a2ui/A2uiBlock.vue'
 import { extractA2uiPayloads } from '../a2ui/extract'
 import JobCards from '../interaction/JobCards.vue'
+import ArtifactCard from '../artifact/ArtifactCard.vue'
+import { readArtifactDirective } from '../artifact/artifactStore'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
 import { streamingAnswer } from '../../features/execution-v3/domain/streamingAnswer'
 import { ensureMessageExecutionV3 } from '../../features/execution-v3/stores/messageExecution'
@@ -47,12 +49,36 @@ const emit = defineEmits<{
   (e: 'open-evidence'): void
   (e: 'open-citation', reference: string): void
   (e: 'a2ui-action', prompt: string): void
+  (e: 'artifact-doc-open', artifactId: string): void
 }>()
 
 const store = computed(() => ensureMessageExecutionV3(props.message))
 const answer = computed(() => streamingAnswer(store.value.state, props.message.content, props.live))
 // Surfaces produced by successful `a2ui` tool calls of this assistant turn.
 const a2uiPayloads = computed(() => extractA2uiPayloads(store.value.state))
+// Editable HTML artifact cards (T-0096): `payload.ui.type === 'artifact'` directives
+// on completed tool items of this message. The card itself reads the latest
+// version/author/summary from the reactive artifact registry.
+const artifactCards = computed(() => {
+  const state = store.value.state
+  const out: Array<{ key: string; artifactId: string; title: string; version: number; author: string; kind: string; summary: string }> = []
+  const seen = new Map<string, number>()
+  for (const id of state.order || []) {
+    const item = state.items?.[id]
+    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
+    const directive = readArtifactDirective(item.payload, item)
+    if (!directive) continue
+    const index = seen.get(directive.artifactId)
+    if (index !== undefined) {
+      // Same artifact reported more than once in one turn: keep the highest version.
+      if (directive.version >= out[index].version) out[index] = { ...directive, key: out[index].key }
+      continue
+    }
+    seen.set(directive.artifactId, out.length)
+    out.push({ key: `${item.id}:${directive.artifactId}`, ...directive })
+  }
+  return out
+})
 const intlLocale = computed(() => (props.locale === 'en' ? 'en-US' : 'zh-CN'))
 provide(imageEditingKey, computed(() => imageEditingContext(props.sessionId, props.message)))
 const artifactPaths = computed(() => {
@@ -82,6 +108,20 @@ const artifactPaths = computed(() => {
     @action="prompt => emit('a2ui-action', prompt)"
   />
   <JobCards :store="store" :auth-token="authToken" :session-id="sessionId" />
+  <div v-if="artifactCards.length" class="movo-artifact-cards" data-movo-artifact-cards>
+    <ArtifactCard
+      v-for="card in artifactCards"
+      :key="card.key"
+      :artifact-id="card.artifactId"
+      :title="card.title"
+      :version="card.version"
+      :author="card.author"
+      :kind="card.kind"
+      :summary="card.summary"
+      :auth-token="authToken"
+      @open="id => emit('artifact-doc-open', id)"
+    />
+  </div>
   <AssistantMarkdown
     v-if="answer.text"
     class="assistant-content"

@@ -42,6 +42,8 @@ import ConversationArtifactsDrawer, { type ConversationArtifactEntry } from './C
 import ConversationHistoryDrawer from './ConversationHistoryDrawer.vue'
 import { noteUnknownUiDirective, readUiDirective } from './movoUi'
 import { jobResultRevision } from './jobResults'
+import { listArtifacts, type ArtifactSummary } from '../../api/artifactDocs'
+import { collectArtifactDirectives } from '../artifact/artifactStore'
 
 const props = defineProps<{
   messages: any[]
@@ -76,6 +78,9 @@ const now = ref(Date.now())
 const interactionMap = reactive<Record<string, InteractionPublic>>({})
 const jobArtifacts = ref<JobArtifactPublic[]>([])
 const artifactsLoading = ref(false)
+/** Editable HTML documents / 路书 of this conversation (T-0096, server-side list). */
+const artifactDocs = ref<ArtifactSummary[]>([])
+let docsSeq = 0
 
 const pageCache = new Map<string, InteractionPage>()
 const handled = new Set<string>()
@@ -568,11 +573,13 @@ watch(() => [props.sessionId, props.agentKey, props.authToken] as const, ([sessi
     show.value = false
     notice.value = ''
     jobArtifacts.value = []
+    artifactDocs.value = []
   }
   previousSessionId = sessionId
   void refreshPages()
   void refreshPending({ autoOpen: true })
   void refreshArtifacts()
+  void refreshArtifactDocs()
 }, { immediate: true })
 
 /* ------------------------------------------------------------------ */
@@ -610,6 +617,28 @@ async function refreshArtifacts(): Promise<void> {
   }
 }
 
+async function refreshArtifactDocs(): Promise<void> {
+  const sid = props.sessionId
+  if (!sid) { artifactDocs.value = []; return }
+  const seq = ++docsSeq
+  try {
+    const items = await listArtifacts(sid, { authToken: props.authToken })
+    if (seq !== docsSeq || props.sessionId !== sid) return
+    artifactDocs.value = Array.isArray(items) ? items : []
+  } catch {
+    // Keep whatever was listed before; the drawer retries while open.
+  }
+}
+
+// A new/updated artifact directive (new message or AI revision) changes the
+// server-side document list; refresh it so the 产出物 badge and drawer stay in sync.
+const artifactDocSignature = computed(() => {
+  try {
+    return collectArtifactDirectives(props.messages || []).map((item) => `${item.artifactId}:${item.version}`).join('|')
+  } catch { return '' }
+})
+watch(artifactDocSignature, () => { void refreshArtifactDocs() })
+
 function stopArtifactsPoll(): void {
   if (artifactsPoll !== undefined) {
     window.clearInterval(artifactsPoll)
@@ -621,8 +650,12 @@ watch(artifactsOpen, (open) => {
   stopArtifactsPoll()
   if (!open) return
   void refreshArtifacts()
+  void refreshArtifactDocs()
   artifactsPoll = window.setInterval(() => {
-    if (artifactsOpen.value) void refreshArtifacts()
+    if (artifactsOpen.value) {
+      void refreshArtifacts()
+      void refreshArtifactDocs()
+    }
   }, 2500)
 })
 
@@ -635,7 +668,7 @@ watch(show, (value, previous) => {
   }
 })
 
-const toolCount = computed(() => artifactEntries.value.length + jobArtifacts.value.length)
+const toolCount = computed(() => artifactEntries.value.length + jobArtifacts.value.length + artifactDocs.value.length)
 
 onMounted(() => {
   clockTimer = window.setInterval(tick, 1000)
@@ -715,6 +748,7 @@ onUnmounted(() => {
     v-model:show="artifactsOpen"
     :entries="artifactEntries"
     :jobs="jobArtifacts"
+    :docs="artifactDocs"
     :loading="artifactsLoading"
     @artifact-open="entry => emit('artifact-open', entry.artifact, entry.message, entry.index)"
     @artifact-download="artifact => emit('artifact-download', artifact)"

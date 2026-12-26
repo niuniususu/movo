@@ -1,16 +1,24 @@
 <script setup lang="ts">
 /**
  * Standard "对话产出物" drawer: every deliverable of this conversation in one
- * place — regular artifacts produced by tools, plus the server-side job
- * artifacts (`GET /api/job-artifacts?sessionId=`) of this conversation.
- * Job results are durable on the server and survive reloads/restarts.
+ * place — regular artifacts produced by tools, server-side job artifacts
+ * (`GET /api/job-artifacts?sessionId=`) and editable HTML documents / 路书
+ * (`GET /api/artifacts?sessionId=`, T-0096). Everything is durable on the
+ * server and survives reloads/restarts.
+ *
+ * `docs` is supplied by InteractionDrawerHost (so the toolbar badge and this
+ * drawer always show the same total). When used standalone without the prop
+ * the drawer fetches the list itself while open.
  */
-import { computed } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import { isImageArtifact } from '../../features/execution-v3/domain/artifactKind'
 import { resolveArtifactKind } from '../../features/execution-v3/domain/artifactKind'
 import type { JobArtifactPublic } from '../../api/interactionPages'
+import type { ArtifactSummary } from '../../api/artifactDocs'
+import { listArtifacts } from '../../api/artifactDocs'
+import { artifactRuntime, noteArtifactMeta, requestOpenArtifact } from '../artifact/artifactStore'
 
 export interface ConversationArtifactEntry {
   artifact: ArtifactItem
@@ -18,12 +26,16 @@ export interface ConversationArtifactEntry {
   index: number
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   show: boolean
   entries: ConversationArtifactEntry[]
   jobs: JobArtifactPublic[]
   loading?: boolean
-}>()
+  /** Server-side editable HTML documents of this conversation (from InteractionDrawerHost). */
+  docs?: ArtifactSummary[]
+}>(), {
+  loading: false,
+})
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
@@ -32,7 +44,60 @@ const emit = defineEmits<{
   (e: 'image-preview', src: string, alt: string): void
 }>()
 
-const total = computed(() => props.entries.length + props.jobs.length)
+const localDocs = ref<ArtifactSummary[]>([])
+const docsLoading = ref(false)
+let docsTimer: number | undefined
+let docsSeq = 0
+
+const docItems = computed<ArtifactSummary[]>(() => (Array.isArray(props.docs) ? props.docs : localDocs.value))
+const total = computed(() => props.entries.length + props.jobs.length + docItems.value.length)
+const effectiveLoading = computed(() => Boolean(props.loading) || docsLoading.value)
+
+async function refreshDocs(): Promise<void> {
+  if (Array.isArray(props.docs)) return
+  const sid = artifactRuntime.sessionId
+  if (!sid) { localDocs.value = []; docsLoading.value = false; return }
+  const seq = ++docsSeq
+  docsLoading.value = true
+  try {
+    const items = await listArtifacts(sid, { authToken: artifactRuntime.authToken })
+    if (seq !== docsSeq || artifactRuntime.sessionId !== sid) return
+    localDocs.value = items
+    for (const item of items) {
+      noteArtifactMeta({
+        artifactId: item.artifactId,
+        version: item.currentVersion,
+        title: item.title,
+        author: item.lastAuthor,
+        kind: item.kind,
+        summary: item.latestSummary,
+        updatedAt: item.updatedAt || null,
+      })
+    }
+  } catch {
+    // Keep whatever was listed before; the next poll retries while open.
+  } finally {
+    if (seq === docsSeq) docsLoading.value = false
+  }
+}
+
+function stopDocsPoll(): void {
+  if (docsTimer !== undefined) {
+    window.clearInterval(docsTimer)
+    docsTimer = undefined
+  }
+}
+
+watch(() => [props.show, Array.isArray(props.docs) ? 'prop' : 'self'] as const, ([show]) => {
+  stopDocsPoll()
+  if (!show) return
+  void refreshDocs()
+  if (!Array.isArray(props.docs)) {
+    docsTimer = window.setInterval(() => { if (props.show) void refreshDocs() }, 3000)
+  }
+}, { immediate: true })
+
+onUnmounted(stopDocsPoll)
 
 function nameOf(entry: ConversationArtifactEntry): string {
   const a = entry.artifact
@@ -58,6 +123,25 @@ function onOpen(entry: ConversationArtifactEntry): void {
 function jobName(job: JobArtifactPublic): string {
   return job.title || job.fileName || '生成结果'
 }
+function docTitle(doc: ArtifactSummary): string {
+  return doc.title || '未命名路书'
+}
+function docAuthor(doc: ArtifactSummary): string {
+  return doc.lastAuthor === 'user' ? '我' : 'AI'
+}
+function formatUpdated(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+function openDoc(doc: ArtifactSummary): void {
+  if (!doc || !doc.artifactId) return
+  // Close this drawer first, then ask the chat pane to open the ArtifactDrawer.
+  emit('update:show', false)
+  requestOpenArtifact(doc.artifactId)
+}
 </script>
 
 <template>
@@ -70,7 +154,7 @@ function jobName(job: JobArtifactPublic): string {
   >
     <n-drawer-content title="对话产出物" closable body-content-style="padding: 0; overflow: hidden;">
       <div class="cad" data-conversation-artifacts>
-        <div v-if="total === 0 && loading" class="cad-empty" data-artifacts-loading>
+        <div v-if="total === 0 && effectiveLoading" class="cad-empty" data-artifacts-loading>
           <p>正在加载产出物…</p>
         </div>
         <div v-else-if="total === 0" class="cad-empty" data-artifacts-empty>
@@ -84,7 +168,41 @@ function jobName(job: JobArtifactPublic): string {
         </div>
 
         <template v-else>
-          <p class="cad-summary">共 {{ total }} 项产出物</p>
+          <p class="cad-summary" data-artifacts-total :data-artifacts-total-count="total">共 {{ total }} 项产出物</p>
+          <section v-if="docItems.length" class="cad-section" data-artifact-docs>
+            <h4>路书文档</h4>
+            <div
+              v-for="doc in docItems"
+              :key="doc.artifactId"
+              class="cad-row cad-row--doc"
+              :data-artifact-doc="doc.artifactId"
+              :data-artifact-doc-version="doc.currentVersion"
+              role="button"
+              tabindex="0"
+              :title="docTitle(doc)"
+              @click="openDoc(doc)"
+              @keydown.enter.prevent="openDoc(doc)"
+              @keydown.space.prevent="openDoc(doc)"
+            >
+              <span class="cad-thumb cad-thumb--doc" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /><path d="M8 13h8M8 17h5" />
+                </svg>
+              </span>
+              <div class="cad-info">
+                <div class="cad-name" :title="docTitle(doc)" data-artifact-doc-title>{{ docTitle(doc) }}</div>
+                <div class="cad-meta">
+                  <span class="cad-doc-version" data-artifact-doc-badge>v{{ doc.currentVersion }}</span>
+                  <span>{{ docAuthor(doc) }}</span>
+                  <span v-if="doc.updatedAt">{{ formatUpdated(doc.updatedAt) }}</span>
+                </div>
+                <div v-if="doc.latestSummary" class="cad-doc-summary" data-artifact-doc-summary>{{ doc.latestSummary }}</div>
+              </div>
+              <div class="cad-actions">
+                <button type="button" class="cad-action" data-artifact-doc-open @click.stop="openDoc(doc)">打开</button>
+              </div>
+            </div>
+          </section>
           <section v-if="jobs.length" class="cad-section">
             <h4>生成结果</h4>
             <div v-for="job in jobs" :key="job.id || job.jobId" class="cad-row cad-row--image" :data-artifact-job="job.jobId" :data-artifact-id="job.id">
@@ -140,11 +258,16 @@ function jobName(job: JobArtifactPublic): string {
 .cad-section h4 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: #94a3b8; letter-spacing: .04em; }
 .cad-row { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 10px; border-bottom: 1px solid #f1f5f9; }
 .cad-row:hover { background: #f8fafc; }
+.cad-row--doc { cursor: pointer; }
+.cad-row--doc:hover { background: #f0f7ff; }
 .cad-thumb { flex: none; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; color: #64748b; overflow: hidden; cursor: pointer; }
+.cad-thumb--doc { background: #eff6ff; border-color: #bfdbfe; color: #2563eb; }
 .cad-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cad-info { flex: 1; min-width: 0; }
 .cad-name { font-weight: 600; font-size: 13px; color: #1e293b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cad-meta { display: flex; gap: 8px; margin-top: 3px; color: #94a3b8; font-size: 11.5px; }
+.cad-meta { display: flex; gap: 8px; align-items: center; margin-top: 3px; color: #94a3b8; font-size: 11.5px; }
+.cad-doc-version { display: inline-grid; place-items: center; height: 17px; padding: 0 6px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 10.5px; font-weight: 700; line-height: 1; }
+.cad-doc-summary { margin-top: 4px; color: #64748b; font-size: 12px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .cad-actions { flex: none; display: flex; gap: 4px; }
 .cad-action { flex: none; border: 1px solid #dbeafe; background: #eff6ff; color: #2563eb; border-radius: 8px; padding: 4px 9px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .cad-action:hover { background: #dbeafe; }

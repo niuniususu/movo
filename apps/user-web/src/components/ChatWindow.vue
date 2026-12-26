@@ -16,6 +16,8 @@ import ChatFilePreviewPanel from './chat/ChatFilePreviewPanel.vue'
 import UserMessageContent from './chat/UserMessageContent.vue'
 import AssistantMessageBody from './chat/AssistantMessageBody.vue'
 import InteractionDrawerHost from './interaction/InteractionDrawerHost.vue'
+import ArtifactDrawerHost from './artifact/ArtifactDrawerHost.vue'
+import { requestOpenArtifact } from './artifact/artifactStore'
 import ChatTurnInterruptions from './chat/ChatTurnInterruptions.vue'
 import CuaPermissionGuideCard from './settings/desktop-automation/CuaPermissionGuideCard.vue'
 import AssistantImagePreview from './chat/AssistantImagePreview.vue'
@@ -435,6 +437,16 @@ useChatWindowLifecycle({
       @select-session="id => emit('select-session', id)"
       @jump-turn="index => scrollToTurn(index)"
     />
+    <!-- T-0096: editable HTML artifact drawer (路书). Opened from in-conversation
+         cards or the 产出物 drawer; comment batches are sent through the same
+         chat send path as interaction continuations. -->
+    <ArtifactDrawerHost
+      :key="'artifact:' + (props.sessionId || 'new')"
+      :messages="displayMessages"
+      :session-id="props.sessionId"
+      :auth-token="props.authToken"
+      @send-continuation="text => emit('send', { text, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
+    />
     <!-- T8: transient concurrent-send notice, in-flow at the top of the
          conversation (never covering messages, never a thread row). The store
          owns the auto-dismiss timer; this is display-only. -->
@@ -528,6 +540,7 @@ useChatWindowLifecycle({
               @open-evidence="openLatestEvidenceDrawer(msg)"
               @open-citation="openCitation(msg, $event)"
               @a2ui-action="prompt => emit('send', { text: prompt, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
+              @artifact-doc-open="artifactId => requestOpenArtifact(artifactId)"
             />
             <UserMessageContent
               v-else
