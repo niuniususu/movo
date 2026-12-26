@@ -71,6 +71,19 @@ _SECRET_TAIL_LEADING_COMMA_RE = re.compile(r',\s*' + _SECRET_KEY_PATTERN + r'\s*
 _SECRET_TAIL_STANDALONE_RE = re.compile(_SECRET_KEY_PATTERN + r'\s*:\s*"(?:[^"\\]|\\.)*$')
 # A complete standalone member (only member of the JSON object).
 _SECRET_MEMBER_STANDALONE_RE = re.compile(_SECRET_MEMBER_BODY)
+# `result_summary` cut at 1000 chars may end right after the key (no value yet):
+# `…,"pushToken"` / `…,"pushToken":` -> drop the dangling key fragment too.
+_SECRET_TAIL_BARE_KEY_RE = re.compile(r",?\s*" + _SECRET_KEY_PATTERN + r"\s*:?\s*$")
+# Double-encoded JSON inside a string: `\"pushToken\":\"…\"` (escaped quotes).
+_SECRET_ESCAPED_KEY = r'\\"(?:pushToken|push_token|pushTokenHash|push_token_hash)\\"'
+_SECRET_ESCAPED_VALUE = r'\\"(?:[^"\\]|\\.)*?\\"'
+_SECRET_ESCAPED_MEMBER = _SECRET_ESCAPED_KEY + r"\s*:\s*" + _SECRET_ESCAPED_VALUE
+_SECRET_ESCAPED_LEADING_COMMA_RE = re.compile(r",\s*" + _SECRET_ESCAPED_MEMBER)
+_SECRET_ESCAPED_TRAILING_COMMA_RE = re.compile(_SECRET_ESCAPED_MEMBER + r"\s*,\s*")
+_SECRET_ESCAPED_TAIL_RE = re.compile(
+    r",?\s*" + _SECRET_ESCAPED_KEY + r"\s*(?::\s*(?:\\\"(?:[^\"\\]|\\.)*)?)?$"
+)
+_SECRET_ESCAPED_STANDALONE_RE = re.compile(_SECRET_ESCAPED_MEMBER)
 
 
 def _redact_secret_text(text: str) -> str:
@@ -86,7 +99,12 @@ def _redact_secret_text(text: str) -> str:
     redacted = _SECRET_MEMBER_TRAILING_COMMA_RE.sub("", redacted)
     redacted = _SECRET_TAIL_LEADING_COMMA_RE.sub("", redacted)
     redacted = _SECRET_TAIL_STANDALONE_RE.sub("", redacted)
-    return _SECRET_MEMBER_STANDALONE_RE.sub("", redacted)
+    redacted = _SECRET_MEMBER_STANDALONE_RE.sub("", redacted)
+    redacted = _SECRET_ESCAPED_LEADING_COMMA_RE.sub("", redacted)
+    redacted = _SECRET_ESCAPED_TRAILING_COMMA_RE.sub("", redacted)
+    redacted = _SECRET_ESCAPED_STANDALONE_RE.sub("", redacted)
+    redacted = _SECRET_ESCAPED_TAIL_RE.sub("", redacted)
+    return _SECRET_TAIL_BARE_KEY_RE.sub("", redacted)
 
 
 def _redact_public_tool_payload(payload: dict[str, Any]) -> dict[str, Any]:
