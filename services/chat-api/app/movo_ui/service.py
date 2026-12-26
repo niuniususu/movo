@@ -212,6 +212,55 @@ async def handle_open_form(ctx: UiContext, directive: dict[str, Any]) -> dict[st
     return interactions.public_open_form_directive(doc, title=directive_title)
 
 
+async def handle_artifact_directive(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
+    """T-0096: create/append an editable HTML artifact; return the public directive.
+
+    ``data.html`` is stored server-side in ``movo_artifact_versions`` only: the
+    public directive written to ``payload.ui`` carries id/version metadata and
+    never the html (the browser fetches it through ``/api/artifacts``).
+    A missing/foreign ``artifactId`` (or any storage error) is logged and yields
+    ``None`` so the turn keeps running.
+    """
+    from app.movo_ui import artifact_docs
+
+    data = directive.get("data") if isinstance(directive.get("data"), dict) else {}
+    html = data.get("html")
+    if not isinstance(html, str) or not html.strip() or len(html) > artifact_docs.MAX_HTML_CHARS:
+        logger.warning(
+            "movo.ui artifact directive rejected: invalid html",
+            extra={
+                "event": "movo.ui.artifact_invalid_html",
+                "message_id": getattr(ctx, "message_id", ""),
+                "tool_name": getattr(ctx, "tool_name", ""),
+            },
+        )
+        return None
+    artifact_id = directive.get("artifactId")
+    try:
+        artifact, version = await artifact_docs.create_or_update_artifact(
+            ctx,
+            title=str(directive.get("title") or "未命名文档"),
+            kind=str(directive.get("kind") or "html"),
+            html=html,
+            summary=str(data.get("summary") or ""),
+            artifact_id=artifact_id if isinstance(artifact_id, str) else None,
+        )
+    except artifact_docs.ArtifactError as exc:
+        logger.warning(
+            "movo.ui artifact directive ignored: %s",
+            exc.code,
+            extra={
+                "event": "movo.ui.artifact_rejected",
+                "code": exc.code,
+                "message_id": getattr(ctx, "message_id", ""),
+                "artifact_id": str(artifact_id or ""),
+                "tool_name": getattr(ctx, "tool_name", ""),
+            },
+        )
+        return None
+    return artifact_docs.public_artifact_directive(artifact, version)
+
+
 async def handle_custom_directive(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
     """Default handler for unknown ``custom.*`` types: store payload, never crash."""
     if "data" in directive:

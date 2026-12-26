@@ -34,12 +34,12 @@ PLUGINS = "dsh_plugin_installations"
 KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 MAX_INSTRUCTIONS = 20000
 
-# Interaction page extensions + declarative flows (t95-design §2.4 / §7).
+# Interaction page extensions + declarative flows (t95-design §2.4 / §7, t96-design §5).
 PAGE_TTL_MIN, PAGE_TTL_MAX = 5, 86400
 FIELD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
-FIELD_TYPES = frozenset({"text", "select", "textarea", "number", "date"})
+FIELD_TYPES = frozenset({"text", "select", "textarea", "number", "date", "checkbox"})
 FLOW_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
-FLOW_STEP_TYPES = frozenset({"open_form", "job"})
+FLOW_STEP_TYPES = frozenset({"open_form", "job", "artifact"})
 MAX_CONFIG_BYTES = 2_000_000  # pages + flows total (compact JSON, UTF-8 bytes)
 MAX_SCHEMA_BYTES = 64_000
 
@@ -283,7 +283,7 @@ def _validate_page_schema(pid: str, schema: Any) -> None:
         if field.get("type") not in FIELD_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=f"page {pid} schema field {name} type must be one of text|select|textarea|number|date",
+                detail=f"page {pid} schema field {name} type must be one of text|select|textarea|number|date|checkbox",
             )
         if "required" in field and not isinstance(field.get("required"), bool):
             raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} required must be boolean")
@@ -300,8 +300,9 @@ def _validate_page_schema(pid: str, schema: Any) -> None:
                 raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} option value is invalid")
             if not isinstance(opt_label, str) or not opt_label.strip() or len(opt_label) > 120:
                 raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} option label is invalid")
-        if field.get("type") == "select" and not options:
-            raise HTTPException(status_code=400, detail=f"page {pid} schema select field {name} needs options")
+        # select and checkbox (multi-select) both render choices from options.
+        if field.get("type") in {"select", "checkbox"} and not options:
+            raise HTTPException(status_code=400, detail=f"page {pid} schema {field.get('type')} field {name} needs options")
     try:
         size = len(json.dumps(schema, ensure_ascii=False))
     except (TypeError, ValueError):

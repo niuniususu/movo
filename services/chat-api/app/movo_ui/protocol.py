@@ -25,14 +25,20 @@ DEFAULT_TTL_SECONDS = 1800
 MIN_TTL_SECONDS, MAX_TTL_SECONDS = 5, 86400
 PAYLOAD_TTL_SECONDS = 7 * 86400
 
+# T-0096: editable HTML artifact directive limits.
+MAX_ARTIFACT_HTML_CHARS = 250_000
+MAX_ARTIFACT_TITLE_CHARS = 200
+ARTIFACT_KIND_HTML = "html"
+
 PAGE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{4,128}$")
+ARTIFACT_ID_RE = re.compile(r"^art_[0-9a-f]{16}$")
 DIRECTIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
-# Standard types: open_form, job. Extension namespace: custom.<name>.
-TYPE_RE = re.compile(r"^(open_form|job|custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$")
+# Standard types: open_form, job, artifact. Extension namespace: custom.<name>.
+TYPE_RE = re.compile(r"^(open_form|job|artifact|custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$")
 CUSTOM_TYPE_PREFIX = "custom."
 CUSTOM_TYPE_ANY = "custom.*"
-BUILTIN_UI_TYPES = ("open_form", "job")
+BUILTIN_UI_TYPES = ("open_form", "job", "artifact")
 
 
 @dataclass
@@ -201,6 +207,39 @@ def _normalize_directive(raw: Any) -> dict[str, Any] | None:
         token = raw.get("pushToken")
         if isinstance(token, str) and token.strip():
             out["pushToken"] = token.strip()
+    elif type_name == "artifact":
+        # T-0096 §1: editable HTML artifact. data.html is required and bounded;
+        # html never leaves the server except through the artifact REST API.
+        kind = str(raw.get("kind") or ARTIFACT_KIND_HTML).strip().lower()
+        if kind != ARTIFACT_KIND_HTML:
+            _reject("unsupported artifact kind %r", kind[:40])
+            return None
+        out["kind"] = kind
+        artifact_id = raw.get("artifactId")
+        if artifact_id is not None:
+            if not isinstance(artifact_id, str) or not ARTIFACT_ID_RE.match(artifact_id.strip()):
+                _reject("invalid artifactId %r", str(artifact_id)[:80])
+                return None
+            out["artifactId"] = artifact_id.strip()
+        data = raw.get("data")
+        if not isinstance(data, dict):
+            _reject("artifact data must be an object with html")
+            return None
+        html = data.get("html")
+        if not isinstance(html, str) or not html.strip() or len(html) > MAX_ARTIFACT_HTML_CHARS:
+            _reject("artifact data.html missing or out of range (1..%s chars)", MAX_ARTIFACT_HTML_CHARS)
+            return None
+        data_chars = json_chars(data)
+        if data_chars is None or data_chars > MAX_DATA_CHARS:
+            _reject("artifact data too large")
+            return None
+        clean_data: dict[str, Any] = {"html": html}
+        summary = data.get("summary")
+        if summary is not None:
+            clean_data["summary"] = str(summary).strip()[:2000]
+        out["data"] = clean_data
+        title_text = str(raw.get("title") or "").strip()[:MAX_ARTIFACT_TITLE_CHARS]
+        out["title"] = title_text or "未命名文档"
     else:
         # custom.*: keep the payload bounded; scalar / small fields stay visible
         # to the generic public view (data itself is always stored in a payload).
@@ -333,6 +372,12 @@ async def _handle_job(ctx: UiContext, directive: dict[str, Any]) -> dict[str, An
     return await register_job(ctx, directive)
 
 
+async def _handle_artifact(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
+    from app.movo_ui.service import handle_artifact_directive
+
+    return await handle_artifact_directive(ctx, directive)
+
+
 async def _default_handler(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
     from app.movo_ui.service import handle_custom_directive
 
@@ -341,3 +386,4 @@ async def _default_handler(ctx: UiContext, directive: dict[str, Any]) -> dict[st
 
 register_ui_type("open_form", _handle_open_form)
 register_ui_type("job", _handle_job)
+register_ui_type("artifact", _handle_artifact)

@@ -123,6 +123,7 @@ async def request_logging_middleware(request, call_next):
         reset_request_context(previous_context)
 
 from app.api.endpoints import (
+    artifact_documents,
     auth,
     context_usage,
     image_edits,
@@ -175,6 +176,8 @@ from app.governance.suspensions import suspension_service
 app.include_router(dsh_chat.router, prefix="/api")
 app.include_router(interaction_pages.router, prefix="/api")
 app.include_router(interaction_requests.router, prefix="/api")
+# T-0096: editable HTML artifacts (versions/comments REST API).
+app.include_router(artifact_documents.router, prefix="/api")
 app.include_router(events_v1.router, prefix="/api")
 app.include_router(themes.router, prefix="/api")
 app.include_router(chat_file_preview.router, prefix="/api")
@@ -286,6 +289,9 @@ async def startup_event() -> None:
     # movo.ui v2: payloads (main_id, session_id) + interactions state-machine indexes.
     from app.movo_ui.interactions import ensure_indexes as ensure_movo_ui_indexes
     await ensure_movo_ui_indexes(db)
+    # T-0096: editable HTML artifacts (artifacts / versions unique / comments).
+    from app.movo_ui import artifact_docs as movo_artifact_docs
+    await movo_artifact_docs.ensure_indexes(db)
     await db.sandbox_task_audits.create_index("cleanup_pending")
     # Keep session history list query fast: find by user_id and sort by updated_at desc.
     await db.chat_sessions.create_index([("user_id", 1), ("updated_at", -1)])
