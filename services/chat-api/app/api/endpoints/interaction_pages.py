@@ -35,14 +35,21 @@ MAX_TTL_SECONDS = 86400
 
 
 def _page_meta(page: dict[str, Any]) -> dict[str, Any]:
+    # T-0099: ``kind`` = "component" for custom HTML components, else "form".
+    # Components default to inline presentation; form pages keep drawer.
+    kind = "component" if page.get("kind") == "component" else "form"
+    display = page.get("display")
+    if display not in ("inline", "drawer"):
+        display = "inline" if kind == "component" else "drawer"
     meta: dict[str, Any] = {
         "id": str(page.get("id") or ""),
         "title": str(page.get("title") or ""),
         "description": str(page.get("description") or ""),
+        "kind": kind,
         # T-0097: where the page is presented — `inline` renders in the message
-        # stream, everything else keeps the right-side drawer. Default is drawer
-        # so existing agents keep their behaviour.
-        "display": "inline" if page.get("display") == "inline" else "drawer",
+        # stream, everything else keeps the right-side drawer. Form pages default
+        # to drawer so existing agents keep their behaviour.
+        "display": display,
     }
     schema = page.get("schema")
     if isinstance(schema, dict):

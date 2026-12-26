@@ -18,6 +18,16 @@ Hooks used by the rest of chat-api:
 * ``finish_dispatch(decision, result)`` after dispatch (binds ids, advances)
 * ``on_interaction_submitted(doc)``     submit endpoint, after CAS -> submitted
 * ``on_job_done(doc)``                  job progress push reached ``done``
+* ``public_run_metadata(decision)``     scalar run badge for ``payload.ui.run``
+
+T-0099: a flow may also contain ``custom`` steps (``{type:"custom",
+componentId?, title?}``) that match ``custom.<name>`` directives carrying the
+same ``componentId``. They follow the exact same gate/advance rules as the
+builtin step types: earlier steps done (or optional) before dispatch, the step
+is marked ``in_progress`` at the gate and becomes ``done`` once the handler
+returned a public directive. Steps may carry an optional ``title`` (≤100) that
+is stored on the run step, exposed by the public run view and copied into the
+``run`` metadata attached to the directive's public view.
 
 All docs carry ``run_id`` (plus ``run_step``) so interactions / jobs / artifacts
 can be traced back to their run; the run keeps ``interaction_ids`` /
@@ -52,8 +62,10 @@ STEP_PENDING = "pending"
 STEP_IN_PROGRESS = "in_progress"
 STEP_DONE = "done"
 
-# Directive types that can belong to a flow step (and are therefore gated).
-GATED_TYPES = ("open_form", "job", "artifact")
+# Step types that can belong to a flow (and are therefore gated).
+GATED_TYPES = ("open_form", "job", "artifact", "custom")
+# Builtin directive types; ``custom.<name>`` directives are matched by custom steps.
+BUILTIN_DIRECTIVE_TYPES = ("open_form", "job", "artifact")
 
 _RESOURCE_COLLECTIONS = {
     "open_form": interactions.INTERACTIONS,
@@ -84,6 +96,10 @@ class GateDecision:
     run_status: str
     created: bool = False
     marked_in_progress: bool = False
+    # T-0099: scalar badge metadata (public ``payload.ui.run`` + public run view).
+    flow_title: str = ""
+    step_title: str = ""
+    step_count: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +160,13 @@ def _build_steps(flow: dict[str, Any]) -> list[dict[str, Any]]:
         step: dict[str, Any] = {"index": len(steps), "type": step_type, "status": STEP_PENDING}
         if step_type == "open_form":
             step["pageId"] = str(raw.get("pageId") or "")
+        if step_type == "custom":
+            component_id = raw.get("componentId", raw.get("pageId"))
+            if isinstance(component_id, str) and component_id.strip():
+                step["componentId"] = component_id.strip()
+        title = raw.get("title")
+        if isinstance(title, str) and title.strip():
+            step["title"] = title.strip()[:100]
         if raw.get("optional") is True:
             step["optional"] = True
         steps.append(step)
@@ -170,7 +193,16 @@ def _step_matches(step: Any, directive: dict[str, Any]) -> bool:
     if not isinstance(step, dict):
         return False
     step_type = str(step.get("type") or "")
-    if step_type not in GATED_TYPES or step_type != str(directive.get("type") or ""):
+    directive_type = str(directive.get("type") or "")
+    if step_type not in GATED_TYPES:
+        return False
+    if step_type == "custom":
+        # A custom step matches a ``custom.*`` directive rendering its component.
+        if not directive_type.startswith("custom."):
+            return False
+        wanted = str(step.get("componentId") or "")
+        return not wanted or wanted == str(directive.get("componentId") or "")
+    if step_type != directive_type:
         return False
     if step_type == "open_form":
         return str(step.get("pageId") or "") == str(directive.get("pageId") or "")
@@ -312,13 +344,13 @@ async def gate_directive(ctx: Any, directive: dict[str, Any]) -> GateDecision | 
     """Create/reuse the session-flow run and decide whether to materialise UI.
 
     Returns ``None`` when the directive is not governed by any flow (agent has
-    no flows, ``custom.*`` type, or no flow step matches) — the caller then
-    dispatches exactly as before.  An allowed decision has already moved the
-    matched step ``pending -> in_progress``.  A denied decision changes nothing
-    beyond the run creation on first sight.
+    no flows, or no flow step matches) — the caller then dispatches exactly as
+    before.  An allowed decision has already moved the matched step
+    ``pending -> in_progress``.  A denied decision changes nothing beyond the
+    run creation on first sight.
     """
     directive_type = str(directive.get("type") or "")
-    if directive_type not in GATED_TYPES:
+    if directive_type not in BUILTIN_DIRECTIVE_TYPES and not directive_type.startswith("custom."):
         return None
     agent = await _resolve_agent(ctx)
     flows = _configured_flows(agent)
@@ -387,10 +419,16 @@ async def gate_directive(ctx: Any, directive: dict[str, Any]) -> GateDecision | 
     step = steps[matched]
     step_type = str(step.get("type") or directive_type)
     step_index = int(step.get("index", matched))
+    flow_title = str(run.get("title") or flow_id)
+    step_title = str(step.get("title") or "")
+    step_count = len(steps)
 
     if run_status == STATUS_CANCELLED:
         _log_blocked(ctx, directive, run, step, "run_cancelled")
-        return GateDecision(run_id, flow_id, step_index, step_type, False, run_status, created)
+        return GateDecision(
+            run_id, flow_id, step_index, step_type, False, run_status, created,
+            flow_title=flow_title, step_title=step_title, step_count=step_count,
+        )
 
     prior_ok = all(
         s.get("status") == STEP_DONE or s.get("optional") is True
@@ -399,7 +437,10 @@ async def gate_directive(ctx: Any, directive: dict[str, Any]) -> GateDecision | 
     )
     if not prior_ok:
         _log_blocked(ctx, directive, run, step, "previous_step_incomplete")
-        return GateDecision(run_id, flow_id, step_index, step_type, False, run_status, created)
+        return GateDecision(
+            run_id, flow_id, step_index, step_type, False, run_status, created,
+            flow_title=flow_title, step_title=step_title, step_count=step_count,
+        )
 
     marked = False
     if run_status == STATUS_ACTIVE and step.get("status") == STEP_PENDING:
@@ -418,7 +459,8 @@ async def gate_directive(ctx: Any, directive: dict[str, Any]) -> GateDecision | 
         marked = updated is not None
 
     return GateDecision(
-        run_id, flow_id, step_index, step_type, True, run_status, created, marked
+        run_id, flow_id, step_index, step_type, True, run_status, created, marked,
+        flow_title=flow_title, step_title=step_title, step_count=step_count,
     )
 
 
@@ -479,7 +521,7 @@ async def finish_dispatch(decision: GateDecision | None, result: Any) -> None:
         if step.get("status") != STEP_DONE:
             if ref_id:
                 step["ref_id"] = ref_id
-            if step_type == "artifact":
+            if step_type in ("artifact", "custom"):
                 step["status"] = STEP_DONE
             elif step.get("status") == STEP_PENDING:
                 step["status"] = STEP_IN_PROGRESS
@@ -625,6 +667,24 @@ async def cancel_run(run_id: str, *, main_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def public_run_metadata(decision: GateDecision | None) -> dict[str, Any] | None:
+    """Scalar run badge for the public ``payload.ui.run`` (T-0099 §2.2).
+
+    Only run/flow/step identification and titles — no tenant, user, session or
+    token material.  ``None`` when the directive was not governed by a flow.
+    """
+    if decision is None or not decision.allowed:
+        return None
+    return {
+        "runId": str(decision.run_id),
+        "flowId": str(decision.flow_id),
+        "flowTitle": str(decision.flow_title),
+        "stepIndex": int(decision.step_index),
+        "stepCount": int(decision.step_count),
+        "stepTitle": str(decision.step_title),
+    }
+
+
 def public_run(doc: dict[str, Any]) -> dict[str, Any]:
     """Camel-case wire shape for ``GET /api/runs`` (never exposes tenant ids)."""
     steps: list[dict[str, Any]] = []
@@ -635,9 +695,12 @@ def public_run(doc: dict[str, Any]) -> dict[str, Any]:
             "index": int(raw.get("index") or 0),
             "type": str(raw.get("type") or ""),
             "status": str(raw.get("status") or STEP_PENDING),
+            "title": str(raw.get("title") or ""),
         }
         if raw.get("pageId"):
             item["pageId"] = str(raw.get("pageId"))
+        if raw.get("componentId"):
+            item["componentId"] = str(raw.get("componentId"))
         if raw.get("optional") is True:
             item["optional"] = True
         if raw.get("ref_id"):

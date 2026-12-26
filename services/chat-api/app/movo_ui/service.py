@@ -97,11 +97,19 @@ def find_page(agent: dict[str, Any] | None, page_id: str) -> dict[str, Any] | No
 
 def page_public_meta(page: dict[str, Any]) -> dict[str, Any]:
     """Page metadata exposed by interaction-pages/manifest (no HTML)."""
+    # T-0099: ``kind`` is "component" for reusable custom HTML components and
+    # "form" for interaction pages (legacy default). Components render inline
+    # unless a display is configured explicitly; form pages keep drawer default.
+    kind = "component" if page.get("kind") == "component" else "form"
+    display = page.get("display")
+    if display not in ("inline", "drawer"):
+        display = "inline" if kind == "component" else "drawer"
     meta: dict[str, Any] = {
         "id": str(page.get("id") or ""),
         "title": str(page.get("title") or ""),
         "description": str(page.get("description") or ""),
-        "display": "inline" if page.get("display") == "inline" else "drawer",
+        "kind": kind,
+        "display": display,
     }
     if isinstance(page.get("schema"), dict):
         meta["schema"] = page["schema"]
@@ -263,7 +271,14 @@ async def handle_artifact_directive(ctx: UiContext, directive: dict[str, Any]) -
 
 
 async def handle_custom_directive(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
-    """Default handler for unknown ``custom.*`` types: store payload, never crash."""
+    """Default handler for unknown ``custom.*`` types: store payload, never crash.
+
+    T-0099: the public view keeps scalar fields such as ``componentId`` and
+    ``title`` (``public_directive`` copies scalars, never ``data``); the data
+    (the directive's ``data`` object, or the directive itself when it has no
+    ``data``) is stored behind ``dataRef`` and fetched via ``GET /api/ui/payloads``.
+    Directives without ``componentId`` behave exactly as before.
+    """
     if "data" in directive:
         payload_data = directive.get("data")
     else:
@@ -319,6 +334,12 @@ async def handle_tool_ui(ctx: UiContext, raw_tool_result: Any) -> dict[str, Any]
             await runs.finish_dispatch(decision, result)
         if not isinstance(result, dict):
             return None
+        if decision is not None:
+            # T-0099 §2.2: the directive hit a flow run -> attach scalar step
+            # badge metadata to the public view (only when a run governs it).
+            run_meta = runs.public_run_metadata(decision)
+            if run_meta is not None:
+                result = {**result, "run": run_meta}
         return result
     except Exception:
         logger.exception(
