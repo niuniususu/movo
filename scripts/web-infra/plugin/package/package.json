@@ -1,7 +1,7 @@
 {
   "name": "movo-web-tools",
-  "version": "0.1.0",
-  "description": "MOVO T-0104a org-level web infrastructure tools: free web search, web page extraction, and local OCR through the host web-infra bridge.",
+  "version": "0.2.0",
+  "description": "MOVO T-0105b org-level host infrastructure tools: web page extraction, local OCR, file export/read (docx/pdf/xlsx/md), and notifications through the host web-infra bridge.",
   "type": "module",
   "main": "index.js",
   "exports": {

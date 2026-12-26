@@ -1,0 +1,9 @@
+# Runtime temp files are not committed; dist/state.json IS the applied-pack ledger.
+node_modules/
+dist/*.log
+dist/*.tmp
+
+# The repo root .gitignore ignores every dist/ directory (Python build output).
+# Re-include this package's state ledger (same pattern as scripts/web-infra/.gitignore).
+!dist/
+!dist/state.json

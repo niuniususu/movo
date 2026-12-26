@@ -172,6 +172,10 @@ class ModelProfileCompiler:
         """Apply the business agent's tool policy on top of the user's tool profile.
 
         * Non-agent chats never see the chaining tool.
+        * Restricted tools (external tool rows compiled with
+          ``config.restricted = true``) are visible only when the agent's
+          ``tool_allowlist`` explicitly names them. An empty allowlist never
+          grants a restricted tool, and non-agent chats never see one.
         * A non-empty ``tool_allowlist`` restricts the effective tool set to the
           listed names (so an agent can be given only its own business tools,
           or an explicit allowlist that includes base tools).
@@ -190,13 +194,20 @@ class ModelProfileCompiler:
         * The agent's explicit ``tool_approval`` policy is applied to the final
           tool set by ``apply_agent_tool_approval`` (T-0077, profile/tools.py).
         """
+        def visible(item: Any, allow: set[str]) -> bool:
+            name = getattr(item, "name", "")
+            if getattr(item, "restricted", False) and name not in allow:
+                return False
+            return not allow or name in allow
+
         if agent is None:
-            return tuple(item for item in tools if getattr(item, "name", "") != cls.BUSINESS_AGENT_TOOL_NAME)
+            return tuple(
+                item for item in tools
+                if getattr(item, "name", "") != cls.BUSINESS_AGENT_TOOL_NAME
+                and not getattr(item, "restricted", False)
+            )
         allow = {str(name) for name in (agent.get("tool_allowlist") or []) if str(name).strip()}
-        selected = [
-            item for item in tools
-            if (not allow or getattr(item, "name", "") in allow)
-        ]
+        selected = [item for item in tools if visible(item, allow)]
         subs = [
             item for item in (agent.get("sub_agents") or [])
             if isinstance(item, dict) and str(item.get("key") or "").strip()

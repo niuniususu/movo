@@ -14,6 +14,7 @@ from app.api.time_utils import utc_iso
 from app.core.db import get_db
 from app.repositories.model_repository import decrypt_secret, encrypt_secret, mask_secret
 from app.services.external_search_provider import (
+    KEYLESS_PROVIDERS,
     PROVIDERS,
     ExternalSearchConfigError,
     normalized_config,
@@ -74,7 +75,10 @@ def _effective_default_provider(docs: list[dict[str, Any]]) -> str:
     usable = [
         doc for doc in docs
         if doc.get("enabled") and doc.get("provider") in PROVIDERS
-        and _config(doc).get("api_key_encrypted")
+        and (
+            _config(doc).get("api_key_encrypted")
+            or str(doc.get("provider") or "") in KEYLESS_PROVIDERS
+        )
     ]
     if not usable:
         return ""
@@ -102,7 +106,7 @@ def _serialize(provider: str, doc: dict[str, Any] | None, *, default_provider: s
         "endpoint": str(config.get("endpoint") or meta["endpoint"]),
         "baseUrl": str(config.get("base_url") or meta["base_url"]),
         "model": str(config.get("model") or meta["model"]),
-        "apiKeyMasked": str(config.get("api_key_masked") or ""),
+        "apiKeyMasked": "" if provider in KEYLESS_PROVIDERS else str(config.get("api_key_masked") or ""),
         "healthStatus": str((doc or {}).get("health_status") or "untested"),
         "lastError": str((doc or {}).get("last_error") or ""),
         "updatedAt": _time_text((doc or {}).get("updated_at")),
@@ -132,12 +136,18 @@ async def save_external_search_provider(
     main_id = _main_id(current_user)
     existing = await _load_provider_doc(main_id, provider)
     existing_config = _config(existing)
+    endpoint = payload.endpoint.strip() or PROVIDERS[provider]["endpoint"]
+    if provider in KEYLESS_PROVIDERS:
+        endpoint = endpoint.rstrip("/")
     config = {
-        "endpoint": payload.endpoint.strip() or PROVIDERS[provider]["endpoint"],
+        "endpoint": endpoint,
         "base_url": payload.baseUrl.strip() or PROVIDERS[provider]["base_url"],
         "model": payload.model.strip() or PROVIDERS[provider]["model"],
     }
-    if payload.apiKey.strip():
+    if provider in KEYLESS_PROVIDERS:
+        # Free bridge source: never store a key, even if a client sends one.
+        pass
+    elif payload.apiKey.strip():
         config["api_key_encrypted"] = encrypt_secret(payload.apiKey)
         config["api_key_masked"] = mask_secret(payload.apiKey)
     else:

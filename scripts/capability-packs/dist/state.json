@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-26T14:33:31.332Z",
+  "applications": [
+    {
+      "pack": "doc-suite",
+      "version": "0.1.0",
+      "agent": "bid-desk",
+      "agentId": "f0bea50757194a48a2c139988b770250",
+      "publishedVersion": 3,
+      "marker": "<!-- L2-PACK:doc-suite@0.1.0 -->",
+      "tools": [
+        "file_export",
+        "file_read",
+        "notify_send"
+      ],
+      "instructionsFragmentChars": 934,
+      "appliedAt": "2026-12-26T14:33:31.332Z"
+    }
+  ]
+}

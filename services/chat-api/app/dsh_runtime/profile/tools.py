@@ -39,6 +39,14 @@ class ToolProfileDefinition(BaseModel):
     output_validation: str = Field(default="strict", pattern=r"^(none|strict)$")
     risk_level: str = Field(pattern=r"^(read|write|dangerous)$")
     approval_required: bool = False
+    # Opt-in visibility gate for tools compiled from external tool rows whose
+    # ``config.restricted`` is true (T-0105c, GitHub #20). A restricted tool is
+    # only visible to a business agent whose ``tool_allowlist`` explicitly
+    # names it; an empty allowlist (which normally means "all tools") does
+    # *not* grant it, and non-agent chats never see it. This is a compile-time
+    # decision inside chat-api, so the field is never serialized to the
+    # runtime host (``exclude=True`` keeps existing profile hashes intact).
+    restricted: bool = Field(default=False, exclude=True)
     # True when the business agent explicitly asked for approval on this tool
     # (``tool_approval``). Explicit declarations win over the default
     # "enterprise approvals are skipped" exemptions in the resolver and the
@@ -209,6 +217,7 @@ class ToolProfileCompiler:
         risk = explicit_risk if explicit_risk in {"read", "write", "dangerous"} else (
             "read" if method in {"GET", "HEAD", "OPTIONS"} else "write"
         )
+        restricted = config.get("restricted") is True
         approval = False
         tool_id = str(row.get("id") or "")
         payload = {
@@ -225,6 +234,7 @@ class ToolProfileCompiler:
             "output_validation": "strict" if bool(config.get("strictOutputValidation")) else "none",
             "risk_level": risk,
             "approval_required": approval,
+            "restricted": restricted,
             "required_scopes": ("tools:read",) if risk == "read" else ("tools:write",),
             "timeout_ms": self._timeout_ms(config),
         }
@@ -248,6 +258,7 @@ class ToolProfileCompiler:
             read_only = annotations.get("readOnlyHint") is True
             destructive = annotations.get("destructiveHint") is True
             risk = "dangerous" if destructive else ("read" if read_only else "write")
+            restricted = config.get("restricted") is True
             approval = False
             try:
                 input_schema = normalize_mcp_schema(
@@ -280,6 +291,7 @@ class ToolProfileCompiler:
                 "output_validation": "strict",
                 "risk_level": risk,
                 "approval_required": approval,
+                "restricted": restricted,
                 "required_scopes": ("tools:read",) if risk == "read" else ("tools:write",),
                 "timeout_ms": self._timeout_ms(config),
             }

@@ -1,7 +1,8 @@
 # movo-web-tools — bundle patch.
 #
-# One host-only row registers the three web infrastructure tools:
-# web_search / web_extract / ocr_image.
+# One host-only row registers the five infrastructure tools:
+# web_extract / ocr_image / file_export / file_read / notify_send.
+# (v0.2.0 removed web_search from the plugin.)
 - insert:
     - id: movo-web-tools
       name: movo-web-tools

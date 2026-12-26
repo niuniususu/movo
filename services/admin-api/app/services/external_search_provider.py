@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import ssl
 import urllib.parse
 import urllib.request
@@ -13,6 +14,16 @@ except Exception:  # pragma: no cover - optional dependency
     certifi = None
 
 from app.core.config import settings
+
+
+DEFAULT_WEB_INFRA_URL = "http://host.docker.internal:17896"
+# Providers that need no API key (the host bridge is reached over the internal
+# Docker network only). Kept as a set so routes/chat-api can share the rule.
+KEYLESS_PROVIDERS = frozenset({"keenable"})
+
+
+def _web_infra_url() -> str:
+    return (os.getenv("MOVO_WEB_INFRA_URL") or DEFAULT_WEB_INFRA_URL).strip().rstrip("/")
 
 
 PROVIDERS: dict[str, dict[str, Any]] = {
@@ -64,6 +75,14 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "model": "",
         "priority": 50,
     },
+    "keenable": {
+        "label": "Keenable（免费）",
+        "description": "免 Key 的免费网页搜索（经宿主机桥），适合演示与低成本检索；限流/质量无 SLA。",
+        "endpoint": _web_infra_url(),
+        "base_url": "",
+        "model": "",
+        "priority": 60,
+    },
 }
 
 
@@ -94,8 +113,13 @@ def normalized_config(
         "base_url": str(base_url or "").strip() or str(meta["base_url"]),
         "model": str(model or "").strip() or str(meta["model"]),
     }
-    if not config["api_key"]:
+    if token in KEYLESS_PROVIDERS:
+        config["api_key"] = ""
+        config["endpoint"] = config["endpoint"].rstrip("/")
+    elif not config["api_key"]:
         raise ExternalSearchConfigError("请填写 API Key")
+    if token == "keenable" and not config["endpoint"]:
+        raise ExternalSearchConfigError("请填写 Endpoint")
     if token == "baidu_qianfan" and not config["endpoint"]:
         raise ExternalSearchConfigError("请填写 Endpoint")
     if token == "volc_ark" and (not config["base_url"] or not config["model"]):
@@ -127,22 +151,22 @@ def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any]) -> di
     return json.loads(raw) if raw else {}
 
 
-def _get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+def _get_json(url: str, params: dict[str, Any], *, timeout: float = 25.0) -> dict[str, Any]:
     query = urllib.parse.urlencode(params)
     request = urllib.request.Request(f"{url}?{query}", headers={"Accept": "application/json"}, method="GET")
-    with urllib.request.urlopen(request, timeout=25.0, context=_ssl_context()) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
         raw = response.read().decode("utf-8")
     return json.loads(raw) if raw else {}
 
 
-def _reference_rows(items: Any) -> list[dict[str, str]]:
+def _reference_rows(items: Any, *, limit: int = 3) -> list[dict[str, str]]:
     return [
         {
             "title": str(item.get("title") or item.get("site_name") or ""),
             "url": str(item.get("url") or item.get("link") or ""),
             "snippet": str(item.get("snippet") or item.get("summary") or item.get("content") or "")[:300],
         }
-        for item in list(items or [])[:3]
+        for item in list(items or [])[:limit]
         if isinstance(item, dict)
     ]
 
@@ -186,6 +210,13 @@ async def test_provider(provider: str, config: dict[str, str], query: str) -> li
     search_query = str(query or "").strip() or "MOVO enterprise AI"
 
     def run() -> list[dict[str, str]]:
+        if token == "keenable":
+            endpoint = str(config["endpoint"]).rstrip("/")
+            # The host bridge shells out to modsearch (up to ~60s); leave room.
+            data = _get_json(f"{endpoint}/search", {"q": search_query, "n": 5}, timeout=75.0)
+            if data.get("ok") is False:
+                raise RuntimeError(str(data.get("error") or "Keenable 搜索失败"))
+            return _reference_rows(data.get("items"), limit=5)
         if token == "deepseek":
             data = _post_json(
                 config["endpoint"],

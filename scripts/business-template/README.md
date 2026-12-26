@@ -321,27 +321,52 @@ run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepInd
 
 旧栈限制同 §5.5：`pages[].actions` 的校验/读回/公共输出属于 T-0101 F1 新栈；旧栈上 `setup.mjs` 会在 actions 检查失败（预期），离线自检（selftest）与业务冒烟（e2e-smoke）不依赖新栈。
 
-### 5.7 基础联网工具（web_search / web_extract / ocr_image）
+### 5.7 基础工具（web_extract / ocr_image / file_export / file_read / notify_send）
 
-平台已安装并启用 org 级 DSH 插件 `movo-web-tools@0.1.0`（安装 id `6b2fc688df4c5cecf8dce9cc`），所有业务 Agent 都可以用，不必各写一套。可见性规则：
+平台已安装并启用 org 级 DSH 插件 `movo-web-tools@0.2.0`（安装 id `6b2fc688df4c5cecf8dce9cc`，与 0.1.0 相同），所有业务 Agent 都可以用，不必各写一套。**0.2.0 移除了插件的 `web_search`**；搜索用平台内置的 `external_search`（见下）。可见性规则：
 
-- `pluginIds: []` → 自动看到全部已启用的 org 插件（当前 8 个 active Agent 属于这种）。
-- `pluginIds` 非空 → 只看绑定的插件；要用这三个工具就把 `6b2fc688df4c5cecf8dce9cc` 追加进 `pluginIds` 再 publish（`travel-roadbook` / `poster-demo-mock` / `a2ui-demo` 已追加；`web-scout` 是专用参考 Agent）。
-- `toolAllowlist` 只过滤平台编译的工具，**不过滤 DSH 插件工具**；空数组 = 不限制。插件工具由 DSH runtime host 容器通过与宿主机桥 `http://host.docker.internal:17896` 调用，宿主机桥未启动时先执行 `scripts/web-infra/README.md` 的启动命令（`venv\Scripts\python.exe scripts\web-infra\bridge.py 17896`）。
+- `pluginIds: []` → 自动看到全部已启用的 org 插件（其余 active Agent 属于这种）。
+- `pluginIds` 非空 → 只看绑定的插件；要用这些工具就把 `6b2fc688df4c5cecf8dce9cc` 追加进 `pluginIds` 再 publish（`travel-roadbook` / `poster-demo-mock` / `a2ui-demo` / `web-scout` 已绑定）。
+- `toolAllowlist` 只过滤平台编译的工具，**不过滤 DSH 插件工具**；空数组 = 不限制。插件工具由 DSH runtime host 容器通过与宿主机桥 `http://host.docker.internal:17896` 调用，宿主机桥未启动时先执行 `scripts/web-infra/README.md` 的启动命令（`venv\Scripts\python.exe scripts/web-infra/bridge.py 17896`）。
+- `toolAllowlist` 非空时是白名单：平台内置的 `external_search`（在 runtime 中替换为原生 `web_search`）以及 `web_collect`、`image_extract_facts` 等基础工具，也必须按需写进该列表才会对该 Agent 可见；例如要用免费联网搜索就追加 `external_search`（不是 `web_search`），改完要 publish 新版本。
 
 | 工具 | 参数 | 返回（JSON 文本块，失败也是 `ok:false,error`） |
 |---|---|---|
-| `web_search` | `query`（必填）、`max_results` 1–10（默认 5） | `{ok, query, engine:"keenable", items:[{title,url,snippet,source,publishedAt}], count}`；免费 Keenable 搜索 |
 | `web_extract` | `url`（必填，http/https） | `{ok, title, author, published, language, markdown, truncated, contentChars, extractorType, ...}`；html → webxtract 本地提取正文，非 HTML 返回 `not_html`；最多约 20000 字符 |
 | `ocr_image` | `image_url` 或 `image_base64`（至少一个） | `{ok, text, lines:[{text,score}], engine:"rapidocr", ms}`；本地 RapidOCR 识别图片文字 |
+| `file_export` | `format`（必填：docx/pdf/xlsx/md）、`filename?`、`title?`、`content?`、`rows?`、`sheet_name?` | `{ok, format, filename, bytes, url}`；docx/pdf/md 用 `content`（Markdown 或简单 HTML），xlsx 用 `rows`（二维/对象数组）；文件存宿主机 `scripts/web-infra/files/`，url 形如 `http://host.docker.internal:17896/files/<filename>` |
+| `file_read` | `url`（必填；本桥 `/files/` 文件或公开 http(s) URL） | `{ok, text, chars, truncated, format}`；docx/xlsx/pdf 文本化与 md/html/csv/txt 直读，最多 20000 字符；`truncated=true` 表示还有更多 |
+| `notify_send` | `channel`（必填：webhook/feishu/wecom/dingtalk/email）、`text`（必填）、`webhook_url?`、`to?`、`subject?`、`title?` | `{ok, channel, delivered, status?}`；失败 `ok:false, delivered:false, error`（不算已发送）；email 需桥宿主机配好 SMTP，未配置返回 `smtp_not_configured`；webhook 私网例外只允许 host.docker.internal/localhost/127.0.0.1 |
 
-链路：`web_search`（免费渠道 Keenable）→ 对最有价值的 1–3 个 URL 调 `web_extract`（webxtract）→ 需要认字时 `ocr_image`（RapidOCR 本地）。图片**理解**（描述/推理画面）暂未启用：能力目录里已有 `image_extract_facts`（`vision.extract_facts@v1`），但当前没有配置 vision 模型实例；等配置好视觉模型后再接入，不要在本轮假装可用。
+链路：先由平台搜索能力（`external_search`，若有）或用户给出来源 → `web_extract`（webxtract）读正文 → 需要认字时 `ocr_image`（RapidOCR 本地）→ 要交付文件用 `file_export`（docx/pdf/xlsx/md）→ `file_read` 回读 → `notify_send` 通知（webhook / 飞书 / 企微 / 钉钉 / 邮件）。PDF 导出依赖宿主机 headless Chrome/Edge。图片**理解**（描述/推理画面）暂未启用：能力目录里已有 `image_extract_facts`（`vision.extract_facts@v1`），但当前没有配置 vision 模型实例；等配置好视觉模型后再接入，不要在本轮假装可用。
 
 写 instructions 时的最小约定（可直接参考 `scripts/web-infra/instructions.md`）：
 
-- 先搜索再读正文；回答附上**标题 + 真实链接 + 日期（有则写）**，正文读不到就说明，不要拿摘要/标题编造。
+- 先搜索（平台 `external_search`）再读正文；回答附上**标题 + 真实链接 + 日期（有则写）**，正文读不到就说明，不要拿摘要/标题编造。
 - 用户给图片 URL 或要求识别图片文字时调 `ocr_image(image_url=用户给的链接)`；本机样本 `http://host.docker.internal:17896/sample/ocr-test.png`。
+- 文件/通知：只有 `file_export` 返回真实 `filename`/`url` 才说已导出；只有 `notify_send` 返回 `delivered:true` 才说已发送。导出文件在宿主机本地，不声称已上传或已发邮件。
 - 明确要求模型「不要输出 `__movo_ui`，不要输出 JSON 或工具指令」。
+
+### 5.8 L2 业务公共能力包（capability packs）
+
+L1 是与业务无关的基础工具（web / 文件 / 导出 / 通知…），L3 是某个业务专属的 `bid_*` 工具、pages、flows、uiBindings 与 instructions。**L2 在中间**：把跨业务复用的模板、编制规则、instructions 片段和默认 L1 工具声明做成可配置的 manifest（JSON），由 CLI 按 Agent 注入；不改平台代码，也不新增工具实现，只编排 L1。当前没有平台侧 registry / 管理 UI，L2 就在 [scripts/capability-packs](../capability-packs/README.md)。
+
+- manifest `packs/<id>.json`（schemaVersion 1）主要字段：`id / name / version / description / layer:"L2" / tools[{name, why, optional?}] / templates[{id,title,description,sections[{title,items[]}]}] / rules[] / instructionsFragment / marker / examples[]`。
+- CLI（Node 24，无第三方依赖；默认读 `D:/movo-poc/poc/tokens.json` 的 adminToken，base 默认 `http://localhost:3000`）：
+
+```powershell
+$node = 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
+& $node scripts/capability-packs/apply.mjs validate
+& $node scripts/capability-packs/apply.mjs show doc-suite
+& $node scripts/capability-packs/apply.mjs apply --pack doc-suite --agent bid-desk --dry-run
+& $node scripts/capability-packs/apply.mjs apply --pack doc-suite --agent bid-desk
+& $node scripts/capability-packs/apply.mjs state --agent bid-desk
+```
+
+- 示例 `doc-suite@0.1.0`（文档编制包）：3 个模板（投标书：封面 / 投标函 / 目录 / 八章 / 评分项响应索引表 / 资格证明清单 / 报价表 / 落款声明；出团确认书；会议通知）+ 8 条规则 + instructions 片段；`tools` 声明 `file_export` / `file_read` / `notify_send`。
+- 幂等：instructions 追加 `instructionsFragment` 并带 marker（`<!-- L2-PACK:<id>@<version> -->`），已有 marker 则不追加；`toolAllowlist` 取并集保留原项；无变化不 PATCH / 不 publish；只 PATCH `toolAllowlist` 与 `instructions`，不动 pages / flows / uiBindings / pluginIds；应用记录在 `scripts/capability-packs/dist/state.json`。
+- allowlist 约定：`toolAllowlist` 非空时只过滤**平台编译工具**（`askai_http_*`、`external_search` 等），**不过滤 DSH 插件工具**；`pluginIds: []` 的 Agent 自动看到全部已启用 org 插件（`movo-web-tools` 的 `file_export` / `file_read` / `notify_send`）。pack 仍把这三个插件工具写进 allowlist 作为依赖约定（无害）；要用 `external_search` 这类平台工具必须显式在 allowlist 里。依据 `compiler.py::_apply_agent_tool_policy` 与 `session-composer.mjs::enterpriseToolNames`，详见 [capability-packs/README.md §7](../capability-packs/README.md)。
+- 撤销：删 instructions 里 marker 起的片段，并从 allowlist 移除不再使用的 pack 工具名，PATCH + publish（无 uninstall 命令）。
 
 ## 6. 自定义组件契约
 

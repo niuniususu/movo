@@ -1,15 +1,17 @@
-# 基础联网工具 · web-infra（T-0104a / GitHub #16）
+# 基础工具 · web-infra（T-0104a / #16，T-0105b / #19 扩展）
 
-把「联网搜索 → 网页提取 → 图片理解 → OCR 识别」做成所有业务 Agent 都能用的**基础设施**，而不是每个业务 Agent 自己写一套。本轮交付其中三段：
+把「网页提取 → 图片 OCR → 文件导出/回读 → 通知发送」做成所有业务 Agent 都能用的**基础设施**。宿主机一侧只有一个 Python 桥 `bridge.py`（`0.0.0.0:17896`）和 org 级 DSH 插件 `movo-web-tools@0.2.0`。
 
-| 环节 | 工具 | 引擎 | 免费/离线 |
+| 环节 | 工具 | 引擎 | 外网 |
 |---|---|---|---|
-| 联网搜索 | `web_search` | `@liustack/modsearch` CLI，engine `keenable` | 免费、免 key |
-| 网页正文提取 | `web_extract` | `webxtract@0.0.7`（本地小模型，零运行时依赖） | 本地免费 |
-| 图片文字识别 | `ocr_image` | RapidOCR（ONNX Runtime，本地） | 本地免费 |
-| 图片理解 | `image_extract_facts`（**未启用**，复用平台已有目录能力） | vision 模型实例 | 需配置模型，见下文 |
+| 网页正文提取 | `web_extract` | `webxtract@0.0.7`（本地小模型，零运行时依赖） | 抓取目标网页 |
+| 图片文字识别 | `ocr_image` | RapidOCR（ONNX Runtime，本地） | 否 |
+| 文件导出 | `file_export` | python-docx / openpyxl / headless Chrome / 纯文本 | 否 |
+| 文件回读 | `file_read` | python-docx / openpyxl / pypdf / 文本解码 | 公开 URL 才会抓 |
+| 通知发送 | `notify_send` | HTTP JSON（webhook / 飞书 / 企微 / 钉钉）或 SMTP | 是（仅真实配置的接收方） |
+| 图片理解 | `image_extract_facts`（**未启用**，平台已有能力目录） | vision 模型实例 | 需配置模型，见下文 |
 
-最终生效的工具名就是 `web_search` / `web_extract` / `ocr_image`（DSH 插件验证返回的 `discovered_tools` / `session_tools`，没有触发前缀回退）。
+> **0.2.0 起 `web_search` 已从插件移除**（免费 Keenable 渠道不稳定）。桥仍保留 `GET /search` 与 `health.search` 作为 **legacy** 兼容端点，不注册为模型工具、不写入插件 `tool_names`。想要搜索的 Agent 用平台内置的 `external_search`（它在 runtime 中会替换为原生 `web_search`，与旧插件工具无关）。
 
 ## 架构（文字图）
 
@@ -18,153 +20,191 @@
    │  DSH 工具调用（模型看到 JSON 文本块）
    ▼
 DSH runtime host 容器
-   movo-web-tools@0.1.0（org 级 DSH 插件，无状态薄代理；永不 throw）
-   │  HTTP GET/POST  →  http://host.docker.internal:17896
+   movo-web-tools@0.2.0（org 级 DSH 插件，无状态薄代理；永不 throw）
+   │  HTTP GET/POST  →  http://host.docker.internal:17896（env MOVO_WEB_INFRA_BRIDGE 可改）
    ▼
 宿主机 bridge.py（Python 标准库 ThreadingHTTPServer，监听 0.0.0.0:17896）
-   ├─ /search  → node @liustack/modsearch CLI → engine=keenable（免费搜索）
-   ├─ /extract → SSRF 受控抓取 HTML → node extract.mjs → webxtract 0.0.7（本地 ML）
-   └─ /ocr     → RapidOCR（onnxruntime，本地；运行在 scripts/web-infra/.venv）
+   ├─ POST /extract    → SSRF 受控抓取 HTML → node extract.mjs → webxtract 0.0.7（本地 ML）
+   ├─ POST /ocr        → RapidOCR（onnxruntime，本地；运行在 scripts/web-infra/.venv）
+   ├─ POST /doc/export → docx（python-docx）/ xlsx（openpyxl）/ pdf（Chrome headless）/ md
+   ├─ POST /doc/read   → 本桥 files/ 或公开 URL → 文本（docx/xlsx/pdf/md/html/csv/txt）
+   ├─ POST /notify     → webhook / 飞书 / 企微 / 钉钉 JSON POST，或 SMTP 邮件
+   ├─ GET  /files/<f>  → 导出文件下载（文件名白名单，防目录穿越）
+   └─ GET  /search     → legacy：node @liustack/modsearch CLI（engine=keenable），仅兼容保留
 ```
 
-为什么要有宿主机桥：DSH runtime host 容器**没有直接外网**，只能访问 `host.docker.internal:<宿主机端口>` 和 docker 网络内服务；宿主机可以直接联网、能跑 modsearch 与 RapidOCR。
+为什么要有宿主机桥：DSH runtime host 容器**没有直接外网**，只能访问 `host.docker.internal:<宿主机端口>` 和 docker 网络内服务；宿主机可以直接联网、能跑 RapidOCR/python-docx/Chrome。
 
 ## 文件表
 
 | 文件 | 作用 |
 |---|---|
-| `bridge.py` | 宿主机桥（仅标准库）：`/health`、`/search`、`/extract`、`/ocr`、`/sample/ocr-test.png`；含 SSRF 受控抓取、HTML 解码、markdown 截断、OCR 懒加载 |
+| `bridge.py` | 宿主机桥（仅标准库；OCR/导出/读文档按需 import 第三方包）：`/health`、`/search`（legacy）、`/extract`、`/ocr`、`/doc/export`、`/doc/read`（别名 `/file/read`）、`/notify`、`/files/<filename>`、`/sample/ocr-test.png` |
 | `extract.mjs` | Node ESM：stdin `{html,url}` → webxtract `extract(..., {formats:['markdown']})` → stdout JSON；`markdown` 空/过短且 `bodyText` 可读时回退并标 `fallback:"bodyText"` |
 | `vendor/webxtract/` | npm `webxtract@0.0.7` 的 MIT 包（7 个文件，270,407 字节；`dist/index.js` 242KB 自带模型/逻辑，零运行时依赖，不联网） |
-| `plugin/package/{package.json,cordis.patch.yml,index.js}` | DSH 插件 `movo-web-tools@0.1.0`，注册 3 个工具（薄代理 + 参数校验 + 错误 JSON，永不 throw） |
-| `setup.mjs` | 健康检查/自启桥 → 打包上传插件 → verify/enable → 创建并 publish `web-scout` → 给所有 `pluginIds` 非空的 active Agent 追加绑定并 publish |
-| `selftest.mjs` | 静态插件契约检查 + 真实 `/health`、`/search`、`/extract`、`/ocr`、SSRF/非法参数与插件 `execute()` 检查（27 项） |
-| `instructions.md` | `web-scout`（联网研究员）instructions（21 行）：先搜后读、带来源、不编造、图片用 `ocr_image`、不输出 `__movo_ui` |
+| `plugin/package/{package.json,cordis.patch.yml,index.js}` | DSH 插件 `movo-web-tools@0.2.0`，注册 **5 个工具**（薄代理 + 参数校验 + 错误 JSON，永不 throw）：`web_extract` / `ocr_image` / `file_export` / `file_read` / `notify_send` |
+| `setup.mjs` | 健康检查/自启桥 → 打包上传插件 → verify/enable → 创建并 publish `web-scout` → 给所有 `pluginIds` 非空的 active Agent 追加绑定并 publish（**会 PATCH web-scout 的 instructions 与绑定，升级插件时不要无脑重跑**，见下） |
+| `selftest.mjs` | 静态插件契约检查 + 真实 `/health`、`/extract`、`/ocr`、`/doc/export`（md/docx/xlsx/pdf）、`/doc/read`、`/files/`、`/notify`（本地临时接收器）、SSRF/非法参数与插件 `execute()` 检查（**65 项**） |
+| `instructions.md` | `web-scout`（联网研究员）instructions 源文件（10 行）：先搜后读、带来源、不编造、`ocr_image`、文件与通知工具的使用边界、不输出 `__movo_ui` |
 | `sample/ocr-test.png` | OCR 样本截图（1440×1200，含「投标审校看板 / 覆盖率 / 73%」等中文） |
-| `.venv/` | **不入库**（`.gitignore`）：Python 3.12 venv，`rapidocr-onnxruntime 1.4.4` + `Pillow 13.0.0` + `onnxruntime 1.32.0` + numpy/opencv 等，共约 285 MB |
-| `dist/setup.json` | 本次 live setup 结果（不含 token）：插件 id/availability/工具、web-scout、各 Agent 变更前后 |
-| `dist/movo-web-tools-0.1.0.tgz` | 打包产物（4,416 字节，**不入库**） |
+| `.venv/` | **不入库**（`.gitignore`）：Python 3.12 venv，`rapidocr-onnxruntime 1.4.4` + `Pillow` + `onnxruntime` + numpy/opencv + `python-docx 1.2.0` + `openpyxl 3.1.5` + `pypdf 7.4.2`，约 300 MB |
+| `files/` | **不入库**（`.gitignore`）：导出文件落盘目录（`scripts/web-infra/files/`）；不自动清理 |
+| `notify.env` | **不入库**（`.gitignore`）：SMTP 配置，样例见下；**不要提交密钥** |
+| `dist/setup.json` | T-0104a 首次 live setup 结果（不含 token）：插件 id/availability/工具、web-scout、各 Agent 变更前后 |
+| `dist/movo-web-tools-0.2.0.tgz` | 本次打包产物（**不入库**）；旧 0.1.0 的 tgz 同目录 |
 
-E2E 脚本在仓库外：`D:\movo-poc\overlay-verify\t104-web-scout-e2e.mjs`；证据在 `D:\movo-poc\poc\t104-evidence\`。
+E2E 脚本在仓库外：`D:\movo-poc\overlay-verify\t104-web-scout-e2e.mjs`（T-0104a）；T-0105b 自检与证据在 `D:\movo-poc\poc\t105-selftest\`、`D:\movo-poc\poc\t105-evidence\`。
 
 ## 工具契约（模型看到的）
 
-所有工具返回 `[{type:'text', text: JSON.stringify(value)}]`，失败也一样是 JSON（`ok:false,error`），**从不 throw**。
-
-### `web_search`
-- 参数：`query: string`（required）；`max_results?: integer 1..10`（默认 5）。
-- 返回：`{ok, query, engine:"keenable", items:[{title,url,snippet,source,publishedAt}], count}`；失败 `{ok:false, query, engine, items:[], count:0, error}`。
-- 说明：联网搜索免费渠道（Keenable），返回标题/URL/摘要/来源/发布时间；需要正文对 URL 调 `web_extract`。一次搜索通常 1–5 秒（实测 1.1s / 1.3s），bridge 子进程上限约 90s，插件超时 75s。
+所有工具返回 `[{type:'text', text: JSON.stringify(value)}]`，失败也一样是 JSON（`ok:false,error`），**从不 throw**。插件侧超时：`web_extract` 65s、`ocr_image` 60s、`file_export` 120s、`file_read` 90s、`notify_send` 30s。
 
 ### `web_extract`
 - 参数：`url: string`（required，仅 http/https）。
 - 返回（成功）：`{ok:true, url, finalUrl, title, author, site, published, publishedAt, description, language, isArticle, wordCount, markdown, truncated, contentChars, extractorType, ms, fallback?, sourceTruncated?}`。
   - `markdown` 最多约 20000 字符；`truncated` 表示 `contentChars > 20000`；`contentChars` 是截断前长度。
   - 非文章页（商品/列表等）`isArticle:false`，仍可能得到可读 `bodyText`（会被回退为 `markdown` 并标 `fallback:"bodyText"`）。
-- 失败：`{ok:false, url, error, code?, contentType?, finalUrl?}`；非 HTML 时 `error:"not_html"` + `contentType`（PDF/图片/JSON 不解析）。
-- 实测：`https://example.com` → title `Example Domain`，156 字符 markdown；某招标公告页 `https://www.yobest.cn/bid/1394878.html` → 4437 字符正文。部分搜索结果的站点返回 410（`error:"http_410: upstream HTTP 410"`），这时改读下一条来源即可。
+- 失败：`{ok:false, url, error, code?, contentType?, finalUrl?}`；非 HTML 时 `error:"not_html"` + `contentType`（PDF/图片/JSON 不解析；要读 PDF 用 `file_read`）。
 
 ### `ocr_image`
 - 参数：`image_url?: string`、`image_base64?: string`（至少一个；`image_base64` 支持裸 base64 或 `data:image/...;base64,...`）。
 - 返回：`{ok:true, text, lines:[{text, score}], engine:"rapidocr", ms}`；失败 `{ok:false, text:"", lines:[], engine:"rapidocr", error}`。
-- `image_url` 允许公网图片；**唯一私有例外**是本桥自己的 `http://host.docker.internal:17896/sample/...`（或 `localhost`/`127.0.0.1` 同端口 `/sample/*`），用于样本与 E2E。
-- 本地 RapidOCR，无外网；样本 63 行、检出「投标审校看板 / 覆盖率 / 73%」，首次约 6s（加载 ONNX 模型），之后约 2s。图片 ≤ 10MB。
+- `image_url` 允许公网图片；**唯一私有例外**是本桥自己的 `http://host.docker.internal:17896/sample/...`（或 `localhost`/`127.0.0.1` 同端口 `/sample/*`），用于样本与 E2E。图片 ≤ 10MB。
+- 本地 RapidOCR，无外网；样本 63 行、检出「投标审校看板 / 覆盖率 / 73%」，首次约 6s（加载 ONNX 模型），之后约 2s。
+
+### `file_export`
+- 参数：`format: "docx"|"pdf"|"xlsx"|"md"`（required）；`filename?`、`title?`、`content?`、`rows?: any[]`、`sheet_name?`（默认 `Sheet1`）。
+  - `docx` / `pdf` / `md` 必填 `content`；`xlsx` 必填 `rows`（非空数组：二维数组首行当表头，或对象数组自动取键并集做表头）。
+- 返回：`{ok:true, format, filename, bytes, url:"http://host.docker.internal:17896/files/<filename>", ms}`；失败 `{ok:false, error, code?}`。
+  - 文件保存到 `scripts/web-infra/files/`；`filename` 只取 basename、清洗非法字符（最多 80 字符，重名自动 `-2`/`-3`），扩展名按 `format` 补齐/替换。
+  - `docx`：python-docx。`content` 可为 Markdown（`#` 标题、`##` 小节、`-` 列表、普通段落、`|` 表格、代码围栏）或简单 HTML（h1–h3 / p / li / table，去标签可读）。`title` 作为文档标题段落；中文字体 Microsoft YaHei。
+  - `pdf`：`content` 若像 HTML 文档则直接交给 headless Chrome 打印；否则 Markdown 包一层简单样式 HTML（中文字体 Microsoft YaHei / SimSun，含标题与表格）。**依赖 Chrome/Edge**（候选见下），没有浏览器时 `error` 以 `chrome_unavailable` 开头。
+  - `xlsx`：openpyxl。表头加粗、列宽估算、冻结首行；`sheet_name` 会去掉 `\ / * ? : [ ]` 且最多 31 字符。
+  - `md`：原样写入 `content`（UTF-8）。
+- 导出后模型可直接用返回的 `url` 调 `file_read` 或交给用户；`url` 使用 `MOVO_WEB_INFRA_PUBLIC_BASE`（默认 `http://host.docker.internal:<port>`）。**没有任何上传/云存储**，文件只在宿主机本地。
+
+### `file_read`
+- 参数：`url: string`（required，http/https）。也接受桥侧的 `path`（只限 `files/` 内本桥导出文件），但插件只暴露 `url`。
+- 读取规则：
+  - 本桥 `http://host.docker.internal|localhost|127.0.0.1:<port>/files/<name>` → 读本地白名单文件（不能用相对路径/`..`）。
+  - 其它 http(s) URL → 走与 `/extract` 相同的 SSRF 校验抓取（公网才放行；≤4MB，超时 20s，最多 3 次重定向）。
+  - 按扩展名 / 魔数 / Content-Type 识别格式：`md`、`html`、`csv`、`txt`（UTF-8 / GB18030 解码）；`docx`（python-docx：段落 + 表格，行内以 ` | ` 连接）；`xlsx`（openpyxl：各 sheet 标题 `[name]` + 每行 ` | ` 连接）；`pdf`（pypdf 抽文字；需要 pypdf，`health.export.pdfRead`）。图片/压缩包/未知格式 → `{ok:false, code:"unsupported", error:"unsupported: ..."}`。
+- 返回（成功）：`{ok:true, text, chars, truncated, format, url, ms}`；`text` 最多 20000 字符（`MOVO_WEB_MAX_READ_CHARS`），`chars` 是截断前长度，`truncated=true` 表示还有更多。失败：`{ok:false, error, code?, format?, url?}`（错误也 HTTP 200；`/doc/read` 别名 `/file/read`）。
+- 限制：PDF 抽文字依赖 PDF 本身有文本层（扫描件请用 `ocr_image`）；不解析站点的 JS 渲染，只读返回的字节；远程抓取不能读内网。
+
+### `notify_send`
+- 参数：`channel: "webhook"|"feishu"|"wecom"|"dingtalk"|"email"`（required）、`text: string`（required）、`webhook_url?`、`to?`、`subject?`、`title?`。
+- 返回：成功 `{ok:true, channel, delivered:true, status, ms}`；失败 `{ok:false, channel, delivered:false, error, status?, code?, ms?}`（桥侧错误也是 HTTP 200）。
+- 各渠道：
+  - `webhook`：POST JSON `{title, text, source:"movo-web-tools", ts}`（`ts` 为毫秒时间戳）；2xx → delivered。
+  - `feishu`：`{"msg_type":"text","content":{"text":"标题\n正文"}}`；`wecom` / `dingtalk`：`{"msgtype":"text","text":{"content":"标题\n正文"}}`（无 title 时就是正文）。
+  - 飞书/企微/钉钉：要求 2xx，并且响应 JSON 中 `errcode`/`code`/`StatusCode` 为 0（或 `ok:true`）才算 delivered；否则 `{ok:false, delivered:false, error:"provider_error: …"/"provider_response_unrecognized"}`。**不重试、不验签**。
+  - `email`：`to` 必填、`subject` 可选（默认 title 或「MOVO 通知」）；SMTP 配置从 `scripts/web-infra/notify.env`（`SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM`、`SMTP_STARTTLS`）或同名环境变量读取（环境变量优先）。`SMTP_HOST` 未配置 → `{ok:false, channel:"email", delivered:false, error:"smtp_not_configured"}`（HTTP 200）。端口 465 用 SMTP_SSL，其它端口按 `SMTP_STARTTLS=1|true|yes|on` 决定是否 STARTTLS；成功返回 `status:250`。本轮**没有真实发过任何邮件，也没有调用过真实飞书/钉钉/企微地址**。
+- **webhook_url 允许的私网例外**（仅这几个主机）：`host.docker.internal`、`localhost`、`127.0.0.1`、`::1`，用于本地接收器/测试；**其它私网、回环、链路本地地址一律按 SSRF 拒绝**（`code:"blocked_private_address"`）。公网地址仍解析后必须全部为公网 IP；HTTP 连接固定到校验过的 IP。scheme 只允许 http/https。超时 15s（`MOVO_NOTIFY_TIMEOUT`）。
+- 安全边界：webhook 载荷是模型给的 `text/title` 原样转发（不执行内容）；不要把密码/token 写进 `notify.env` 以外的任何文件。
+
+`notify.env` 示例（**只写在宿主机，不入库**）：
+
+```dotenv
+SMTP_HOST=smtp.example.com
+SMTP_PORT=465
+SMTP_USER=notify@example.com
+SMTP_PASS=__secret__
+SMTP_FROM=notify@example.com
+SMTP_STARTTLS=0
+```
 
 ## 桥端点（宿主机 `0.0.0.0:17896`）
 
 | 端点 | 输入 | 输出 |
 |---|---|---|
-| `GET /health` | — | `{ok:true, service:"movo-web-infra", port, search:{engine:"keenable"}, extract:{engine:"webxtract"}, ocr:{engine:"rapidocr", available:bool, error?}}` |
-| `GET /search?q=&n=` | `n` 1..10 默认 5 | `{ok, query, engine:"keenable", items:[...], error}`（失败也 HTTP 200；缺 `q` 为 400） |
+| `GET /health` | — | `{ok:true, service:"movo-web-infra", version:"0.2.0", port, search:{engine}, extract:{engine}, ocr:{engine, available, error?}, export:{engine, formats:[docx,pdf,xlsx,md], chrome:bool, chromePath?, files_dir, pdfRead:bool, max_read_chars}, notify:{engine, channels:[...], smtp_configured:bool, local_webhook_hosts:[...]}}` |
 | `POST /extract` | JSON `{url}` | 见上；失败 `{ok:false, error, code?, url}`（HTTP 200） |
 | `POST /ocr` | JSON `{image_url}` 或 `{image_base64}` | 见上；失败 `{ok:false, error}`（HTTP 200） |
+| `POST /doc/export` | JSON `{format, filename?, title?, content?, rows?, sheet_name?}` | 见上；失败 `{ok:false, error}`（HTTP 200） |
+| `POST /doc/read`（别名 `/file/read`） | JSON `{url}` 或 `{path?}` | 见上；失败 `{ok:false, error, code?, format?}`（HTTP 200） |
+| `POST /notify` | JSON `{channel, webhook_url?, to?, subject?, title?, text}` | 见上；失败 `{ok:false, channel, delivered:false, error, status?, code?}`（HTTP 200） |
+| `GET /files/<filename>` | 文件名白名单：`^[A-Za-z0-9_\u4e00-\u9fff][A-Za-z0-9_.\-\u4e00-\u9fff]*$`，≤160 字符、不含 `..`、不能以 `.` 结尾 | 200 文件字节（`Content-Type` 按扩展名：docx/xlsx/pdf/md/html/csv/txt；`Content-Disposition: attachment; filename*=UTF-8''…`、`X-Content-Type-Options: nosniff`）；非法名 `400 {ok:false,error:"invalid_filename: …"}`；不存在/不可读 `404 {ok:false,error:"not_found"}` |
 | `GET /sample/ocr-test.png` | — | 同目录 `sample/ocr-test.png`（`image/png`） |
+| `GET /search?q=&n=` | **legacy**，`n` 1..10 默认 5 | `{ok, query, engine:"keenable", items:[...], error}`（失败也 HTTP 200；缺 `q` 为 400） |
 
-环境变量：`MOVO_WEB_INFRA_PORT`（端口，默认 17896）、`MOVO_MODSEARCH_NODE`、`MOVO_MODSEARCH_JS`、`MOVO_SEARCH_TIMEOUT`（默认 60000ms）、`MOVO_EXTRACT_TIMEOUT`、`MOVO_WEB_FETCH_TIMEOUT`（默认 20s）、`MOVO_WEB_MAX_HTML_BYTES`、`MOVO_WEB_MAX_MARKDOWN_CHARS`、`MOVO_OCR_MAX_IMAGE_BYTES`。插件侧：`MOVO_WEB_INFRA_BRIDGE`（默认 `http://host.docker.internal:17896`）。
+通用：POST 仅 JSON 对象、≤24MB（超 413）；未知路径 404 JSON；所有响应 `Cache-Control: no-store`。
+
+环境变量：`MOVO_WEB_INFRA_PORT`（默认 17896）、`MOVO_WEB_INFRA_PUBLIC_BASE`（导出返回的 url 前缀，默认 `http://host.docker.internal:<port>`）、`MOVO_CHROME_PATH`、`MOVO_PDF_TIMEOUT`（默认 80s）、`MOVO_WEB_MAX_READ_CHARS`（默认 20000）、`MOVO_NOTIFY_TIMEOUT`（默认 15s）、`MOVO_WEB_MAX_HTML_BYTES`、`MOVO_WEB_MAX_MARKDOWN_CHARS`、`MOVO_OCR_MAX_IMAGE_BYTES`、`MOVO_EXTRACT_TIMEOUT`、`MOVO_WEB_FETCH_TIMEOUT`、`MOVO_SEARCH_TIMEOUT`、`MOVO_MODSEARCH_NODE`、`MOVO_MODSEARCH_JS`、SMTP 变量（见上）。插件侧：`MOVO_WEB_INFRA_BRIDGE`（默认 `http://host.docker.internal:17896`）。
 
 ## 启动 / 复现
 
 ```powershell
+$py = 'D:\movo-poc\movo\scripts\web-infra\.venv\Scripts\python.exe'
+$node = 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
+
 # 0. venv（已在本机建好；重建时）
 & 'C:\Users\28680\AppData\Local\Programs\Python\Python312\python.exe' -m venv D:\movo-poc\movo\scripts\web-infra\.venv
-D:\movo-poc\movo\scripts\web-infra\.venv\Scripts\python.exe -m pip install rapidocr-onnxruntime Pillow
+& $py -m pip install -i https://pypi.org/simple rapidocr-onnxruntime Pillow python-docx openpyxl pypdf
 
-# 1. 手动启动桥（setup 会自动做这件事）
-D:\movo-poc\movo\scripts\web-infra\.venv\Scripts\python.exe D:\movo-poc\movo\scripts\web-infra\bridge.py 17896
+# 1. 手动启动桥（后台/隐藏窗口；日志写文件）
+$env:PYTHONUNBUFFERED = '1'
+Start-Process -FilePath $py -ArgumentList '-u','D:\movo-poc\movo\scripts\web-infra\bridge.py','17896' `
+  -WorkingDirectory 'D:\movo-poc\movo\scripts\web-infra' -WindowStyle Hidden `
+  -RedirectStandardOutput 'D:\movo-poc\poc\t105-evidence\bridge.log' `
+  -RedirectStandardError 'D:\movo-poc\poc\t105-evidence\bridge.err.log'
+# 健康检查：Invoke-RestMethod http://127.0.0.1:17896/health（version 0.2.0，export.chrome=true，ocr.available=true）
 
-# 2. 一键安装插件 + 建 web-scout + 给非空 pluginIds 的 active Agent 追加绑定（桥未运行则自动后台启动）
-& 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe' D:\movo-poc\movo\scripts\web-infra\setup.mjs
+# 2. 自检（需要桥已运行；会真实导出 docx/pdf/xlsx/md、回读、调用本地临时 webhook 接收器）
+& $node D:\movo-poc\movo\scripts\web-infra\selftest.mjs
 
-# 3. 自检
-& 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe' D:\movo-poc\movo\scripts\web-infra\selftest.mjs
+# 3. 首次安装/重建（谨慎：会创建/更新 web-scout 的 instructions 并给非空 pluginIds 的 active Agent 追加绑定）
+& $node D:\movo-poc\movo\scripts\web-infra\setup.mjs
 
-# 4. 真实模型 E2E（headless Chrome / CDP 9407；约 1–5 分钟）
-& 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe' D:\movo-poc\overlay-verify\t104-web-scout-e2e.mjs
+# 4. 真实模型 E2E（T-0104a，headless Chrome / CDP 9407；约 1–5 分钟）
+& $node D:\movo-poc\overlay-verify\t104-web-scout-e2e.mjs
 ```
 
-输入：`D:\movo-poc\poc\tokens.json`（adminToken/userToken，不写入 setup.json）。`setup.mjs` 会在桥不健康时用 venv python 以 `detached` 方式启动 `bridge.py`，日志写 `D:\movo-poc\poc\t104-evidence\bridge.log`，并轮询 `/health` ≤20s。
+**升级插件不要直接重跑 `setup.mjs`**：它会 PATCH `web-scout` 的 instructions/pluginIds、给所有非空 `pluginIds` 的 active Agent 追加绑定，可能与别人正在改的 Agent 冲突。T-0105b 的实际升级脚本在证据目录 `D:\movo-poc\poc\t105-evidence\upgrade-plugin.mjs`：只打包上传、verify、enable、等 `tool_names` 更新；**仅当插件 id 变化时**才会读最新 Agent、只 PATCH `{pluginIds}` 把旧 id 替换为新 id 再 publish，从不碰 `toolAllowlist`/`instructions`。本次上传后 `id` **未变**，所以没有动任何 Agent。
 
 ## 已安装与绑定结果（2026-12-26，live）
 
-- 插件：`movo-web-tools@0.1.0`，id `6b2fc688df4c5cecf8dce9cc`，enabled=true。setup 当场 availability=`session_exposed`（package/runtime/session=true，invocation=false，`reason:"invocation_not_verified"`，`discovered_tools:["ocr_image","web_extract","web_search"]`）；**真实模型 E2E 实际调用成功后，管理 API 读到的状态已升为 `verified`（`reason:"invocation_verified"`，checks.invocation=true）**。DSH 版本 0.3.0-rc.2。`dist/setup.json` 是 setup 时刻的快照（session_exposed），当前状态以本节为准。
-- `web-scout`：id `01ccf5716a2745f59f6e1b19d6b92a00`，「联网研究员」，active，publishedVersion 1，`pluginIds:["6b2fc688df4c5cecf8dce9cc"]`，`toolAllowlist:[]`，无 tools/pages/flows；instructions 来自 `instructions.md`。
-- 追加绑定并 publish（保留原有 plugin id）：
-  - `travel-roadbook`：pv 3→4，pluginIds `["6b2f420cdf4c5cecf8d895db","6b2fc688df4c5cecf8dce9cc"]`
-  - `poster-demo-mock`：pv 5→6，pluginIds `["6b2e9997e3068194a8f36a1e","6b2fc688df4c5cecf8dce9cc"]`
-  - `a2ui-demo`：pv 1→2，pluginIds `["6b2e8739e3068194a8f2d9ca","6b2fc688df4c5cecf8dce9cc"]`
-- `pluginIds=[]` 的 active Agent 不动，自动看到全部已启用 org 插件（本轮 8 个：bid-desk / poster-agent / group-trip-desk / complaint-desk / workflow-demo / sales-consultant / procurement / contract-review）。`toolAllowlist` 只过滤平台编译进来的工具（见 `compiler.py` 的 `_apply_agent_tool_policy`），不过滤 DSH 插件工具。
-- 桥：PID 26164（spawn 的 venv 启动器）/ 26196（实际监听 17896 的 python）；`/health` 正常、`ocr.available=true`。完整列表见 `dist/setup.json`。
+- 插件：`movo-web-tools@0.2.0`，id **`6b2fc688df4c5cecf8dce9cc`（与 0.1.0 相同，未变）**，enabled=true，scope=organization，source=upload，archive_id 见 `live-after.json`。
+- 管理 API 的 `tool_names`：`["file_export","file_read","notify_send","ocr_image","web_extract"]`（**5 个，已无 `web_search`**）。
+- availability：`session_exposed`，`reason:"invocation_not_verified"`，`plugin_version:"0.2.0"`，`discovered_tools`/`session_tools` 均为上述 5 个（checks package/runtime/session=true，invocation=false——**新版本尚未经真实模型调用验证**；0.1.0 的 `verified` 来自 T-0104a E2E，不能沿用给 0.2.0）。要升到 `verified` 需真实会话调用一次新工具（本轮未做，留给 lead/后续 E2E）。
+- Agent 绑定未动（id 未变，全部仍然有效）：
+  - `web-scout` `01ccf5716a2745f59f6e1b19d6b92a00` pv1，`pluginIds:["6b2fc688df4c5cecf8dce9cc"]`，`toolAllowlist:[]`。
+  - `travel-roadbook` `fff484f612c04dc583f14afcc87eeed5` pv5（由其他票推进），`["6b2f420cdf4c5cecf8d895db","6b2fc688df4c5cecf8dce9cc"]`。
+  - `poster-demo-mock` `01ae426935c74f28bb83ec6a7e2ae3e8` pv7，`["6b2e9997e3068194a8f36a1e","6b2fc688df4c5cecf8dce9cc"]`。
+  - `a2ui-demo` `993bce561a5c44aeb68f21dc59e94375` pv2，`["6b2e8739e3068194a8f2d9ca","6b2fc688df4c5cecf8dce9cc"]`。
+  - `pluginIds=[]` 的 active Agent 不动，自动看到全部已启用 org 插件（当前 12 个 active Agent 中的其余 8 个）。其中 `bid-desk` 的 `toolAllowlist` 已由其他票加入 `file_export`/`file_read`/`notify_send`（本票没改它）。
+- 桥：listener PID **11040**（实际监听 17896；venv 启动器 PID 29532），`/health` 正常、`version=0.2.0`、`ocr.available=true`、`export.chrome=true`、`export.pdfRead=true`、`notify.smtp_configured=false`。日志 `D:\movo-poc\poc\t105-evidence\bridge.log`。
 
-## 免费渠道与限制
+## 限制 / 残余风险
 
-- **搜索**：`@liustack/modsearch` v5.10.17 的 `keenable` 引擎，免 key。稳定性/限流/结果质量未知（第三方免费渠道，可能限流或改接口）；单次约 1–5s，超时预算 ~60s。摘要可能很长、可能夹带正文片段；结果 URL 可能已失效或站点拒绝抓取（如 410）。
-- **webxtract**：本地 ML，不调 LLM、不启浏览器；对非文章页可能只回 `bodyText` 或内容很少；`markdown`/`html` 富格式按上游说明是实验性的。本桥只用 `markdown`，空/过短回退 `bodyText`；最多 20,000 字符。
-- **免费不等于无风险**：免费搜索返回的内容是外部不可信数据；工具只做文本提取，不执行页面指令；回答必须带链接，不编造。
+- **PDF**：依赖宿主机 Chrome/Edge headless（`--headless=new --disable-gpu --no-sandbox --no-pdf-header-footer --print-to-pdf` + 独立临时 profile）。本机 `C:\Program Files\Google\Chrome\Application\chrome.exe` 可用，样例 71KB / 0.7s，`pypdf` 能抽出中文。若机器没有 Chrome/Edge 且未设 `MOVO_CHROME_PATH`，`/health.export.chrome=false`，PDF 导出返回 `chrome_unavailable`。Markdown 包的 HTML 是简版样式（不追求排版还原）；HTML 文档原样渲染但需自带/缺省 UTF-8。Chrome 打印超时 80s，失败返回 `pdf_failed`/`pdf_timeout`。
+- **HTML→docx 是简化转换**：只取 h1–h3/p/li/table/文本，不还原 CSS、图片、链接样式；Markdown 只支持常见块（标题、段落、列表、表格、围栏代码），不支持复杂嵌套/脚注。
+- **xlsx** 单 sheet（`sheet_name` 清洗后 ≤31 字符）；复杂类型转字符串/JSON；不计算公式（读回时 `data_only=True`，公式无缓存值显示空）。
+- **file_read** 只回文本，最多 20000 字符；PDF 需有文本层（扫描件用 `ocr_image`）；远程抓取受 4MB/20s/3 重定向限制，不渲染 JS。
+- **文件目录不设配额、不自动清理、无下载鉴权**：`files/` 只有文件名白名单与路径穿越防护；桥监听 `0.0.0.0:17896`，同网段可达，不要导出敏感内容。导出文件名可被 `filename`/`title` 影响（已清洗，不允许目录与 `..`）。
+- **通知**：不重试、不验签、无送达回执；webhook 仅白名单内本机主机可作私网例外，其它私网拒绝（公网 SSRF 同 `/extract`）；飞书/企微/钉钉成功判定看 2xx + `errcode`/`code`/`StatusCode`==0（或 `ok:true`）；`email` 未配置 SMTP 时返回 `smtp_not_configured`（HTTP 200），未做真实发信验证。真实群机器人/邮件均**未调用**。
+- **web_search 已移除**：桥的 `/search`（Keenable，第三方免费渠道）仍可用但为 legacy、不入插件工具；旧的 `dist/setup.json` 仍记录 0.1.0 与 `web_search`，那是历史快照。`setup.mjs` 里的 `web-scout` instructions 仍引用旧说明——**本轮按「不改 live Agent instructions」约束没有重新 publish `web-scout`**，它的 instructions 仍是 0.1.0 时期的文本（含 `web_search`），等 owner 在合适时点重跑 setup 或由能力包票统一更新。`instructions.md` 源文件已更新为 0.2.0 版本。
+- **文件与命名**：`MOVO_WEB_INFRA_PUBLIC_BASE` 默认 `http://host.docker.internal:<port>`（容器可达）；宿主机浏览器访问返回的 url 时请把 host 换成 `127.0.0.1`（`/files/` 本身不校验 Host）。
+- 宿主机桥无鉴权（仅依赖内网/开发机环境）；不落审计日志（stdout 一行一请求，重定向到 `bridge.log`）；ThreadingHTTPServer 并发受 CPU 限制；插件无重试。
+- OCR 只识别文字，不理解图片语义；对复杂版面、手写、模糊图效果有限；`venv` 不入库，新机器要重建并装 `python-docx openpyxl pypdf`。
+- 未提交 git（由 lead 统一提交）；未改平台代码 `services/`、容器、旧 demo；未改任何 live Agent 的 `toolAllowlist`/`instructions`/其它字段。
 
-## SSRF 防护范围（/extract，/ocr 的 image_url 同规则 + 自有样本例外）
+## 验证与证据（T-0105b）
 
-- 只允许 `http://`、`https://`；每一跳（最多 3 次重定向）都重新校验。
-- 先解析 DNS，所有解析出的 IP 必须 `ipaddress.is_global`；回环/私有/链路本地/多播/未指定/保留/CGNAT 全部拒绝（错误 `code:"blocked_private_address"`）。
-- 实际连接**固定到校验过的 IP**（HTTP 用 Host 头、HTTPS 用 SNI+证书名校验仍为原域名），避免二次 DNS 解析被重绑定到内网。
-- `image_url` 的唯一私有例外：主机为 `host.docker.internal` / `localhost` / `127.0.0.1`，端口等于本桥端口，且路径以 `/sample/` 开头（只用于样本/E2E）。`/extract` 无任何例外，抓不到自己的 `/health`。
-- 抓取上限：超时 20s、HTML 4MB（超过截断并标 `sourceTruncated`）、图片 10MB、重定向 3 次、User-Agent 为常见桌面浏览器。
-- 不覆盖：不解析 PDF/图片中的网页正文（非 HTML 直接 `not_html`）；不做内容安全清洗（只作为文本交给模型）；不限制上游响应头；不设域名白名单；不做代理/重试。
+- 自检：`D:\movo-poc\poc\t105-selftest\selftest.mjs` 实跑 **`SELFTEST OK — 65 passed, 0 failed`**（exit 0，13790ms）；日志 `D:\movo-poc\poc\t105-selftest\selftest.log`（逐项）+ `selftest.run.log`（含启动前段）+ `selftest.json`（结构化 65 checks）。覆盖：
+  - `/health`（v0.2.0、export/notify 字段）；插件静态 5 工具、schema 枚举、`render` 文本块、instructions 源（10 行、含 5 工具名、不含 `web_search`）；
+  - 真实 `web_extract`（example.com，156 字符）与 `ocr_image`（样本 63 行，含「投标审校看板/覆盖率」）；SSRF 拒绝、非法 URL、缺参；
+  - 真实导出 md / docx（Markdown 与 HTML 内容）/ xlsx（二维数组与对象数组）/ pdf：文件存在、字节数、魔数 `504b0304` / `%PDF-`；python-docx/openpyxl/pypdf 打开并抽出中文（pdf 41987 bytes、1 页）；
+  - `/doc/read` 回读 md/docx/xlsx/pdf、公开 HTML（example.com）、缺文件、SSRF、`/files/` 下载 200、路径穿越 `..%2F` 与 `..%5C` → 400、缺失 → 404；
+  - 非法 format、缺 content、xlsx 缺 rows；
+  - `/notify`：本地临时 `http.server`（`127.0.0.1:<随机端口>`）真实收到 webhook JSON（`title/text/source:"movo-web-tools"/ts`）、飞书/企微/钉钉 payload 形状断言、非 2xx→`upstream_http_500`、provider errcode≠0→`provider_error`、私网 10.255.255.1 拒绝、非法 channel、缺 text、email 未配置→`smtp_not_configured`；
+  - 插件 `execute()` 实测：`web_extract`、`ocr_image`、`file_export`→`file_read` 闭环、`notify_send` 到本地接收器、非法/缺参不 throw。
+- 真实样例（直接打桥 `/doc/export`，从 `/files/` 下载到证据目录）：`D:\movo-poc\poc\t105-evidence\t105-sample.docx`（37441 bytes，PK）、`t105-sample.pdf`（71033 bytes，%PDF，1 页，含中文，0.7s）、`t105-sample.xlsx`（5197 bytes，PK，sheet「交付清单」）、`t105-sample.md`（633 bytes）。`export-evidence.json` 记录请求/响应/下载/魔数；`verify-samples.json` / `verify-samples.log` 记录 python-docx/openpyxl/pypdf 打开结果（中文正常、表格可读）。
+- 插件升级证据：`D:\movo-poc\poc\t105-evidence\upgrade.log`、`upgrade.json`、`upgrade.run.log`；升级前后 live 快照 `live-before.json`、`live-after.json`（`probe-live.mjs` 产出）。上传 200 → 版本 0.2.0（id 未变）→ verify 200 → enable 200 → `tool_names` 5 个。回滚备份：`D:\movo-poc\poc\t105-evidence\rollback\movo-web-tools-0.1.0\{index.js,package.json,cordis.patch.yml,*.tgz}`（打包成功后把 `plugin/package/` 三文件换回并重新上传/verify/enable 即可；注意 0.1.0 的 tgz 在 `rollback/` 里有副本）。
+- 历史（T-0104a）：0.1.0 的 E2E 证据在 `D:\movo-poc\poc\t104-evidence\`（真实模型 E2E 15/15，触发旧 `web_search`×9、`web_extract`×5、`ocr_image`×1；`verified` 即来自该轮）。0.1.0 的 `dist/setup.json` 是当时快照，不代表当前状态。
 
-## OCR 与 venv
+### 备注（历史遗留）
 
-- 引擎：`rapidocr-onnxruntime 1.4.4`（PP-OCR ONNX 模型随 wheel 自带）+ `Pillow 13.0.0` + `onnxruntime 1.32.0` + numpy/opencv 等，装在 `scripts/web-infra/.venv`（约 285 MB，3800+ 文件，**不入库**）。
-- 首次请求懒加载模型（约 3–6s），之后约 2s；CPU 识别。中文截图效果良好（63 行）；对复杂版面、手写、倾斜/低清图有限。
-- 若用系统 python 直接运行 `bridge.py`，`/health` 的 `ocr.available` 为 false 并给出缺失包信息；`/ocr` 返回 `ok:false,error:"ocr_unavailable: ..."`，不会崩溃。
-- `ocr_image(image_url=...)` 的图片地址来自用户/模型；公网下载同样有大小与类型限制（必须是 `image/*`），失败如实返回。
-
-## 图片理解现状（本轮未启用）
-
-- 平台能力目录已有 `vision.extract_facts@v1`（工具名 `image_extract_facts`），但由 vision 模型实例门控。当前 mongo `admin_model_instances` 只有 chat 模型 `deepseek-v4.1-flash-261214` 与 embedding `poc-hash-embed`，没有 vision 模型 → 该工具不可用。本轮**不实现**图片理解工具，也不改模型配置。
-- 要启用：注册/配置一个带视觉能力的模型实例（`vision` 能力），在经营/模型配置里允许该 Agent 使用，并确认 `USE_MULTIMODAL` 与 catalog gate 通过；之后 `image_extract_facts` 即可作为第四个基础工具接入（后续也可评估免费 vision 路由 `dsh-vision-router`，但它是 DSH Web 侧插件，需先评估对 MOVO runtime host 的适配）。
-- 现状：用户要求「描述图片画面/理解图片」时，`web-scout` instructions 会说明目前只能识别文字（`ocr_image`），不假装能理解图像内容。
-
-## DSH 插件生态 OCR 调研结论
-
-- `dsh-ocr-local@0.5.1`：PP-OCRv5 + ONNX Runtime，本地离线；但它是 **DSH Web 客户端插件**，注册 `ocr_image` 依赖 DSH Web 的图片缓存机制，无法直接装进 MOVO runtime host（容器内没有 DSH Web 图片缓存/宿主 UI）。
-- `dsh-ocr-assist@1.0.1`：jimp + `@gutenye/ocr-node`，面向输入框粘贴预处理，不是宿主侧通用工具。
-- `dsh-ocr-free@0.1.3`：macOS Apple Vision / tesseract，Windows/Linux 容器不适用。
-- `dsh-vision-router@3.8.1`：视觉路由，不是本地 OCR 引擎。
-- 结论：OCR 由本桥用 Python RapidOCR 实现（`ocr_image` 工具名保持不变），不依赖外部付费 API。复杂网页/PDF 如需更强解析，可将 **MinerU-HTML** 作为后续替代/补充（本轮未引入）。
-
-## 残余风险 / 未做
-
-- 搜索无 provider 管理/多引擎切换/付费 provider 配置；engine 硬编码 `keenable`；免费渠道限流、稳定性、结果质量未知。
-- 不落审计、不缓存（同一 URL 每次重新抓取）；无线程/调用配额（桥是 ThreadingHTTPServer，可能被并发调用打满 CPU）。插件侧无重试。
-- 宿主机桥 `0.0.0.0:17896` 对局域网可达（容器需要访问）；无鉴权（仅依赖内网/开发机环境）。本机无防火墙改动。
-- `web_extract` 对需要 JS 渲染/登录/反爬的站点会返回内容少、`http_403/410` 或超时；这类失败如实给模型，不伪造。
-- OCR 只识别文字，不理解图片语义；对复杂版面、手写、模糊图效果有限；`venv` 285MB 不入库，需要在新机器重建。
-- 真实 E2E 中模型是否严格按 instructions 调用工具，受模型行为影响；结果见 `SUMMARY.md` 与 `result.json`。
-- 未提交 git（由 lead 统一提交）；未改平台代码、容器、旧 demo。
-
-## 验证与证据
-
-- `selftest.mjs`：**27 passed, 0 failed**（`SELFTEST OK — 27 passed, 0 failed`），日志 `D:\movo-poc\poc\t104-evidence\selftest.log`、`selftest.json`。
-- 真实模型 E2E（headless Chrome，9407）：`RESULT ALL PASS checks=15 passed=15 failures=0 elapsed=87s`，会话 `6b2fc810b049550d86b6f043`。两轮对话共触发插件工具：`web_search`×9、`web_extract`×5、`ocr_image`×1，事件里 `plugin_name` 均为 `movo-web-tools`。第一问模型检索多组关键词后**如实回答「未检索到名称恰好为『杭州西湖景区 2027 年度会务服务』的独立招标项目」**，给出 2 条正文含会务服务的相近项目（机关大院综合服务 243.77 万、城市管理保障中心物业 86.88 万）的真实链接与要点，并指出浙江政府采购网原始页是 JS 动态渲染、抓取为空，要点取自转载页；第二问 OCR 回答含「投标审校看板」「覆盖率 73%」「100 分」等，且主动指出 OCR 的形近字误识并纠正（如「要盖率」→「覆盖率」）。
-- 证据：`D:\movo-poc\poc\t104-evidence\result.json`、`run.log`、`SUMMARY.md`、`answer1.md`、`answer2.md`、截图 `t104-01-web-scout-initial.png` / `t104-02-web-scout-search-extract.png` / `t104-03-web-scout-ocr.png`。run1 留存为 `result-run1.json` / `*-run1.*`：模型同样如实回答「未找到精确项目」，但 `toolEvents` 的 `result_summary` 对大结果被截断、我的检查用 `JSON.parse` 误报失败；已改为检查 summary 头（含 `contentChars`/`markdown`/`text`）后重跑，工具行为未变。
-- setup 日志/结果：`D:\movo-poc\poc\t104-evidence\setup.log`、`setup.json`；桥日志 `bridge.log`。
-- 备注：selftest 里搜索首条结果 `https://getbidwin.cn/...` 返回 HTTP 410，自动改读第二条 `https://yobest.cn/bid/1394878.html` 并成功提取 4437 字符——免费渠道结果 URL 失效是真实存在的，工具会如实报错并可换来源。E2E 第一轮里搜索到的 2027 年度西湖项目均非会务服务，模型的「未找到」结论是诚实回答，不是工具失败。
+- 搜索 legacy 端点：`@liustack/modsearch` v5.10.17 的 `keenable` 引擎（免 key，可能限流）；0.2.0 不再暴露给模型。
+- webxtract 是本地 ML，不调 LLM、不启浏览器；对非文章页可能只回 `bodyText`；最多 20,000 字符。
+- 图片理解（`image_extract_facts`）仍未启用：平台能力目录有 `vision.extract_facts@v1`，但当前没有 vision 模型实例；`ocr_image` 只做文字识别。OCR 由本桥用 RapidOCR 实现，调研结论（dsh-ocr-local 等均为 DSH Web 客户端插件，装不进 runtime host）见 T-0104a 交付记录。

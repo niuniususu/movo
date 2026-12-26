@@ -11,7 +11,7 @@
 // Env overrides: MOVO_BASE_URL, MOVO_TOKENS, MOVO_WEB_INFRA_PORT,
 //   MOVO_WEB_INFRA_BRIDGE (host probe URL, default http://127.0.0.1:17896),
 //   MOVO_WEB_INFRA_PYTHON, MOVO_WEB_INFRA_EVIDENCE
-//   (default D:/movo-poc/poc/t104-evidence).
+//   (default D:/movo-poc/poc/t105-evidence).
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
@@ -22,20 +22,20 @@ const BASE = (process.env.MOVO_BASE_URL || 'http://localhost:3000').replace(/\/+
 const TOKENS_PATH = process.env.MOVO_TOKENS || 'D:/movo-poc/poc/tokens.json'
 const PORT = Number(process.env.MOVO_WEB_INFRA_PORT || '17896')
 const BRIDGE_HOST = (process.env.MOVO_WEB_INFRA_BRIDGE || `http://127.0.0.1:${PORT}`).replace(/\/+$/, '')
-const EVIDENCE = process.env.MOVO_WEB_INFRA_EVIDENCE || 'D:/movo-poc/poc/t104-evidence'
+const EVIDENCE = process.env.MOVO_WEB_INFRA_EVIDENCE || 'D:/movo-poc/poc/t105-evidence'
 const OUT_PATH = path.join(HERE, 'dist', 'setup.json')
 const EVIDENCE_OUT_PATH = path.join(EVIDENCE, 'setup.json')
-const TGZ_PATH = path.join(HERE, 'dist', `movo-web-tools-0.1.0.tgz`)
+const TGZ_PATH = path.join(HERE, 'dist', `movo-web-tools-0.2.0.tgz`)
 const BRIDGE_LOG = path.join(EVIDENCE, 'bridge.log')
 const SETUP_LOG = path.join(EVIDENCE, 'setup.log')
 const DEFAULT_PYTHON = 'C:/Users/28680/AppData/Local/Programs/Python/Python312/python.exe'
 const VENV_PYTHON = path.join(HERE, '.venv', 'Scripts', 'python.exe')
 
 const PLUGIN_NAME = 'movo-web-tools'
-const PLUGIN_VERSION = '0.1.0'
+const PLUGIN_VERSION = '0.2.0'
 const AGENT_KEY = 'web-scout'
 const AGENT_NAME = '联网研究员'
-const AGENT_DESC = '联网检索与网页阅读：web_search 搜索 → web_extract 提取正文 → ocr_image 识别图片文字；找来源、读正文、带引用回答'
+const AGENT_DESC = '联网研究：web_extract 提取正文 → ocr_image 识别图片文字 → file_export 导出文件 → file_read 回读 → notify_send 通知；找来源、读正文、带引用回答'
 
 const out = {
   startedAt: new Date().toISOString(),

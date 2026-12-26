@@ -12,3 +12,7 @@ dist/*.pid
 # vendored webxtract ESM build (MIT, dist/index.js is the library entry point).
 !dist/
 !vendor/webxtract/dist/
+
+# T-0105b: exported files and SMTP credentials stay local.
+files/
+notify.env

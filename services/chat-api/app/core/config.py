@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     TAVILY_API_KEY: str = ""  # Set via env for Tavily search
     BAIDU_QIANFAN_API_KEY: str = ""  # Set via env for Baidu Qianfan ai_search/web_search
     BAIDU_QIANFAN_SEARCH_URL: str = "https://qianfan.baidubce.com/v2/ai_search/web_search"
+    # Keyless Keenable search through the host-side web-infra bridge.
+    MOVO_WEB_INFRA_URL: str = "http://host.docker.internal:17896"
     ARK_API_KEY: str = ""  # Set via env for Volcengine Ark Bot
     ARK_BOT_MODEL: str = ""  # e.g. bot-20260218195230-n4jrq
     ARK_BOT_BASE_URL: str = "https://ark.cn-beijing.volces.com/api/v3/bots"

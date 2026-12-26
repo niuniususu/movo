@@ -251,6 +251,54 @@ class VolcArkProvider:
         return rows
 
 
+class KeenableProvider:
+    """Free Keenable search through the host-side web-infra bridge."""
+
+    name = "keenable"
+
+    def __init__(self, *, endpoint: str) -> None:
+        self.endpoint = str(endpoint or "").strip().rstrip("/")
+
+    async def search(self, query: str, *, max_results: int) -> list[SearchCandidate]:
+        if not self.endpoint:
+            logger.warning("progressive_research_keenable_skipped reason=missing_endpoint")
+            return []
+        # The bridge caps n at 10 and may itself spend up to ~60s in modsearch.
+        n = max(1, min(10, int(max_results or 8)))
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=10.0)) as client:
+                resp = await client.get(f"{self.endpoint}/search", params={"q": query, "n": n})
+                resp.raise_for_status()
+                data = resp.json() if resp.content else {}
+        except Exception as exc:
+            logger.warning("progressive_research_keenable_failed query=%r error=%s", query[:120], exc)
+            return []
+        if not isinstance(data, dict) or data.get("ok") is False:
+            logger.warning(
+                "progressive_research_keenable_failed query=%r error=%s",
+                query[:120],
+                data.get("error") if isinstance(data, dict) else "invalid_response",
+            )
+            return []
+        rows: list[SearchCandidate] = []
+        for item in list(data.get("items") or [])[:n]:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "").strip()
+            if not url:
+                continue
+            rows.append(
+                SearchCandidate(
+                    provider=self.name,
+                    query=query,
+                    title=str(item.get("title") or "").strip(),
+                    url=url,
+                    snippet=str(item.get("snippet") or "").strip(),
+                )
+            )
+        return rows
+
+
 class ProviderRouter:
     def __init__(self, providers: list[SearchProvider] | None = None) -> None:
         self._providers = providers
@@ -307,6 +355,16 @@ class ProviderRouter:
                     api_key=str(configured.get("api_key") or "").strip(),
                     model=str(configured.get("model") or "").strip(),
                     base_url=str(configured.get("base_url") or "").strip(),
+                )
+            )
+        elif provider == "keenable":
+            providers.append(
+                KeenableProvider(
+                    endpoint=str(
+                        (configured or {}).get("endpoint")
+                        or getattr(settings, "MOVO_WEB_INFRA_URL", "")
+                        or "http://host.docker.internal:17896"
+                    ).strip(),
                 )
             )
 

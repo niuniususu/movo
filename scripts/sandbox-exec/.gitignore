@@ -1,0 +1,5 @@
+# runtime state (quota buckets, per-call temp work dirs, dist/setup.json)
+state/
+dist/setup.json
+__pycache__/
+*.pyc

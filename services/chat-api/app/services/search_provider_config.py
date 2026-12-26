@@ -8,6 +8,9 @@ from app.llm.configured_models import decrypt_secret
 
 
 COLLECTION = "external_search_configs"
+DEFAULT_WEB_INFRA_URL = "http://host.docker.internal:17896"
+# Free, keyless providers served by the MOVO web-infra bridge.
+KEYLESS_PROVIDERS = frozenset({"keenable"})
 PROVIDER_PRIORITIES = {
     "deepseek": 5,
     "tavily": 10,
@@ -15,8 +18,17 @@ PROVIDER_PRIORITIES = {
     "serpapi": 30,
     "baidu_qianfan": 40,
     "volc_ark": 50,
+    "keenable": 60,
 }
 SUPPORTED_PROVIDERS = set(PROVIDER_PRIORITIES)
+
+
+def _web_infra_url() -> str:
+    try:
+        configured = str(get_settings().MOVO_WEB_INFRA_URL or "").strip()
+    except Exception:
+        configured = ""
+    return (configured or DEFAULT_WEB_INFRA_URL).rstrip("/")
 
 
 def _safe_config(doc: dict[str, Any]) -> dict[str, Any]:
@@ -24,11 +36,15 @@ def _safe_config(doc: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raw = {}
     api_key = decrypt_secret(str(raw.get("api_key_encrypted") or "")) if raw.get("api_key_encrypted") else ""
+    provider = str(doc.get("provider") or "").strip()
+    endpoint = str(raw.get("endpoint") or "").strip()
+    if provider == "keenable":
+        endpoint = (endpoint or _web_infra_url()).rstrip("/")
     return {
-        "provider": str(doc.get("provider") or "").strip(),
+        "provider": provider,
         "source": "admin_config",
         "api_key": api_key,
-        "endpoint": str(raw.get("endpoint") or "").strip(),
+        "endpoint": endpoint,
         "base_url": str(raw.get("base_url") or "").strip(),
         "model": str(raw.get("model") or "").strip(),
     }
@@ -43,7 +59,11 @@ async def resolve_default_external_search_provider(main_id: str) -> dict[str, An
         ).to_list(length=len(SUPPORTED_PROVIDERS))
         usable = [
             doc for doc in enabled_docs
-            if isinstance(doc.get("config"), dict) and doc["config"].get("api_key_encrypted")
+            if isinstance(doc.get("config"), dict)
+            and (
+                doc["config"].get("api_key_encrypted")
+                or str(doc.get("provider") or "") in KEYLESS_PROVIDERS
+            )
         ]
         if usable:
             selected = min(
