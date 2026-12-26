@@ -282,6 +282,89 @@ export function normalizeSubmittedFileValue(value: any): InteractionFileSubmitRe
 }
 
 /* ------------------------------------------------------------------ */
+/* Host: form metadata (labels / optionKeys) from the opaque iframe     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * LABELS-01: metadata computed inside the page (injected bridge) and posted as
+ * `movo:form-meta { labels, optionKeys }`. The host cannot read the opaque
+ * iframe DOM, so this is the primary source for human labels.
+ */
+export interface InteractionFormMeta {
+  labels?: Record<string, string>
+  optionKeys?: string[]
+}
+
+export interface NormalizedFormMeta {
+  labels: Record<string, string>
+  optionKeys: string[]
+}
+
+/** Defensive normalisation of an untrusted `movo:form-meta` payload. */
+export function normalizeFormMeta(raw: any): NormalizedFormMeta {
+  const labels: Record<string, string> = {}
+  const optionKeys: string[] = []
+  if (!raw || typeof raw !== 'object') return { labels, optionKeys }
+  const rawLabels = raw.labels && typeof raw.labels === 'object' && !Array.isArray(raw.labels) ? raw.labels : {}
+  for (const key of Object.keys(rawLabels)) {
+    if (!key || key.length > 128) continue
+    const value = rawLabels[key]
+    if (typeof value !== 'string') continue
+    const text = value.replace(/\s+/g, ' ').trim().slice(0, 60)
+    if (text) labels[key] = text
+  }
+  const rawKeys = Array.isArray(raw.optionKeys) ? raw.optionKeys : []
+  for (const key of rawKeys) {
+    if (typeof key !== 'string' || !key || key.length > 128) continue
+    if (!optionKeys.includes(key)) optionKeys.push(key)
+  }
+  return { labels, optionKeys }
+}
+
+/**
+ * Merge human labels for the submitted values. Precedence per key:
+ *   1. explicit `labels` sent by the page with `movo:form-submit` (page knows best)
+ *   2. `movo:form-meta` computed by the injected bridge inside the iframe
+ *   3. legacy same-origin DOM derivation (kept as a best-effort fallback)
+ *   4. the raw key
+ * `optionKeys` is the union of DOM-derived, page-meta and page-explicit markers,
+ * filtered to keys that are actually present in `values`.
+ */
+export function mergeFormLabels(
+  values: Record<string, any>,
+  derived: { labels?: Record<string, string>; optionKeys?: string[] } | null | undefined,
+  pageMeta?: InteractionFormMeta | NormalizedFormMeta | null,
+  explicitLabels?: Record<string, any> | null,
+  explicitOptionKeys?: string[] | null,
+): { labels: Record<string, string>; optionKeys: string[] } {
+  const dom = derived && typeof derived === 'object' ? derived : {}
+  const domLabels = dom.labels && typeof dom.labels === 'object' ? dom.labels : {}
+  const domKeys = Array.isArray(dom.optionKeys) ? dom.optionKeys : []
+  const meta = normalizeFormMeta(pageMeta)
+  const explicit = explicitLabels && typeof explicitLabels === 'object' && !Array.isArray(explicitLabels) ? explicitLabels : {}
+  const explicitKeys = Array.isArray(explicitOptionKeys) ? explicitOptionKeys : []
+  const labels: Record<string, string> = {}
+  const optionKeys: string[] = []
+  const keys = values && typeof values === 'object' ? Object.keys(values) : []
+  for (const key of keys) {
+    const own = typeof explicit[key] === 'string' && explicit[key] ? String(explicit[key]) : ''
+    const fromMeta = meta.labels[key] || ''
+    const fromDom = typeof domLabels[key] === 'string' ? domLabels[key] : ''
+    labels[key] = (own || fromMeta || fromDom || key).slice(0, 60)
+    if (meta.optionKeys.includes(key) || domKeys.includes(key) || explicitKeys.includes(key)) {
+      if (!optionKeys.includes(key)) optionKeys.push(key)
+    }
+  }
+  // Preserve explicit labels for keys not present in values (old behaviour).
+  for (const key of Object.keys(explicit)) {
+    if (Object.prototype.hasOwnProperty.call(labels, key)) continue
+    const own = explicit[key]
+    if (typeof own === 'string' && own) labels[key] = own.slice(0, 60)
+  }
+  return { labels, optionKeys }
+}
+
+/* ------------------------------------------------------------------ */
 /* Host: per-iframe upload bridge                                      */
 /* ------------------------------------------------------------------ */
 
@@ -604,6 +687,110 @@ const BRIDGE_SCRIPT = String.raw`(function () {
     };
   }
 
+  /* ---------------- Form metadata (labels / optionKeys) ----------------
+   * LABELS-01: the iframe is opaque-origin, so the host can no longer read the
+   * page DOM to derive human labels. Like the height report, the page computes
+   * its own metadata here and posts it as movo:form-meta; legacy pages (e.g.
+   * the t93 poster form) need zero changes.
+   */
+  function metaText(value) {
+    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  }
+  function metaAttr(value) {
+    return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+  function controlTitle(control) {
+    if (!control) return '';
+    if (String(control.tagName || '').toUpperCase() === 'SELECT') {
+      var sel = control.options && control.selectedIndex >= 0 ? control.options[control.selectedIndex] : null;
+      return sel && String(sel.value || '') !== '' ? metaText(sel.textContent) : '';
+    }
+    var host = control.closest ? control.closest('label') : null;
+    if (!host && control.closest) host = control.closest('.tpl, [data-option], li');
+    if (host) {
+      var inner = host.querySelector('.t-name, .name, .label, strong, h3, h4');
+      return metaText(inner ? inner.textContent : host.textContent);
+    }
+    return metaText(control.getAttribute('aria-label') || control.getAttribute('title'));
+  }
+  function computeFormMeta() {
+    var labels = {};
+    var optionKeys = [];
+    var candidates = [];
+    function add(key) { if (key && candidates.indexOf(key) < 0) candidates.push(key); }
+    try {
+      var boundNodes = document.querySelectorAll('[data-bind]');
+      for (var b = 0; b < boundNodes.length; b += 1) add(boundNodes[b].getAttribute('data-bind'));
+    } catch (e) { /* no bound nodes */ }
+    try {
+      // Choice groups without data-bind (e.g. <input type="radio" name="template">
+      // inside a .tpl card, submitted by the page as templateId): the checked
+      // control's human title is the option label. Both the bare name and the
+      // name + 'Id' variant are offered; the host keeps only keys present in values.
+      var controls = document.querySelectorAll('input[type="radio"]:checked, input[type="checkbox"]:checked, select');
+      for (var c = 0; c < controls.length; c += 1) {
+        var ctl = controls[c];
+        if (ctl.hasAttribute && ctl.hasAttribute('data-bind')) continue;
+        var nm = metaText(ctl.getAttribute('name'));
+        if (!nm) continue;
+        if (!/Id$/.test(nm)) { add(nm); add(nm + 'Id'); } else { add(nm); }
+      }
+    } catch (e) { /* no choice groups */ }
+    for (var k = 0; k < candidates.length; k += 1) {
+      var key = String(candidates[k] || '');
+      if (!key) continue;
+      var label = '';
+      var isOption = false;
+      try {
+        var node = document.querySelector('[data-bind="' + metaAttr(key) + '"]');
+        if (node) {
+          var id = node.getAttribute('id') || '';
+          if (id) {
+            var forNode = document.querySelector('label[for="' + metaAttr(id) + '"]');
+            if (forNode) label = metaText(forNode.textContent);
+          }
+          if (!label) {
+            var host = node.closest ? node.closest('label') : null;
+            if (host) {
+              var inner = host.querySelector('.name, .label, strong, h3, h4');
+              label = metaText(inner ? inner.textContent : host.textContent);
+            }
+          }
+          if (!label) label = metaText(node.getAttribute('aria-label') || node.getAttribute('placeholder'));
+        }
+        if (!label) {
+          var names = [key];
+          if (/Id$/.test(key) && key.length > 2) names.push(key.slice(0, -2));
+          var control = null;
+          for (var n = 0; n < names.length; n += 1) {
+            control = document.querySelector('input[name="' + metaAttr(names[n]) + '"]:checked')
+              || document.querySelector('select[name="' + metaAttr(names[n]) + '"]');
+            if (control) break;
+          }
+          if (control) {
+            label = controlTitle(control);
+            if (label) isOption = true;
+          }
+        }
+      } catch (e) { label = ''; }
+      if (label) {
+        labels[key] = label.slice(0, 60);
+        if (isOption) optionKeys.push(key);
+      }
+    }
+    return { labels: labels, optionKeys: optionKeys };
+  }
+  var lastMetaJson = '';
+  function reportFormMeta() {
+    try {
+      var meta = computeFormMeta();
+      var json = JSON.stringify(meta);
+      if (json === lastMetaJson) return;
+      lastMetaJson = json;
+      post({ type: 'movo:form-meta', version: 1, labels: meta.labels, optionKeys: meta.optionKeys });
+    } catch (e) { /* metadata is best effort; never break the page */ }
+  }
+
   function copyRefs(list) {
     return (list || []).map(copyRef);
   }
@@ -816,6 +1003,12 @@ const BRIDGE_SCRIPT = String.raw`(function () {
         failed.errorMessage = String(msg.message || '上传失败');
       }
       finish(failed);
+    } else if (msg.type === 'movo:form-init') {
+      // The page's own init handler (registered before this bridge) may rewrite
+      // the DOM (e.g. build template radio cards). Report now, then again after.
+      reportFormMeta();
+      setTimeout(reportFormMeta, 0);
+      setTimeout(reportFormMeta, 80);
     }
   });
 
@@ -893,6 +1086,20 @@ const BRIDGE_SCRIPT = String.raw`(function () {
   queueHeight();
   setTimeout(queueHeight, 60);
   setTimeout(queueHeight, 300);
+
+  /* ---------------- Form metadata reporting (labels / optionKeys) ---------------- */
+  // Capture phase: runs before the page's own click/submit handlers post
+  // movo:form-submit, so the host already holds the freshest labels when the
+  // submit message arrives (message order is preserved).
+  document.addEventListener('click', function () { reportFormMeta(); }, true);
+  document.addEventListener('submit', function () { reportFormMeta(); }, true);
+  document.addEventListener('input', function () { reportFormMeta(); });
+  document.addEventListener('change', function () { reportFormMeta(); });
+  window.addEventListener('load', function () { reportFormMeta(); });
+  document.addEventListener('DOMContentLoaded', function () { reportFormMeta(); });
+  reportFormMeta();
+  setTimeout(reportFormMeta, 60);
+  setTimeout(reportFormMeta, 300);
 })();`
 
 /** The raw page-side bridge script (exported for tests). */

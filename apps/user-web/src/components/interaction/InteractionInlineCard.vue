@@ -28,7 +28,8 @@ import {
   type InteractionPage,
 } from '../../api/interactionPages'
 import { interactionRecords, mergeInteractionRecord } from './interactionStore'
-import { createFileUploadBridge, injectFormBridge, resolveFileFieldOptions } from './formBridge'
+import { createFileUploadBridge, injectFormBridge, mergeFormLabels, normalizeFormMeta, resolveFileFieldOptions } from './formBridge'
+import type { InteractionFormMeta } from './formBridge'
 
 const props = defineProps<{
   interactionId: string
@@ -58,6 +59,11 @@ let windowBound = false
 let deferredSubmit: any = null
 /** Last height reported by the injected bridge (opaque-origin iframe → postMessage only). */
 let lastBridgeHeight = 0
+/**
+ * LABELS-01: human labels / optionKeys computed inside the opaque iframe by
+ * the injected bridge (`movo:form-meta`); replaces DOM derivation.
+ */
+let pageMeta: InteractionFormMeta | null = null
 
 const record = computed(() => interactionRecords[props.interactionId] || null)
 const status = computed(() => String(record.value?.status || 'pending'))
@@ -222,6 +228,7 @@ function onFrameLoad(): void {
   uploader.reset()
   deferredSubmit = null
   lastBridgeHeight = 0
+  pageMeta = null
   postInit()
   void nextTick(() => requestAnimationFrame(() => {
     if (lastBridgeHeight <= 0) applyFrameHeight(640)
@@ -287,14 +294,15 @@ function emitSubmitMessage(msg: any): void {
   const values = uploader.mergeValues(msg.values && typeof msg.values === 'object' ? msg.values : {})
   const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
   const derived = collectLabels(values)
-  const labels = { ...derived.labels, ...pageLabels }
+  // Page explicit labels win; then the in-iframe metadata; then DOM fallback; then the key.
+  const { labels, optionKeys } = mergeFormLabels(values, derived, pageMeta, pageLabels, msg.optionKeys)
   notice.value = ''
   void doSubmit({
     pageId: page.value.id,
     action: String(msg.action || 'submit'),
     values,
     labels,
-    optionKeys: derived.optionKeys,
+    optionKeys,
   })
 }
 
@@ -305,6 +313,11 @@ function onMessage(event: MessageEvent): void {
   // File helper protocol (movo:file-selection / movo:file-upload-request): handled here,
   // never treated as form events.
   if (uploader.handleMessage(msg)) return
+  if (msg.type === 'movo:form-meta') {
+    // LABELS-01: labels/optionKeys computed inside the opaque iframe.
+    pageMeta = normalizeFormMeta(msg)
+    return
+  }
   if (msg.type === 'movo:form-height') {
     if (status.value === 'pending') applyFrameHeight(msg.height)
     return

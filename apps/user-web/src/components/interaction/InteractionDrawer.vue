@@ -21,7 +21,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import type { InteractionPage } from '../../api/interactionPages'
-import { createFileUploadBridge, injectFormBridge, resolveFileFieldOptions } from './formBridge'
+import { createFileUploadBridge, injectFormBridge, mergeFormLabels, normalizeFormMeta, resolveFileFieldOptions } from './formBridge'
+import type { InteractionFormMeta } from './formBridge'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -57,6 +58,12 @@ const frame = ref<HTMLIFrameElement | null>(null)
 let frameLoaded = false
 /** Deferred `movo:form-submit` payload while an upload of the same form is still in flight. */
 let deferredSubmit: any = null
+/**
+ * LABELS-01: human labels / optionKeys computed inside the opaque iframe by
+ * the injected bridge (`movo:form-meta`). The host can no longer read the
+ * page DOM, so this replaces DOM derivation; legacy pages need no changes.
+ */
+let pageMeta: InteractionFormMeta | null = null
 
 const srcdoc = computed(() => (props.page ? injectFormBridge(props.page.html) : ''))
 
@@ -174,6 +181,7 @@ function onFrameLoad(): void {
   // A freshly loaded document starts with no uploaded refs of its own.
   uploader.reset()
   deferredSubmit = null
+  pageMeta = null
   postInit()
 }
 
@@ -185,8 +193,9 @@ function emitSubmitMessage(msg: any): void {
   const values = uploader.mergeValues(msg.values && typeof msg.values === 'object' ? msg.values : {})
   const pageLabels = msg.labels && typeof msg.labels === 'object' ? msg.labels : {}
   const derived = collectLabels(values)
-  const labels = { ...derived.labels, ...pageLabels }
-  emit('submit', { pageId: props.page.id, action: String(msg.action || 'submit'), values, labels, optionKeys: derived.optionKeys })
+  // Page explicit labels win; then the in-iframe metadata; then DOM fallback; then the key.
+  const { labels, optionKeys } = mergeFormLabels(values, derived, pageMeta, pageLabels, msg.optionKeys)
+  emit('submit', { pageId: props.page.id, action: String(msg.action || 'submit'), values, labels, optionKeys })
 }
 
 function onMessage(event: MessageEvent): void {
@@ -196,6 +205,11 @@ function onMessage(event: MessageEvent): void {
   // File helper protocol (movo:file-selection / movo:file-upload-request): handled here,
   // never treated as form events. Height reports are for the inline card only.
   if (uploader.handleMessage(msg) || msg.type === 'movo:form-height') return
+  if (msg.type === 'movo:form-meta') {
+    // LABELS-01: labels/optionKeys computed inside the opaque iframe.
+    pageMeta = normalizeFormMeta(msg)
+    return
+  }
   if (msg.type === 'movo:form-ready') {
     postInit()
     return
@@ -245,6 +259,7 @@ watch(() => [props.show, props.page?.id, props.page?.version, props.interactionI
   frameLoaded = false
   uploader.reset()
   deferredSubmit = null
+  pageMeta = null
   void nextTick(() => postInit())
 })
 

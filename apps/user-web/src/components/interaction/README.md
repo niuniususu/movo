@@ -76,17 +76,27 @@ DOM 侧同步可读：
 
 ```
 [页面] 用户选文件 → input change
+[页面] 注入桥先对每个 File 调 `await file.arrayBuffer()`（回退 FileReader）读成字节；
+       磁盘-backed 的 File 不能跨 opaque 沙箱直接交给宿主 fetch（会 net::ERR_ALPN_NEGOTIATION_FAILED）
 [页面→宿主] movo:file-selection        {bind, selectionId, count}
-[页面→宿主] movo:file-upload-request   {requestId, selectionId, bind, index, fileName, file(File)}   × count
+[页面→宿主] movo:file-upload-request   {requestId, selectionId, bind, index, fileName, fileMime, fileSize, bytes(ArrayBuffer，transferable)}
+             × count；旧式页面/脚本仍可只发 {…, file(File)} 作为回退（仅内存 File 可靠）
 [宿主]     校验 event.source；按 schema 的 maxFiles / maxSizeMb 预检；
+           优先用 message.bytes：`new Blob([bytes], {type: fileMime})` + fileName 重新构造文件
+           （回退 message.file：Blob/File 原样）；组 FormData 后
            fetch POST /askai-api/api/uploads（multipart，字段 file；可选 maxSizeMb；
            Authorization: Bearer <宿主代持的 auth_token>）
 [宿主→页面] movo:file-upload-result    {requestId, index, ref:{fileId,name,size,mime,url}}
             或 movo:file-upload-error  {requestId, index, code, message}
 [页面] helper 收齐同一 selection 的结果 → 更新 refs/state/dataset/状态文本 → 触发 onChange / movo:files-changed
-[页面→宿主] movo:form-submit           {type, pageId, action?, values, labels?}   （values 可省略文件字段）
+[页面→宿主] movo:form-submit           {type, pageId, action?, values, labels?, optionKeys?}   （values 可省略文件字段）
 [宿主]     values = uploader.mergeValues(values) → POST /api/interactions/{id}/submit
 ```
+
+> **读字节期间提交**：宿主把「已收到 `movo:file-selection` 但还没收到对应 `movo:file-upload-request`」的
+> 文件数计入 `isBusy()` / `waitIdle()`（`pendingReads`）；读失败时页面发 `movo:file-read-error {bind, selectionId, code, message}` 释放计数。
+> 新的选择会作废旧的未读计数；`waitIdle()` 有 20s 兜底超时。所以 change 后立刻点提交也不会丢文件。
+> 读失败：页面置 `file_read_failed`（状态文本「无法读取所选文件，请重新选择」），宿主 `onError` 收到同一提示，该字段不会出现在提交值里。
 
 提交时文件字段的确切形状（**总是数组，单文件也是数组**）：
 
@@ -123,6 +133,34 @@ DOM 侧同步可读：
   文件上传由宿主代持鉴权；页面永远拿不到 token，`url` 本身不带 bearer/cookie 头。
 - 上传端点：网关 `POST /askai-api/api/uploads` → chat-api `POST /api/uploads`；成功响应是裸对象
   `{fileId,name,size,mime,url}`，无信封。
+
+## 2.5 表单标签与所选项（LABELS-01，旧页面零改动）
+
+opaque 沙箱后宿主读不到 iframe DOM，旧海报页（`poc/t93-poster-form.html`）的 `label[for]` 与模板卡片
+无法再从宿主侧推导。注入桥现在**在页面内部**计算标签并上报，页面本身不用改一行代码：
+
+- `[data-bind]` 控件：`label[for=id]` → 最近的 `<label>`（取 `.name/.label/strong/h3/h4` 或整段文本）→ `aria-label` → `placeholder`。
+- **没有 `data-bind` 的 radio/checkbox/select 组**（如 `<input type="radio" name="template">` 在 `.tpl`/label 卡片里）：
+  取**选中项**所在卡片的 `.t-name/.name/.label/strong/h3/h4`（或整张卡片文本）作为选项标题；select 取选中 `<option>` 文本。
+  key 同时提供 `name` 与 `name+'Id'`（如 `template` → `templateId`），宿主只保留真正出现在提交 `values` 里的 key。
+  这些 key 会进入 `optionKeys`，提交详情里显示为 `所选项：白纸编辑`。
+- 时机：脚本初始化/`DOMContentLoaded`/`load`/`movo:form-init` 到达后（立即 + 0ms + 80ms）、`input`/`change`，
+  以及捕获阶段的 `click`/`submit`（早于页面自己的提交处理器发出 `movo:form-submit`，消息顺序有保证）。
+  内容去重，只在变化时发。
+- 协议（页面→宿主，宿主同样只认 `event.source === iframe.contentWindow`）：
+
+```
+movo:form-meta { type:'movo:form-meta', version:1, labels:{ [key]: '中文标签' }, optionKeys:['templateId'] }
+```
+
+- 宿主合并（`mergeFormLabels(values, derived, pageMeta, pageLabels, pageOptionKeys)`）：
+  `labels[key]` 优先级 = 页面在 `movo:form-submit` 里显式给的 `labels` ＞ `movo:form-meta` ＞ 旧 DOM 回退 ＞ key 本身；
+  `optionKeys` = 三者并集，且只保留在 `values` 里出现的 key。页面显式 `labels`/`optionKeys` 仍然有效（旅游页 `travel-form.html` 的 LABELS 不变）。
+- 新页面建议照常写 `<label for>`/`aria-label`（或直接带 `labels`），无需手写 `movo:form-meta`。
+- 自测（`D:\movo-poc\poc\t99-t12-selftest\labels\run.mjs`，headless Chrome）：真实 t93 海报页 opaque 沙箱选「白纸编辑」→
+  labels `活动名称/活动时间/活动地点/海报尺寸/风格基调/亮点（每行一条）` + `templateId: 白纸编辑`，`optionKeys:['templateId']`，
+  详情文本含 `所选项：白纸编辑`、不含 `templateId/eventName/tpl-editorial`；动态模板卡改选「暖阳市集」后 meta 更新为 `暖阳市集`；
+  真实 travel-form / 无显式 labels 的新式表单 / select 组 / 合并优先级均通过。
 
 ## 3. 投诉处理单表单示例（scenario 可直接复制）
 
@@ -172,9 +210,10 @@ document.getElementById('submit').addEventListener('click', function () {
   - 宿主桥状态机：`createFileUploadBridge({getAuthToken, post, getFieldOptions, onError})`
     （`handleMessage` / `isBusy` / `waitIdle` / `mergeValues` / `reset`）
   - 纯函数：`resolveFileFieldOptions(schema, bind)`、`normalizeSubmittedFileValue(value)`、
-    `toSubmitFileRef(ref)`、`uploadErrorInfo(error)`
-- `InteractionDrawer.vue`：沙箱属性、`srcdoc` 注入、宿主桥；新增 `authToken` prop 与 `upload-error` emit
-- `InteractionInlineCard.vue`：沙箱属性、`srcdoc` 注入、宿主桥、`movo:form-height` 高度控制
+    `toSubmitFileRef(ref)`、`uploadErrorInfo(error)`、`normalizeFormMeta(raw)`、`mergeFormLabels(values, derived, pageMeta, pageLabels, pageOptionKeys)`
+  - 注入桥另上报 `movo:form-meta`（页面内计算的 labels/optionKeys，见 §2.5）；页面侧提供 `readFileBytes` / `computeFormMeta` / `reportFormMeta`
+- `InteractionDrawer.vue`：沙箱属性、`srcdoc` 注入、宿主桥；`authToken` prop 与 `upload-error` emit；持有最近一次 `movo:form-meta` 的 `pageMeta`，提交时用 `mergeFormLabels` 合并
+- `InteractionInlineCard.vue`：沙箱属性、`srcdoc` 注入、宿主桥、`movo:form-height` 高度控制；同样消费 `movo:form-meta` 并用 `mergeFormLabels` 合并
 - `InteractionDrawerHost.vue`：把 `authToken` 传给抽屉、把上传错误写入状态栏 `notice`
 
 ## 5. 自检记录（2026-12-26）
@@ -189,4 +228,12 @@ document.getElementById('submit').addEventListener('click', function () {
   `form-ready → form-init → form-submit` 正常；**真实 `scripts/travel-demo/travel-form.html`** 注入桥后在同一
   opaque 沙箱里 `form-ready → form-init(prefill) → 自动填值 → form-submit(confirm_trip)` 正常，9 个 labels 保留，
   未注入任何文件字段。
-- 最终 live E2E（投诉处理单 / t95 / t97 回归）由 verifier（t6）执行。
+- **t8 磁盘文件修复**（commit `bacb1b3`，日志 `D:\movo-poc\poc\t98-formbridge-fix\`）：真实 headless Chrome 158 +
+  真实 HTTP `POST /askai-api/api/uploads` + CDP `DOM.setFileInputFiles` 选磁盘 PNG 76397B → 200、服务端 sha256 与源文件一致、
+  `networkFailures=0`（无 `ERR_ALPN_NEGOTIATION_FAILED`）；同一 selftest 对旧 `f98cd7e` 包复现 ALPN 失败（`repro-old.log`）。
+  8 场景：disk / multi（DataTransfer 2 文件）/ many（maxFiles 拒、无网络）/ big（maxSizeMb 拒、无网络）/
+  accept（服务端 400 invalid_file_references）/ slow（change 后同步提交，`busyAtSubmit=true`，`waitIdle` 后合并）/
+  legacy / 真实 travel-form 全 PASS；node 单测 19 checks PASS。
+- **LABELS-01**（日志 `D:\movo-poc\poc\t99-t12-selftest\labels\labels-selftest.log`）：真实 t93 海报页 opaque 沙箱选模板提交，
+  详情为中文标签 + `所选项：白纸编辑`；动态模板卡改选后更新为 `暖阳市集`；travel / 新式表单 / select 组 / 优先级单测 PASS。
+- 最终 live E2E（投诉处理单 / t95 / t97 回归）由 verifier 执行。
