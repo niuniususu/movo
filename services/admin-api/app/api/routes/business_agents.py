@@ -37,7 +37,14 @@ MAX_INSTRUCTIONS = 20000
 # Interaction page extensions + declarative flows (t95-design §2.4 / §7, t96-design §5).
 PAGE_TTL_MIN, PAGE_TTL_MAX = 5, 86400
 FIELD_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
-FIELD_TYPES = frozenset({"text", "select", "textarea", "number", "date", "checkbox"})
+FIELD_TYPES = frozenset({"text", "select", "textarea", "number", "date", "checkbox", "file"})
+# T-0098 §4.1: options for a ``type: file`` schema field.
+FILE_FIELD_OPTION_KEYS = frozenset({"maxFiles", "maxSizeMb", "accept"})
+MAX_FIELD_FILES = 10  # options.maxFiles default 1
+MAX_FIELD_FILE_MB = 50  # options.maxSizeMb default 10 (upload endpoint hard cap is 20)
+MAX_FIELD_ACCEPT_ITEMS = 50
+_FIELD_ACCEPT_EXT_RE = re.compile(r"^\.[A-Za-z0-9]{1,16}$")
+_FIELD_ACCEPT_MIME_RE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/(\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$")
 FLOW_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 FLOW_STEP_TYPES = frozenset({"open_form", "job", "artifact"})
 MAX_CONFIG_BYTES = 2_000_000  # pages + flows total (compact JSON, UTF-8 bytes)
@@ -278,6 +285,52 @@ async def _resolve_skill_pins(db, main_id: str, doc: dict[str, Any]) -> list[dic
     return pins
 
 
+def _validate_file_field_options(pid: str, name: str, options: Any) -> None:
+    """Validate ``options`` for a ``type: file`` schema field (T-0098 §4.1)."""
+    if options is None:
+        return
+    if not isinstance(options, dict):
+        raise HTTPException(status_code=400, detail=f"page {pid} schema file field {name} options must be an object")
+    unknown = sorted(str(key) for key in options.keys() if key not in FILE_FIELD_OPTION_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"page {pid} schema file field {name} has unknown options: {', '.join(unknown)}",
+        )
+    if "maxFiles" in options:
+        value = options.get("maxFiles")
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_FIELD_FILES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"page {pid} schema file field {name} options.maxFiles must be an integer between 1 and {MAX_FIELD_FILES}",
+            )
+    if "maxSizeMb" in options:
+        value = options.get("maxSizeMb")
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_FIELD_FILE_MB:
+            raise HTTPException(
+                status_code=400,
+                detail=f"page {pid} schema file field {name} options.maxSizeMb must be an integer between 1 and {MAX_FIELD_FILE_MB}",
+            )
+    if "accept" in options:
+        accept = options.get("accept")
+        if not isinstance(accept, list) or len(accept) > MAX_FIELD_ACCEPT_ITEMS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"page {pid} schema file field {name} options.accept must be an array (max {MAX_FIELD_ACCEPT_ITEMS})",
+            )
+        for item in accept:
+            if (
+                not isinstance(item, str)
+                or not item
+                or len(item) > 100
+                or not (_FIELD_ACCEPT_EXT_RE.match(item) or _FIELD_ACCEPT_MIME_RE.match(item.lower()))
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"page {pid} schema file field {name} options.accept entries must be extensions like .pdf or mime types like image/*",
+                )
+
+
 def _validate_page_schema(pid: str, schema: Any) -> None:
     """Validate an optional page ``schema`` (field descriptors for submission checks)."""
     if not isinstance(schema, dict):
@@ -301,10 +354,14 @@ def _validate_page_schema(pid: str, schema: Any) -> None:
         if field.get("type") not in FIELD_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=f"page {pid} schema field {name} type must be one of text|select|textarea|number|date|checkbox",
+                detail=f"page {pid} schema field {name} type must be one of text|select|textarea|number|date|checkbox|file",
             )
         if "required" in field and not isinstance(field.get("required"), bool):
             raise HTTPException(status_code=400, detail=f"page {pid} schema field {name} required must be boolean")
+        if field.get("type") == "file":
+            # File fields carry an options object instead of the choice array.
+            _validate_file_field_options(pid, name, field.get("options"))
+            continue
         options = field.get("options")
         if options is None:
             options = []

@@ -127,7 +127,7 @@ async def create_upload(
     }
 
 
-@router.get("/uploads/{file_id}")
+@router.api_route("/uploads/{file_id}", methods=["GET", "HEAD"])
 async def download_upload(
     file_id: str,
     expires: int = Query(...),

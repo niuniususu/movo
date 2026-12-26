@@ -407,6 +407,20 @@ def _terminal_code(status: Any) -> str:
     return str(status or "unknown")
 
 
+def _has_file_reference(value: Any) -> bool:
+    """T-0098 §4.1: a file value is valid only as a non-empty array of
+    objects that each carry a non-empty string ``fileId``."""
+    if not isinstance(value, list) or not value:
+        return False
+    for item in value:
+        if not isinstance(item, dict):
+            return False
+        file_id = item.get("fileId")
+        if not isinstance(file_id, str) or not file_id.strip():
+            return False
+    return True
+
+
 def missing_required_fields(values: dict[str, Any], schema: Any) -> list[str]:
     """Names of schema-required fields that are absent or empty in ``values``."""
     if not isinstance(schema, dict):
@@ -430,6 +444,8 @@ def missing_required_fields(values: dict[str, Any], schema: Any) -> list[str]:
         elif isinstance(value, str) and not value.strip():
             missing.append(name)
         elif isinstance(value, list) and len(value) == 0:
+            missing.append(name)
+        elif field.get("type") == "file" and not _has_file_reference(value):
             missing.append(name)
     return missing
 
@@ -467,12 +483,14 @@ async def submit_interaction(
     labels: dict[str, Any] | None = None,
     option_keys: list[str] | None = None,
     now: datetime | None = None,
-) -> tuple[str, dict[str, Any] | None, list[str]]:
+) -> tuple[str, dict[str, Any] | None, list[Any]]:
     """Atomically move pending -> submitted.
 
-    Returns ``(code, doc, missing_fields)`` where code is one of ``ok``,
-    ``not_found``, ``invalid``, ``already_submitted``, ``expired``,
-    ``cancelled``.  A terminal interaction is never submitted twice.
+    Returns ``(code, doc, details)`` where code is one of ``ok``,
+    ``not_found``, ``invalid`` (details = missing field names),
+    ``invalid_files`` (details = file reference problems, T-0098 §4.1),
+    ``already_submitted``, ``expired``, ``cancelled``.  A terminal
+    interaction is never submitted twice.
 
     The CAS filter is ``{_id, status: "pending", expires_at: {$gt: cas_now}}``
     with ``cas_now`` read from the CURRENT clock right before the update, so a
@@ -493,6 +511,19 @@ async def submit_interaction(
         missing = missing_required_fields(values, doc.get("schema"))
         if missing:
             return "invalid", doc, missing
+        # T-0098 §4.1: every submitted fileId must be an upload owned by the
+        # interaction's own main/user and stay within the field's options.
+        # Checked before the CAS so a rejected submission never transitions.
+        from app.services.uploads import validate_submission_files
+
+        file_errors = await validate_submission_files(
+            doc.get("schema"),
+            values,
+            main_id=str(doc.get("main_id") or ""),
+            user_id=str(doc.get("user_id") or ""),
+        )
+        if file_errors:
+            return "invalid_files", doc, file_errors
         cas_now = probe if fixed_clock else _now()
         submission = {
             "action": action,

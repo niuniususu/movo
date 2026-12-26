@@ -273,6 +273,21 @@ async def submit_interaction(
             "missing required fields: " + ", ".join(missing),
             fields=missing,
         )
+    if code == "invalid_files":
+        # T-0098 §4.1: file references must be well-formed uploads owned by the
+        # same main/user, within the field's maxFiles / maxSizeMb / accept.
+        file_errors = [item for item in missing if isinstance(item, dict)]
+        fields = sorted({str(item.get("field") or "") for item in file_errors if item.get("field")})
+        summary = ", ".join(
+            f"{item.get('field') or '?'}: {item.get('reason') or 'invalid'}" for item in file_errors
+        )
+        raise _fail(
+            400,
+            "invalid_file_references",
+            "invalid file references: " + (summary or "rejected"),
+            fields=fields,
+            errors=file_errors,
+        )
     if code != "ok" or updated is None:
         raise _conflict(code, updated)
 
