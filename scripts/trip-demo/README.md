@@ -1,4 +1,4 @@
-# 团队出行方案比选（group-trip-desk）· T-0101 工单 #4 第四个真实业务
+﻿# 团队出行方案比选（group-trip-desk）· T-0101 工单 #4 第四个真实业务
 
 > 只用「模板 + 配置 + HTML + mock 服务」，**不改平台代码**（`services/` / `apps/` / `deploy/` 一行没动）、不写 DSH 插件（`pluginIds: []`）。
 > 把一句出行想法变成一张可提交的「确认出行需求」内联表单 → 异步生成进度卡 → 三套方案比选组件（`custom.tripOptions`）→ 用户点「选择此方案」后由 `trip_confirm` 产出「出团确认书」artifact。
@@ -99,7 +99,7 @@ $poc  = 'D:\movo-poc\poc\t101-trip-selftest'
 ```
 
 - 只有 `kind:"component"` 页可以声明 `actions`；`trip-form` **没有** `actions`。
-- 约束（admin-api `_validate_page_actions`）：数组 ≤20；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且唯一；`label` 非空 ≤60；`fields` 为 object ≤30 键，key/value 非空字符串 ≤120；只允许 `name` / `label` / `fields` 三个键。
+- 约束（admin-api `_validate_page_actions`）：数组 ≤20；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且唯一；`label` 非空 ≤60；`fields` 为 object ≤30 键，key 非空字符串 ≤64、value 非空字符串 ≤120；只允许 `name` / `label` / `fields` 三个键。
 - `name` 必须与组件实际 `emit` 的 action（`choose` / `revise`）和 instructions 里约定的 `[组件操作].action` 一致；`fields` 的 key 与组件 emit 的 `data` 字段一致（`optionId` / `instruction`），value 是给宿主渲染的友好字段名。
 - 新栈的公共 `GET /askai-api/api/interaction-pages[/trip-options]` 的页元数据会带 `actions`；用户点组件按钮后，消息流里的 `[组件操作]` 会被渲染为友好的动作卡片（展示组件 title + 动作 label + 字段 label）。
 - 组件 HTML **仍可**自带按钮样式与 emit 逻辑（当前实现就是这样，`MovoComponent.emit` 是真正的点击闭环）；`actions` 是给宿主/消息流的元数据。两者必须同名同字段，避免「元数据写了 A、按钮 emit 了 B」。
@@ -127,7 +127,7 @@ $poc  = 'D:\movo-poc\poc\t101-trip-selftest'
 
 - **纯内存状态**：`tickets: Map<ticketId, {form, feedback, version, options, percent, stage, status, done, progressLog, …}>`。服务重启后旧 ticket 消失 → `trip_options` 返回 `{ok:false, code:"not_found"}`、`trip_confirm` 返回 HTTP 400；按 instructions 重走「生成 → 取方案」即可。
 - `GET /health` → `{ok:true, service:"trip-demo-mock", port, pushEnabled, gatewayBaseUrl, jobs, interests}`。
-- `POST /api/trip/open-form`：从 `requirement` 文本里用关键词/正则抽取（出发城市、目的地、出发日期、天数、人数、人均预算、兴趣）；也可直接传字段（显式字段优先）。抽不到的用安全默认：上海 → 杭州、3 天、4 人、预算 2000、出发日期 = 明天（YYYY-MM-DD）。返回 `formData` 的 shape 与 `trip-form` 的 schema 字段一致，`interests` 是字符串数组（值 = 标签）。
+- `POST /api/trip/open-form`：从 `requirement` 文本里用关键词/正则抽取（出发城市、目的地、出发日期、天数、人数、人均预算、兴趣）；也可直接传字段（显式字段优先）。抽不到的用安全默认：上海 → 杭州、3 天、4 人、预算 2000、出发日期 = 今天 + 7 天（YYYY-MM-DD）。返回 `formData` 的 shape 与 `trip-form` 的 schema 字段一致，`interests` 是字符串数组（值 = 标签）。
 - `POST /api/trip/propose`：有 `form` 用 form（严格校验：缺出发城市 / 日期无效 / 天数或人数非 1–30 / 1–60 的整数 → `{ok:false, code:"invalid_request", fields:[{field,message}]}`，HTTP 200）；无 form 但有 `requirement` 才抽取。生成 ID：`ticketId = trip-YYYYMMDD-<8 位大写 hex>`、`callbackToken = cbt_<32 hex>`。`x-mock-no-push: 1` 或 `pushEnabled=false` 时立即把 8 阶段走完并 finalize（响应里 `percent` 仍固定为 0，进度以推送/查询为准）。
 - **进度推送**（真实机制，和 poster/complaint mock 相同）：
   - `POST {gatewayBaseUrl}/askai-api/api/jobs/{ticketId}/progress`，Header `x-movo-job-token: <callbackToken>`，`content-type: application/json`；
@@ -182,11 +182,11 @@ $poc  = 'D:\movo-poc\poc\t101-trip-selftest'
 - 组件无头 DOM：init 渲染 3 卡、`choose`/`revise` emit 的 action 与 payload、busy 防重入、成功后锁定与下次 init 恢复、失败提示与按钮恢复、空输入禁用、textContent 防注入、无 `MovoComponent` 时回退 `movo:component-action`。
 - 表单无头 DOM：预填 `prefill`/直接 data、checkbox 多选、必填与范围校验、提交 `values` 类型（days/people/budget 为数字，interests 为数组）与中文 `labels`、防重复提交、再次 init 重置。
 
-> 离线自检与业务冒烟**不能**替代真实浏览器 + 真实模型的 E2E：对话触发/工具调用、页面 iframe 沙箱、真实 SSE、`[组件操作]` 回传、`actions` 动作卡片渲染都要在新栈 E2E 里由 verifier 验证。本目录不声称这些已跑通。
+> 离线自检与业务冒烟**不能**替代真实浏览器 + 真实模型的 E2E：对话触发/工具调用、页面 iframe 沙箱、真实 SSE、`[组件操作]` 回传、`actions` 动作卡片渲染都要在新栈 E2E 里由 verifier 验证。上述链路已在 T-0101 验收中由真实新栈 E2E 覆盖（`D:\movo-poc\poc\t101-evidence\SUMMARY.md`、`result.json` 89/89）；离线自检仍不能替代它们。
 
 ## 7. 已知限制 / 与旧栈关系
 
-- **旧运行栈（9908489 镜像）没有 pages actions 校验/输出**：admin 读回不会保留 `actions`，公共 `interaction-pages` 也不带 `actions`。因此 `setup.mjs` 的完整发布（含 actions）**必须等 lead 重建/部署本轮新栈后跑**；脚本在 `componentActionsFrozen` / `publicPageActions` 失败时会明确提示「需要本轮新栈 pages actions 支持…不得降级」。本目录的自检（`selftest.mjs`）与业务冒烟（`e2e-smoke.mjs`）不依赖新栈、已真实通过；live setup 与浏览器 E2E 在旧栈上未验证、也不为兼容旧栈删 `actions`。
+- **旧运行栈（9908489 镜像）没有 pages actions 校验/输出**：admin 读回不会保留 `actions`，公共 `interaction-pages` 也不带 `actions`。因此 `setup.mjs` 的完整发布（含 actions）**必须在本轮新栈（已重建部署）上跑**；脚本在 `componentActionsFrozen` / `publicPageActions` 失败时会明确提示「需要本轮新栈 pages actions 支持…不得降级」。本目录的自检（`selftest.mjs`）与业务冒烟（`e2e-smoke.mjs`）不依赖新栈、已真实通过；live setup 与浏览器 E2E 在旧栈上未验证、也不为兼容旧栈删 `actions`。
 - **mock 为演示数据**：目的地只有通用模板（城市名 + 主题模板），价格是规则算式（`days × 档位 + 主题/调整加价`，预算上限时按比例下压），不是真实供应商报价；**金额仅供参考**。确认书里已写明「本确认书为意向确认，信息以签约时为准」。
 - 自然语言抽取只是关键词/正则（不是 NLP）；`requirement` 里没识别出的字段用默认值，预填后可让用户在表单里改。`feedback` 只识别文中列出的主题 / 预算 / 温泉日 / 泛化要求，复杂修改（改酒店、改航班等）会走「定制版」行为（改写名字/亮点/行程说明，不改变结构）。
 - ticket 状态在内存里，mock 重启即失；并发/持久化/鉴权均不在演示范围。`trip_open_form`/`trip_options` 不回传 `callbackToken`（只有 `trip_propose` 返回，供 `uiBindings` 的 job.pushToken 使用）。
@@ -205,6 +205,6 @@ $poc  = 'D:\movo-poc\poc\t101-trip-selftest'
 
 - `node --check scripts/trip-demo/*.mjs`：全部 0（`selftest.mjs` 也把这一步作为第一组检查）。
 - `selftest.mjs`：**174 passed, 0 failed**（日志 `D:\movo-poc\poc\t101-trip-selftest\selftest.log`）。
-- `e2e-smoke.mjs` 对 17894 运行中 mock：**13/13 PASS**（日志 `D:\movo-poc\poc\t101-trip-selftest\e2e-smoke.log`）；外部日志 `mock-17894.log` / `mock-17894.err.log` 均为空（后台启动时 stdout 重定向未落盘），是否在跑以 `GET http://127.0.0.1:17894/health` 返回 `{"ok":true,"service":"trip-demo-mock",…}` 为准（交付时 PID 16536 监听 0.0.0.0:17894）。
+- `e2e-smoke.mjs` 对 17894 运行中 mock：**13/13 PASS**（日志 `D:\movo-poc\poc\t101-trip-selftest\e2e-smoke.log`）；外部日志 `mock-17894.log` / `mock-17894.err.log` 均为空（后台启动时 stdout 重定向未落盘），是否在跑以 `GET http://127.0.0.1:17894/health` 返回 `{"ok":true,"service":"trip-demo-mock",…}` 为准（端口 17894 监听 0.0.0.0，PID 以实际进程为准）。
 - 纯 HTML 静态 / 无头渲染冒烟已在 `selftest.mjs` 的 D/E 组覆盖（无 jsdom 可用 → 用 `node:vm` + 最小 DOM shim，不安装依赖）。
-- live `setup.mjs` 与真实浏览器 E2E **未在旧栈上跑通**（需要新栈 pages actions 支持）；等 lead 重建后执行并留存 `dist/setup.json` 与 E2E 证据。
+- 旧栈（9908489 镜像）不支持 pages actions，无法完整发布含 actions 的配置；已在重建的新栈上跑通：`setup.mjs` → `SETUP OK (no degradation)`（group-trip-desk publishedVersion 2，31 checks，`dist/setup.json` 入库；证据 `D:\movo-poc\poc\t101-evidence\trip-setup.{log,json}`），真实浏览器 + 真实模型 E2E 由 `overlay-verify/t101-compose-e2e.mjs` 覆盖（89/89；`D:\movo-poc\poc\t101-evidence`）。

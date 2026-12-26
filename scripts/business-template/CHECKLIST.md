@@ -1,4 +1,4 @@
-# 新增标准业务 · 检查清单（CHECKLIST）
+﻿# 新增标准业务 · 检查清单（CHECKLIST）
 
 > 复制这份清单到新业务目录，按顺序勾选。每一步的细节、代码片段和常见坑见 [README.md](README.md)；
 > 完整走通的实例见 [`../complaint-demo/`](../complaint-demo/README.md)。**改造对象只有：业务服务、配置脚本、表单 HTML、setup/E2E 脚本。**
@@ -51,7 +51,7 @@
 - [ ] `uiBindings[]`：open_form → `{type:"open_form", pageId:"$.formId", title:"$.title", data:{}}`；建单 → `{type:"job", jobId:"$.ticketId", pushToken:"$.callbackToken", title:"投诉处理进度"}`；草稿 → `{type:"artifact", title:"$.title", data:{html:"$.draftHtml", summary:"$.summary"}}`；修订 → 同上并带 `artifactId:"$.documentRef"`
 - [ ] 每条绑定 `tool` 用**编译名**、`when:"$.ok"`；`ui.type` 是字面量；`ui` ≤64KB；无 `__proto__` 等路径段
 - [ ] `toolAllowlist` 只含这些编译名；`pluginIds: []`
-- [ ] `kind:"component"` 页的 `actions` 元数据（可选但推荐）：仅 component 页可写；≤20 项；每项只含 `name/label/fields`；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且页内唯一；`label` 非空 ≤60；`fields` 为 object ≤30 键、key/value 非空字符串 ≤120；`actions[].name` 与组件 emit 的 action、instructions 约定的 `[组件操作].action` 一致，`fields` 的 key 与 emit 的 `data` 字段一致（详见 README §5.5）
+- [ ] `kind:"component"` 页的 `actions` 元数据（可选但推荐）：仅 component 页可写；≤20 项；每项只含 `name/label/fields`；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且页内唯一；`label` 非空 ≤60；`fields` 为 object ≤30 键、key 非空字符串 ≤64、value 非空字符串 ≤120；`actions[].name` 与组件 emit 的 action、instructions 约定的 `[组件操作].action` 一致，`fields` 的 key 与 emit 的 `data` 字段一致（详见 README §5.5）
 - [ ] 保存后 `publish`；读回 `status:"active"`、`publishedVersion≥1`、`uiBindings` 已随快照冻结
 - [ ] 公共探测通过：`/askai-api/api/interaction-pages?agentKey=…`、`…/interaction-pages/{pageId}?agentKey=…`、`/askai-api/api/ui/manifest?agentKey=…`；用了 `actions` 时还要断言列表与单页响应里的 `page.actions` 与发布的一致（缺 actions 时提示「需要本轮新栈 pages actions 支持」，不降级）
 

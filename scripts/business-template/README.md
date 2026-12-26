@@ -1,4 +1,4 @@
-# 标准业务模板 · 参考实现 + 清单（T-0098）
+﻿# 标准业务模板 · 参考实现 + 清单（T-0098）
 
 > 给「新增一个业务」用的**可复制参考实现 + 文档清单**。不是生成器、不包含任何平台代码、**不依赖 DSH 插件**。
 > 业务能力全部来自：现有 external HTTP 工具 + 业务 Agent 版本配置（`pages / flows / uiBindings / toolAllowlist`）+ 一份表单 HTML + 一个返回业务 JSON 的 HTTP 服务 + 一个 setup 脚本。
@@ -279,7 +279,7 @@ run: { runId: "run_…", flowId: "poster", flowTitle: "AI 海报生成", stepInd
   ] }
 ```
 
-- **形状**：`actions` 是数组（≤20 项）；每项只允许 `name` / `label` / `fields` 三个键；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且在同一页内唯一（与 `componentBridge` 发来的 `[组件操作].action` 同一正则）；`label` 非空 ≤60（动作按钮/徽标的中文名）；`fields` 可省略，object ≤30 键，key 与 value 都是非空字符串 ≤120，value 是用户看到的字段标签（如 `optionId` → 「方案」）；对象键顺序即卡片详情里字段的展示顺序。
+- **形状**：`actions` 是数组（≤20 项）；每项只允许 `name` / `label` / `fields` 三个键；`name` 匹配 `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$` 且在同一页内唯一（与 `componentBridge` 发来的 `[组件操作].action` 同一正则）；`label` 非空 ≤60（动作按钮/徽标的中文名）；`fields` 可省略，object ≤30 键，key 是非空字符串 ≤64、value 是非空字符串（字段标签）≤120，value 是用户看到的字段标签（如 `optionId` → 「方案」）；对象键顺序即卡片详情里字段的展示顺序。
 - **必须与组件实际动作同名同字段**：`name` = 组件 HTML 里 `MovoComponent.emit(name, payload)` 的 name，= instructions 里约定要处理的 `[组件操作].action`；`fields` 的 key 是 emit 的 `data` 字段。业务自检要断言三者一致（参考 `trip-demo/selftest.mjs` 的 C 组）。`actions` 只是展示元数据，**不会**替你发送动作：发送仍由组件 HTML 自己调 `MovoComponent.emit`（§6.2）。
 - **读取路径**：公共 `GET /askai-api/api/interaction-pages/{componentId}?agentKey=…`（或列表）的 `page.actions`；前端只在挂载 `[组件操作]` 卡时懒加载，并按 `componentId + agentKey + sessionId` 缓存。拿不到 / 老页面 / `action` 没声明 → 静默回退：标题「组件操作」或组件页 title、徽标原 `action`、字段原 key。**回退不是报错，但说明元数据没生效**。
 - **不降级**：旧栈（未含 T-0101 F1）admin 读回会丢 `actions`、公共页也不返回 `actions`；`setup.mjs` 要显式断言读回与公共页的 `actions`，失败提示「需要本轮新栈 pages actions 支持」，不要删 `actions` 适配旧栈。表单页不要带 `actions`（会被 400 拒绝）。
