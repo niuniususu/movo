@@ -98,14 +98,14 @@
                   :checked="stateOf(item) === 'all'"
                   :indeterminate="stateOf(item) === 'partial'"
                   :disabled="isPlugin(item)"
-                  :aria-label="`选择工具 ${item.name || item.key}`"
+                  :aria-label="`选择工具 ${item.label || item.name || item.key}`"
                   @update:checked="toggle(item, $event)"
                 />
               </div>
 
               <div class="pp-tool-main">
                 <div class="pp-tool-title-line">
-                  <span class="pp-tool-name">{{ item.name || item.label || item.key }}</span>
+                  <span class="pp-tool-name">{{ item.label || item.name || item.key }}</span>
                   <n-tag v-if="isSuggested(item)" size="tiny" type="primary" :bordered="false">AI 推荐</n-tag>
                   <n-tag v-if="item.layer === 'base'" size="tiny" :bordered="false">基础</n-tag>
                   <n-tag v-else-if="item.layer === 'business'" size="tiny" type="info" :bordered="false">业务</n-tag>
