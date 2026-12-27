@@ -14,6 +14,7 @@ import {
   versionLabel,
 } from './contentBlockHelpers'
 import type { DiffLine } from './contentBlockHelpers'
+import { isRecord } from './blockForm'
 
 const props = defineProps<{ block: BlockEnvelope }>()
 
@@ -234,6 +235,14 @@ const revisionStatus = computed<RevisionStatus>(() => {
   if (raw === 'running' || raw === 'in_progress' || raw === 'processing') return 'running'
   if (raw === 'done' || raw === 'completed' || raw === 'success' || raw === 'succeeded' || raw === 'resolved') return 'done'
   if (raw === 'failed' || raw === 'error' || raw === 'failure' || raw === 'cancelled' || raw === 'rejected') return 'failed'
+  if (raw === 'pending' || raw === 'todo' || raw === 'queued') return 'pending'
+  // payload.status 缺省时回退到 block.state（running / done / failed / pending）。
+  if (raw === '') {
+    const fallback = blockState.value
+    if (fallback === 'running' || fallback === 'in_progress' || fallback === 'processing' || fallback === 'active') return 'running'
+    if (fallback === 'done' || fallback === 'completed' || fallback === 'success' || fallback === 'succeeded') return 'done'
+    if (fallback === 'failed' || fallback === 'error' || fallback === 'cancelled' || fallback === 'expired') return 'failed'
+  }
   return 'pending'
 })
 const revisionStatusMeta = computed<RevisionStatusMeta>(() => REVISION_STATUS_META[revisionStatus.value])
@@ -245,7 +254,29 @@ interface RevisionStep {
   state: StepState
 }
 
+function mapRevisionStepStatus(raw: unknown): StepState {
+  const value = asText(raw).trim().toLowerCase()
+  if (value === 'done') return 'done'
+  if (value === 'running' || value === 'active') return 'active'
+  if (value === 'failed') return 'failed'
+  return 'todo'
+}
+
+/** payload.steps 自定义阶段优先；为空/非法时回退默认 3 步（待提交 / Agent 生成中 / 已完成）。 */
+const revisionCustomSteps = computed<RevisionStep[]>(() => {
+  const out: RevisionStep[] = []
+  asArray(payload.value.steps).forEach((raw, index) => {
+    if (!isRecord(raw)) return
+    const label = asText(raw.label).trim() || asText(raw.title).trim() || `步骤 ${index + 1}`
+    const key = `${asText(raw.key).trim() || asText(raw.id).trim() || 'step'}-${index + 1}`
+    out.push({ key, label, state: mapRevisionStepStatus(raw.status) })
+  })
+  return out
+})
+const revisionUsesCustomSteps = computed(() => revisionCustomSteps.value.length > 0)
+
 const revisionSteps = computed<RevisionStep[]>(() => {
+  if (revisionUsesCustomSteps.value) return revisionCustomSteps.value
   const order: Array<{ key: string; label: string }> = [
     { key: 'pending', label: '待提交' },
     { key: 'running', label: 'Agent 生成中' },
@@ -265,12 +296,52 @@ const revisionSteps = computed<RevisionStep[]>(() => {
     return { key: step.key, label: step.label, state }
   })
 })
+const revisionHasActiveStep = computed(() => revisionSteps.value.some((step) => step.state === 'active'))
 
 const revisionFromVersion = computed(() => asText(payload.value.fromVersion).trim())
 const revisionResultVersion = computed(() => asText(payload.value.resultVersion).trim())
 const revisionHasVersions = computed(() => revisionFromVersion.value !== '' || revisionResultVersion.value !== '')
 const revisionNote = computed(() => asText(payload.value.note).trim())
 const revisionSummary = computed(() => asText(payload.value.summary).trim())
+const revisionStage = computed(() => asText(payload.value.stage).trim())
+const revisionStageActive = computed(() => revisionStatus.value === 'running' || revisionHasActiveStep.value)
+/** 阶段行只在 payload.stage 有值时显示（旧 payload 不显示，保持原行为）；active 时带 spinner。 */
+const revisionStageVisible = computed(() => revisionStage.value !== '')
+const revisionPercent = computed<number | null>(() => {
+  const raw = payload.value.percent
+  if (raw === null || raw === undefined || raw === '') return null
+  const value = typeof raw === 'number' ? raw : Number(asText(raw).trim())
+  if (!Number.isFinite(value)) return null
+  return Math.max(0, Math.min(100, Math.round(value)))
+})
+const revisionCommentCount = computed<number | null>(() => {
+  const raw = payload.value.commentCount
+  if (raw === null || raw === undefined || raw === '') return null
+  const value = typeof raw === 'number' ? raw : Number(asText(raw).trim())
+  if (!Number.isFinite(value) || value < 0) return null
+  return Math.floor(value)
+})
+const revisionOpenArtifactId = computed(() => asText(payload.value.artifactId).trim())
+const revisionOpenVersion = computed<number | undefined>(() => {
+  const parsed = toVersionNumber(revisionResultVersion.value.replace(/^v/i, ''))
+  return parsed !== undefined && Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
+})
+const revisionCanOpen = computed(() => revisionStatus.value === 'done' && revisionOpenArtifactId.value !== '')
+const revisionOpenAction = computed<BlockAction | null>(() => {
+  if (!revisionCanOpen.value) return null
+  const action: BlockAction = {
+    key: 'open',
+    label: '打开新版本',
+    kind: 'open_artifact',
+    artifactId: revisionOpenArtifactId.value,
+    style: 'primary',
+  }
+  if (revisionOpenVersion.value !== undefined) action.version = revisionOpenVersion.value
+  return action
+})
+function openRevisionArtifact(): void {
+  if (revisionOpenAction.value) emitAction(revisionOpenAction.value)
+}
 
 // ---------------- export-menu ----------------
 const DEFAULT_EXPORT_FORMATS = ['html', 'md', 'docx', 'pdf']
@@ -346,6 +417,14 @@ const footerButtons = computed<FooterButton[]>(() => {
     for (const action of actions.value) {
       const format = asText(action.format).trim().toLowerCase()
       if (action.kind === 'export_artifact' && exportFormats.value.indexOf(format) >= 0) continue
+      push(action)
+    }
+    return out
+  }
+  if (blockType.value === 'revision-request' && revisionCanOpen.value) {
+    // 已由组件内 data-revision-open 主按钮提供「打开新版本」，footer 不再重复渲染 open_artifact。
+    for (const action of actions.value) {
+      if (action.kind === 'open_artifact') continue
       push(action)
     }
     return out
@@ -483,7 +562,33 @@ const footerButtons = computed<FooterButton[]>(() => {
             <span class="revision__arrow" aria-hidden="true">→</span>
             <span class="revision__ver revision__ver--result">{{ revisionResultVersion ? versionLabel(revisionResultVersion) : '待生成' }}</span>
           </span>
+          <span v-if="revisionCommentCount !== null" class="revision__comments" data-revision-comment-count>{{ revisionCommentCount }} 条批注</span>
         </div>
+        <h4 v-if="showPayloadTitle" class="revision__title">{{ payloadTitle }}</h4>
+        <div v-if="revisionPercent !== null" class="revision__progress-wrap">
+          <div
+            class="revision__progress"
+            data-revision-percent
+            :data-revision-percent-value="revisionPercent"
+            role="progressbar"
+            aria-label="修订进度"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="revisionPercent"
+          >
+            <span class="revision__progress-bar" :style="{ width: revisionPercent + '%' }"></span>
+          </div>
+          <span class="revision__progress-text">{{ revisionPercent }}%</span>
+        </div>
+        <p
+          v-if="revisionStageVisible"
+          class="revision__stage"
+          :class="{ 'revision__stage--active': revisionStageActive }"
+          data-revision-stage
+        >
+          <span v-if="revisionStageActive" class="revision__spinner" aria-hidden="true"></span>
+          <span>{{ revisionStage }}</span>
+        </p>
         <ol class="revision__steps" aria-label="修订状态">
           <li
             v-for="(step, si) in revisionSteps"
@@ -491,6 +596,8 @@ const footerButtons = computed<FooterButton[]>(() => {
             class="revision__step"
             :class="'revision__step--' + step.state"
             :aria-current="step.state === 'active' ? 'step' : undefined"
+            data-revision-step
+            :data-revision-step-state="step.state"
           >
             <span class="revision__step-dot" aria-hidden="true">{{ step.state === 'done' ? '✓' : step.state === 'failed' ? '!' : si + 1 }}</span>
             <span class="revision__step-label">{{ step.label }}</span>
@@ -505,6 +612,9 @@ const footerButtons = computed<FooterButton[]>(() => {
           <span class="revision__block-label">结果摘要</span>
           <span class="revision__block-text">{{ revisionSummary }}</span>
         </p>
+        <div v-if="revisionCanOpen" class="revision__actions">
+          <button type="button" class="blk-btn blk-btn--primary" data-revision-open @click="openRevisionArtifact">打开新版本</button>
+        </div>
       </div>
     </template>
 
@@ -1047,6 +1157,82 @@ const footerButtons = computed<FooterButton[]>(() => {
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.revision__title {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--m-text, #111827);
+}
+.revision__comments {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--m-bg-soft, #f3f4f6);
+  color: var(--m-muted, #6b7280);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.revision__progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.revision__progress {
+  flex: 1 1 auto;
+  height: 6px;
+  min-width: 0;
+  border-radius: 999px;
+  background: var(--m-bg-soft, #f3f4f6);
+  overflow: hidden;
+}
+.revision__progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--m-primary, #2563eb);
+  transition: width 0.3s ease;
+}
+.revision__progress-text {
+  flex: none;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--m-muted, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+.revision__stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--m-text, #111827);
+}
+.revision__spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--m-border, #e5e7eb);
+  border-top-color: var(--m-primary, #2563eb);
+  animation: revision-spin 0.8s linear infinite;
+}
+@keyframes revision-spin {
+  to { transform: rotate(360deg); }
+}
+.revision__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 /* ---------- export-menu ---------- */

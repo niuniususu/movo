@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { t } from '../../composables/i18n'
 import type { ChatMessage } from './chatMessage'
+import { describeUserMessage } from './machineMessageSummary'
 import { useCurrentChatTurn } from './useCurrentChatTurn'
 
 const props = defineProps<{ messages: ChatMessage[]; container: HTMLElement | null; sessionId?: string; userId?: string; mainId?: string }>()
@@ -18,12 +19,16 @@ const storageKey = computed(() => props.sessionId && props.userId
 function excerpt(content: string) {
   return content.trim().replace(/\s+/g, ' ').slice(0, 220)
 }
+/** User turns may carry machine payloads / raw HTML — never preview them verbatim. */
+function userExcerpt(content: string) {
+  return describeUserMessage(content, 220)
+}
 
 const turns = computed(() => {
   const entries: { index: number; id?: string; label: string; reply: string }[] = []
   props.messages.forEach((message, index) => {
     if (message.role === 'user' && !message.question_answer) {
-      entries.push({ index, id: message.message_id || message._id, label: excerpt(message.content), reply: '' })
+      entries.push({ index, id: message.message_id || message._id, label: userExcerpt(message.content), reply: '' })
     } else if (message.role === 'assistant' && message.content.trim()) {
       const turn = entries.at(-1)
       if (turn) turn.reply = excerpt(message.content)

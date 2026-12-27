@@ -14,6 +14,8 @@ import ComponentActionMessage from './structured/ComponentActionMessage.vue'
 import ArtifactCommentsMessage from './structured/ArtifactCommentsMessage.vue'
 import A2uiActionMessage from './structured/A2uiActionMessage.vue'
 import { parseStructuredMessage } from './structured/parse'
+import { containsRawHtmlDocument } from './structured/parse'
+import OmittedDocumentMessage from './OmittedDocumentMessage.vue'
 import type { QuestionAnswerEntry } from './questionAnswerHistory'
 import type { DocumentInfo } from './types'
 import { getDisplayDocuments } from './documentArtifacts'
@@ -65,8 +67,9 @@ const blockSubmission = computed(() => {
 // Display-only cards for the other machine-shaped user messages. The text
 // itself is untouched, so the agent still receives / history still stores the
 // original `[组件操作] {json}` / `[路书批注] {json}` / `[A2UI action] …` contract.
-// Precedence: question_answer > [交互页提交] > [块提交] > [组件操作] > [路书批注] > [A2UI action] > plain text.
-// Malformed payloads return null here and keep the original blue bubble.
+// Precedence: question_answer > [交互页提交] > [块提交] > [组件操作] > [路书批注] > [A2UI action] > omitted HTML document > plain text.
+// Malformed [路书批注] payloads degrade to a readable receipt (degraded: true);
+// other malformed payloads return null here and keep the original blue bubble.
 const structured = computed(() => {
   if (props.message.question_answer || submission.value || blockSubmission.value) return null
   return parseStructuredMessage(props.message.content)
@@ -74,6 +77,14 @@ const structured = computed(() => {
 const componentAction = computed(() => (structured.value?.kind === 'component-action' ? structured.value.payload : null))
 const artifactComments = computed(() => (structured.value?.kind === 'artifact-comments' ? structured.value.payload : null))
 const a2uiAction = computed(() => (structured.value?.kind === 'a2ui-action' ? structured.value.payload : null))
+// Last line of defence: a message that is a raw HTML document (and matched no
+// structured protocol above) must never be rendered as HTML source text in
+// the blue bubble. The original content still goes to the agent verbatim.
+const omittedDocumentLength = computed(() => {
+  if (props.message.question_answer || submission.value || blockSubmission.value || structured.value) return 0
+  const raw = String(props.message.content || '')
+  return containsRawHtmlDocument(raw) ? raw.length : 0
+})
 function getDocPresentation(doc: DocumentInfo) {
   return resolveArtifactPresentation({ ...doc, kind: doc.type })
 }
@@ -112,6 +123,7 @@ function normalizeUserContent(content: string): string {
   />
   <ArtifactCommentsMessage v-else-if="artifactComments" :payload="artifactComments" />
   <A2uiActionMessage v-else-if="a2uiAction" :payload="a2uiAction" />
+  <OmittedDocumentMessage v-else-if="omittedDocumentLength" :length="omittedDocumentLength" />
   <div v-else class="rounded-2xl rounded-br-sm bg-blue-50 p-4 shadow-sm">
     <div v-if="message.trigger_source === 'scheduled'" class="mb-2 inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2 py-1 text-xs font-medium text-blue-700">
       <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>

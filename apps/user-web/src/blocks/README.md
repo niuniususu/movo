@@ -23,7 +23,7 @@
 ```
 
 - `id`：稳定资源 id，同一 `id` 的后续写入是**原地 upsert（整块替换 payload/state/actions/meta）**，`version` 递增；前端按 `seq`/`version` 丢弃陈旧响应。id 在租户+用户内**跨所有对话全局唯一**：不同对话必须使用不同的 id（例如 `poster_config_form_7k2m` 每次对话一个后缀），同一对话刷新同一块才复用 id；否则返回 409 `block_id_conflict`。
-- `type`：必须出现在 `BLOCK_SPECS`（前端）与后端白名单中，共 6 族 48 个类型。
+- `type`：必须出现在 `BLOCK_SPECS`（前端）与后端白名单中，共 6 族 49 个类型。
 - `meta`：AI 填写的标题/副标题/图标/语气；缺省时由渲染器回退到类型默认标题，再回退到业务字典（平台兜底）。
 - `state`：只能取共享状态词汇：`idle pending queued running done submitted partial failed cancelled expired error draft saved exporting exported open resolved active`。状态由服务端持有，AI 通过工具上报，不能只靠文本声称。
 - `payload`：类型特定数据，UTF-8 JSON ≤ 200,000 字符。AI 填数据与文案，不填 HTML 外壳/样式（`live-preview.html` 由服务端渐进渲染器生成，沙箱 iframe 展示）。
@@ -68,6 +68,7 @@
 | `auth` | `{ provider, scopes: string[], why?, authorizeUrl?, policyNote? }` | `{ decision: 'authorize'|'deny' }` |
 | `feedback` | `{ question?, reasons?: string[] }` | `{ rating: 'up'|'down', reason? }` |
 | `config-drawer` | `{ entryLabel?, followUpPrompt?, steps: [{ id, kind: 'template-gallery'|'form', title, description?, items?: [{ id, name, description?, previewUrl, recommended?, badge? }], optionFields?: FormField[], fields?: FormField[], submitLabel? }] }` | `{ templateId, options: { ratio, resolution, count }, fields: {...} }` |
+| `itinerary-plan` | `{ title?, subtitle?, templateName?, templateId?, revisionNote?, trip?: { destination?, dateRange?, days?, travelers?, budget?, pace?, transport?, interests?: string[] }, plan: { days: [{ day, date?, city, theme?, items: [{ time?, title, detail?, kind?: 'traffic'|'spot'|'food'|'stay'|'show'|'tip'|'other' }], tip? }], route?: [{ name, days?, note? }], navigation?: [{ from, to, mode?, duration?, distance?, tip? }], practical?: { weather?, packing?: string[], booking?: string[], tips?: string[], budgetNote?, budget?: [{ item, amount?, note? }] }, sources?: [{ title, url? }] } }, confirmLabel?, reviseLabel?, feedbackPlaceholder?, followUpPrompt?, revisePrompt? }` | `actionKey='confirm'`: `{ decision: 'confirm' }`；`actionKey='revise'`: `{ feedback }` |
 
 `FormField = { name, label, type?: 'text'|'textarea'|'number'|'date'|'select'|'checkbox'|'file', required?: boolean, placeholder?, options?: [{value,label}], default?: any }`。
 B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把它作为下一条用户消息发给 Agent，并在文本末尾追加机器可读的提交上下文：`[块提交] {"blockId":"…","actionKey":"…","values":{…}}`。Agent 据此拿到用户在卡片上确认或修改后的值（例如 `form` 的 `values.values`、`choice` 的 `values.selected`）。
@@ -92,7 +93,7 @@ B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把�
 | `artifact-editor` | `{ artifactId, version?, mode?: 'view'|'edit'|'comment' }` |
 | `comments` | `{ artifactId, version?, items: [{id, anchor?, text, author?, createdAt?, status: 'open'|'resolved'}], unresolved? }` |
 | `versions` | `{ artifactId, currentVersion: number, items: [{version, author?, summary?, createdAt?, current?}], diff?: { from, to, before, after } }` |
-| `revision-request` | `{ artifactId, fromVersion?, note?, status: 'pending'|'running'|'done'|'failed', resultVersion?, summary? }` |
+| `revision-request` | `{ artifactId, fromVersion?, note?, status?: 'pending'|'running'|'done'|'failed', resultVersion?, summary?, steps?: [{ key?, id?, title?, label?, status }], percent?: number, stage?: string, commentCount?: number, title? }`（`status` 缺省回退 `block.state`；`steps` 优先于默认 3 步；`done` + `artifactId` 显示「打开新版本」） |
 | `export-menu` | `{ artifactId, version?, formats?: string[], note? }`（HTML/Markdown/Word/PDF） |
 
 ### E. 操作卡
@@ -139,6 +140,11 @@ B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把�
 
 ## 6. 配置抽屉与提交消息（v1.1 增补）
 
-- `config-drawer`（interaction 族，第 48 个类型）：不内联渲染；`ChatBlocks` 将该块注册到 `drawerRegistry`，由 `ConfigDrawer` 在页面右上角（对话工具条 `#movo-block-drawer-anchor`）显示常驻入口，随时可重新打开。抽屉两步：第 1 步模板画廊（`previewUrl` 预览图）与 `optionFields`（比例/分辨率/张数等 select）；第 2 步 `fields` 动态表单。底部「确认并生成」提交 `{actionKey:'submit', values:{templateId, options:{...}, fields:{...}}, prompt}`（服务端记录 `response`，state→submitted，seq/version+1），随后由 ChatBlocks 在回合空闲时把 follow-up + `[块提交] {blockId,actionKey,values}` 发给 Agent。提交后抽屉只读回显；`running/done` 状态可回显 Agent 处理中/已生成。
+- `config-drawer`（interaction 族，第 48 个类型）：在对话流中由 `ConfigDrawerBlock` 渲染标准配置卡片（步骤摘要、模板预览缩略图、状态说明与主按钮 `data-config-drawer-open`，点击 emit action `{kind:'open_panel'}` → `ChatBlocks` 调 `requestOpenDrawer(scope, blockId)` 打开对应块的抽屉）；`ChatBlocks` 同时将该块注册到 `drawerRegistry`，由 `ConfigDrawer` 在页面右上角（对话工具条 `#movo-block-drawer-anchor`）显示常驻入口，随时可重新打开；关闭时 emit close → 清除显式请求。抽屉两步：第 1 步模板画廊（`previewUrl` 预览图）与 `optionFields`（比例/分辨率/张数等 select）；第 2 步 `fields` 动态表单。底部「确认并生成」提交 `{actionKey:'submit', values:{templateId, options:{...}, fields:{...}}, prompt}`（服务端记录 `response`，state→submitted，seq/version+1），随后由 ChatBlocks 在回合空闲时把 follow-up + `[块提交] {blockId,actionKey,values}` 发给 Agent。提交后抽屉只读回显；`running/done` 状态可回显 Agent 处理中/已生成。
 - `[块提交]` 用户消息由 `BlockSubmissionMessage.vue` 美化：`parseBlockSubmission()` 解析前缀与 JSON（截断容错），`describeBlockSubmission()` 结合被提交块（`fetchMovoBlock`）的 payload 把 templateId/option/字段 id 映射为业务 label（模板名、比例、分辨率、张数、字段标签），渲染“配置提交回执”卡；Agent 收到的原文不变，历史消息也不改。form/choice/confirm/feedback 等块提交同样适用。
 - `image` 块多图：`payload.images: [{src, alt?, caption?}]` 时完成态渲染网格（≥2 张），单图仍用 `src`；running 进度/骨架与 failed 状态沿用 `payload.generation`。
+
+## 7. 行程规划确认卡与修订进度卡（v1.2 增补）
+
+- `itinerary-plan`（interaction 族，第 49 个类型）：`pending`（或空 state 且无 response）时可交互；正文按 `payload.plan` 渲染每日行程、路线、导航、实用信息与来源。确认按钮 emit `submit {actionKey:'confirm', values:{decision:'confirm'}, prompt}`（prompt 缺省「我已确认行程规划，请按此计划生成路书。」）；修改按钮在 feedback 去空格非空时 emit `submit {actionKey:'revise', values:{feedback}, prompt}`（缺省「我提交了行程规划的修改意见，请按意见调整后重新给出行程规划。」），空 feedback 显示行内错误。`submitted` 及之后只读，回执条 `data-plan-submitted` 回显 response（revise 回显 feedback）；`revisionNote` 渲染「已按你的意见调整」banner；`plan` 缺失/类型错显示空态。E2E 钩子：`data-itinerary-plan`、`data-plan-day`、`data-plan-item`、`data-plan-route`、`data-plan-nav`、`data-plan-budget`、`data-plan-feedback`、`data-plan-confirm`、`data-plan-revise`、`data-plan-submitted`、`data-plan-error`。
+- `revision-request` 增补可选字段 `steps`（自定义阶段，状态 done / running|active / failed / 其余→todo，优先于默认 3 步）、`percent`（0–100 进度条，role=progressbar）、`stage`（当前阶段行，running 时带 spinner）、`commentCount`（「N 条批注」chip）、`artifactId`（done 时渲染「打开新版本」主按钮 `data-revision-open`，emit action `{key:'open', label:'打开新版本', kind:'open_artifact', artifactId, version?}`，version 从 resultVersion 解析）、`title`（可选覆盖）。`status` 缺省回退 `block.state`；旧 payload 行为不变。

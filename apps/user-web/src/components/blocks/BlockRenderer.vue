@@ -18,6 +18,7 @@ import LivePreviewBlock from './LivePreviewBlock.vue'
 import DeliverablesBlock from './DeliverablesBlock.vue'
 import InteractionBlocks from './InteractionBlocks.vue'
 import ConfigDrawerBlock from './ConfigDrawerBlock.vue'
+import ItineraryPlanBlock from './ItineraryPlanBlock.vue'
 import ActionBlocks from './ActionBlocks.vue'
 import SystemBlocks from './SystemBlocks.vue'
 import BlockShell from './BlockShell.vue'
@@ -29,7 +30,7 @@ const emit = defineEmits<{
   (e: 'submit', payload: BlockSubmit, block: BlockEnvelope): void
 }>()
 
-/** All 48 protocol types → family component (source: BLOCK_SPECS). */
+/** All 49 protocol types → family component (source: BLOCK_SPECS). */
 const BLOCK_COMPONENTS: Record<string, Component> = {
   // A. content & data
   markdown: TextBlocks, code: TextBlocks, collapse: TextBlocks,
@@ -47,6 +48,7 @@ const BLOCK_COMPONENTS: Record<string, Component> = {
   confirm: InteractionBlocks, choice: InteractionBlocks, clarify: InteractionBlocks, form: InteractionBlocks,
   slots: InteractionBlocks, auth: InteractionBlocks, feedback: InteractionBlocks,
   'config-drawer': ConfigDrawerBlock,
+  'itinerary-plan': ItineraryPlanBlock,
   // E. action cards
   'action-entry': ActionBlocks, 'action-panel': ActionBlocks, suggestions: ActionBlocks,
   'result-receipt': ActionBlocks, wizard: ActionBlocks, 'link-card': ActionBlocks,

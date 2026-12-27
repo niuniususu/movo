@@ -24,6 +24,14 @@ export type DrawerScope = string
 /** scope → (blockId → candidate). Reactive so computed properties update. */
 const scopes = reactive(new Map<string, Map<string, DrawerCandidate>>())
 
+/**
+ * scope → explicit "open this drawer" request. A card click writes a new nonce so
+ * the same block can be re-opened after its drawer was closed. Reactive so
+ * computed properties (active drawer id, open request prop) update.
+ */
+const openRequests = reactive(new Map<string, { blockId: string; nonce: number }>())
+let openNonce = 0
+
 function scopeKey(scope: unknown): DrawerScope {
   return typeof scope === 'string' ? scope : ''
 }
@@ -68,13 +76,59 @@ export function publishDrawerCandidate(candidate: DrawerCandidate | null | undef
   bucket.set(candidate.blockId, normalize(candidate))
 }
 
-/** Remove one block candidate from a scope (e.g. ChatBlocks unmount). */
+/**
+ * Record an explicit request to open one drawer block. Each call bumps a global
+ * monotonic nonce, so clicking the same card again always produces a new value
+ * and the drawer's watcher fires even if the previous request was for that block.
+ */
+export function requestOpenDrawer(scope: DrawerScope, blockId: string): void {
+  const key = scopeKey(scope)
+  const id = typeof blockId === 'string' ? blockId.trim() : ''
+  if (!id) return
+  openNonce += 1
+  openRequests.set(key, { blockId: id, nonce: openNonce })
+}
+
+/**
+ * Clear the explicit open request for a scope. When `blockId` is supplied the
+ * request is only cleared if it still points at that block (closing a drawer
+ * that was opened by another block must not drop a newer request).
+ */
+export function clearOpenDrawerRequest(scope: DrawerScope, blockId?: string): void {
+  const key = scopeKey(scope)
+  const req = openRequests.get(key)
+  if (!req) return
+  if (typeof blockId === 'string' && blockId && req.blockId !== blockId) return
+  openRequests.delete(key)
+}
+
+/** Nonce of the explicit open request for `blockId` in this scope (0 when none). */
+export function openDrawerRequest(scope: DrawerScope, blockId: string): number {
+  const req = openRequests.get(scopeKey(scope))
+  if (!req || req.blockId !== blockId) return 0
+  return req.nonce
+}
+
+/** Block id explicitly requested to open in this scope, or '' when none. */
+export function requestedDrawerIdForScope(scope: DrawerScope): string {
+  const req = openRequests.get(scopeKey(scope))
+  return req ? req.blockId : ''
+}
+
+/**
+ * Remove one block candidate from a scope (e.g. ChatBlocks unmount). Also drops
+ * an explicit open request that pointed at the removed block, so the active
+ * drawer can never stick on a block that no longer exists.
+ */
 export function withdrawDrawerCandidate(scope: DrawerScope, blockId: string): void {
   const key = scopeKey(scope)
   const bucket = scopes.get(key)
-  if (!bucket) return
-  bucket.delete(blockId)
-  if (bucket.size === 0) scopes.delete(key)
+  if (bucket) {
+    bucket.delete(blockId)
+    if (bucket.size === 0) scopes.delete(key)
+  }
+  const req = openRequests.get(key)
+  if (req && req.blockId === blockId) openRequests.delete(key)
 }
 
 /**
@@ -98,7 +152,8 @@ export function activeDrawerIdForScope(scope: DrawerScope, candidates?: DrawerCa
   return best ? best.blockId : ''
 }
 
-/** Test-only helper: drop every published candidate. */
+/** Test-only helper: drop every published candidate and pending open request. */
 export function clearDrawerCandidates(): void {
   scopes.clear()
+  openRequests.clear()
 }

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from app.services.session_preview import humanize_session_preview
+
 from datetime import datetime
 from typing import Any
 
@@ -407,7 +409,7 @@ class ConversationRepository:
                 "$set": {
                     "updated_at": now,
                     "last_message_at": now,
-                    "last_message_preview": content[:200],
+                    "last_message_preview": humanize_session_preview(content, 200),
                 },
                 "$inc": {"message_count": 1},
             },

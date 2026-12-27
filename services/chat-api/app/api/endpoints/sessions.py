@@ -1092,7 +1092,10 @@ async def get_session(
                         log_print(f"[sessions] Failed to re-sign image {img['object_path']}: {e}")
 
             # Refresh file URLs embedded in markdown when the active backend requires it.
-            if content:
+            # Machine-shaped user messages ([路书批注] / [块提交] / ...) carry JSON (and sometimes a full
+            # HTML document) inside a JSON string: the markdown refresh rewrites quotes / ampersands
+            # and would corrupt that JSON, so leave them untouched.
+            if content and not content.lstrip().startswith(("[路书批注]", "[块提交]", "[交互页提交]", "[组件操作]", "[A2UI action]")):
                 content = uploader.refresh_markdown_urls(content)
 
         msg_id_val = str(msg.get("message_id") or "")

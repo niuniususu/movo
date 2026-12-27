@@ -14,6 +14,7 @@ from app.core.db import get_db
 from app.core.tenant import add_main_scope, resolve_main_id
 from app.llm.factory import get_llm_client
 from app.llm.types import Message, Role
+from app.services.session_preview import humanize_session_preview
 
 
 COMPACTION_TRIGGER_MESSAGES = 40
@@ -364,7 +365,7 @@ class SessionPersistenceService:
             "created_at": now,
             "updated_at": now,
             "last_message_at": last_message_at,
-            "last_message_preview": (last_message[:120] if last_message else None),
+            "last_message_preview": (humanize_session_preview(last_message) if last_message else None),
             "message_count": len(normalized),
             "latest_artifact_ref": extract_latest_artifact_ref_from_messages(normalized),
             "active_document": build_active_document_from_messages(normalized),
@@ -454,7 +455,7 @@ class SessionPersistenceService:
         set_payload: Dict[str, Any] = {
             "updated_at": now,
             "last_message_at": now,
-            "last_message_preview": last_message[:120],
+            "last_message_preview": humanize_session_preview(last_message),
         }
         if latest_artifact_ref:
             set_payload["latest_artifact_ref"] = latest_artifact_ref
@@ -492,7 +493,7 @@ class SessionPersistenceService:
             {
                 "updated_at": now,
                 "last_message_at": now,
-                "last_message_preview": last_message[:120],
+                "last_message_preview": humanize_session_preview(last_message),
                 "message_count": session_doc.get("message_count", 0) + len(normalized),
             }
         )

@@ -8,8 +8,9 @@
  *
  * This module never changes the message text: the exact same text is still
  * sent to (and stored for) the agent. It only turns a valid payload into a
- * readable card model; anything malformed returns `null` so the caller can
- * keep showing the original bubble (never throw, never guess).
+ * readable card model. Malformed [路书批注] payloads degrade to a readable
+ * receipt (degraded: true) instead of falling back to the raw bubble; other
+ * malformed payloads still return `null` (never throw).
  */
 import type { ComponentActionMeta } from '../../../api/interactionPages'
 
@@ -43,6 +44,13 @@ export interface ArtifactCommentsPayload {
   comments: ArtifactComment[]
   /** The current version HTML embedded by the backend. Never rendered, only its length is shown. */
   html: string
+  /**
+   * True when the payload JSON was truncated / malformed and the fields were
+   * recovered on a best-effort basis (readable comment text only, `html` is
+   * always empty). Callers can use this to show a degraded summary instead of
+   * the full card.
+   */
+  degraded?: boolean
 }
 
 export interface A2uiActionBody {
@@ -102,6 +110,116 @@ function parsedObject(text: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * True when `raw` is, or embeds, a raw HTML document: an explicit doctype /
+ * `<html>` document, a roadbook-comment payload (which carries the whole
+ * current-version HTML), or a long text full of block-level tags. Used as a
+ * last line of defence so raw HTML never lands in a chat bubble or a summary.
+ */
+export function containsRawHtmlDocument(raw: string): boolean {
+  const text = typeof raw === 'string' ? raw : String(raw ?? '')
+  if (!text) return false
+  if (text.includes(ARTIFACT_COMMENTS_PREFIX)) return true
+  if (/<!doctype\s+html/i.test(text) || /<html[\s>]/i.test(text)) return true
+  if (text.length > 800) {
+    const blockTags = text.match(/<(?:div|section|p|h[1-6]|article|main|header|footer|body|table|ul|ol|li|style|script)[\s>]/gi)
+    if (blockTags && blockTags.length >= 2) return true
+  }
+  return false
+}
+
+/** Index just past the balanced JSON object starting at `start`, or -1. String-aware. */
+function findJsonObjectEnd(text: string, start: number): number {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return i + 1
+    }
+  }
+  return -1
+}
+
+function unescapeJsonString(raw: string): string {
+  try {
+    const parsed: unknown = JSON.parse('"' + raw + '"')
+    return typeof parsed === 'string' ? parsed : raw
+  } catch {
+    return raw
+  }
+}
+
+/** Read a complete quoted string field from (possibly truncated) JSON text. */
+function readStringField(fragment: string, key: string): string {
+  const match = new RegExp('"' + key + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"').exec(fragment)
+  return match ? unescapeJsonString(match[1]) : ''
+}
+
+function readVersionField(fragment: string): number | undefined {
+  const match = /"version"\s*:\s*"?(-?\d+(?:\.\d+)?)"?/.exec(fragment)
+  if (!match) return undefined
+  const value = Number(match[1])
+  return Number.isFinite(value) ? value : undefined
+}
+
+function normalizeVersion(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) return Number(value)
+  return undefined
+}
+
+/**
+ * Best-effort comment extraction from a truncated JSON fragment: complete
+ * `{...}` comment objects are parsed properly (anchor / id included); any
+ * remaining readable `"comment": "…"` string values are recovered by regex.
+ */
+function extractLooseComments(fragment: string): ArtifactComment[] {
+  const comments: ArtifactComment[] = []
+  const ranges: Array<[number, number]> = []
+  for (let i = 0; i < fragment.length; i++) {
+    if (fragment[i] !== '{') continue
+    const end = findJsonObjectEnd(fragment, i)
+    if (end < 0) continue
+    const parsed = parsedObject(fragment.slice(i, end))
+    if (!parsed || typeof parsed.comment !== 'string') continue
+    const comment = artifactComment(parsed)
+    if (comment) {
+      comments.push(comment)
+      ranges.push([i, end])
+    }
+    i = end - 1
+  }
+  const pattern = /"comment"\s*:\s*"((?:[^"\\]|\\.)*)"/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(fragment)) !== null) {
+    const at = match.index
+    if (ranges.some(([start, end]) => at >= start && at < end)) continue
+    const before = fragment.slice(Math.max(0, at - 240), at)
+    const idMatch = /"id"\s*:\s*"((?:[^"\\]|\\.)*)"[^{}]*$/.exec(before)
+    const after = fragment.slice(at, at + 600)
+    const selectorMatch = /"selector"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(after)
+    const textMatch = /"text"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(after)
+    comments.push({
+      id: idMatch ? unescapeJsonString(idMatch[1]) : '',
+      comment: unescapeJsonString(match[1]),
+      selector: selectorMatch ? unescapeJsonString(selectorMatch[1]).trim() : '',
+      text: textMatch ? unescapeJsonString(textMatch[1]).trim() : '',
+    })
+  }
+  return comments
+}
+
 /** Parses `PREFIX {json}` and returns the object, or null for anything else. */
 function prefixedObject(raw: unknown, prefix: string): Record<string, unknown> | null {
   const text = String(raw ?? '').trim()
@@ -144,29 +262,69 @@ function artifactComment(raw: unknown): ArtifactComment | null {
   }
 }
 
+/**
+ * Tolerant `[路书批注]` parser.
+ *
+ * The marker may appear anywhere in the message (prose before it is ignored),
+ * the JSON object is cut out with string-aware brace matching so trailing prose
+ * after a complete object is fine, and the object may span several lines.
+ *
+ * Returns null ONLY when the message carries no `[路书批注]` marker at all.
+ * When the marker is present but the JSON is truncated / malformed a best-effort
+ * payload is returned with `degraded: true` (artifactId / title may be '',
+ * comments recovered from readable `"comment": "…"` fragments, html always '')
+ * so the UI can still show a readable receipt instead of a raw blue bubble.
+ */
 export function parseArtifactComments(raw: unknown): ArtifactCommentsPayload | null {
-  const parsed = prefixedObject(raw, ARTIFACT_COMMENTS_PREFIX)
-  if (!parsed) return null
-  const artifactId = textOf(parsed.artifactId).trim()
-  if (!artifactId || !Array.isArray(parsed.comments)) return null
-  const comments: ArtifactComment[] = []
-  for (const item of parsed.comments) {
-    const comment = artifactComment(item)
-    if (!comment) return null
-    comments.push(comment)
+  const text = typeof raw === 'string' ? raw : String(raw ?? '')
+  const markerIndex = text.indexOf(ARTIFACT_COMMENTS_PREFIX)
+  if (markerIndex < 0) return null
+  const afterMarker = text.slice(markerIndex + ARTIFACT_COMMENTS_PREFIX.length)
+  const braceOffset = afterMarker.indexOf('{')
+  const fromBrace = braceOffset >= 0 ? afterMarker.slice(braceOffset) : ''
+  const end = fromBrace ? findJsonObjectEnd(fromBrace, 0) : -1
+  const candidate = end > 0 ? fromBrace.slice(0, end) : ''
+  const parsed = candidate ? parsedObject(candidate) : null
+  if (parsed) {
+    const artifactId = textOf(parsed.artifactId).trim()
+    if (artifactId && Array.isArray(parsed.comments)) {
+      const comments: ArtifactComment[] = []
+      let valid = true
+      for (const item of parsed.comments) {
+        const comment = artifactComment(item)
+        if (!comment) {
+          valid = false
+          break
+        }
+        comments.push(comment)
+      }
+      if (valid) {
+        const version = normalizeVersion(parsed.version)
+        return {
+          artifactId,
+          title: textOf(parsed.title).trim(),
+          ...(version === undefined ? {} : { version }),
+          comments,
+          html: textOf(parsed.html),
+        }
+      }
+    }
   }
-  let version: number | undefined
-  if (typeof parsed.version === 'number' && Number.isFinite(parsed.version)) {
-    version = parsed.version
-  } else if (typeof parsed.version === 'string' && parsed.version.trim() && Number.isFinite(Number(parsed.version))) {
-    version = Number(parsed.version)
-  }
+
+  // Tolerant path: the payload was cut off or is malformed. Recover only the
+  // readable fields; never keep the embedded HTML and never expose raw JSON.
+  const fragment = fromBrace || afterMarker
+  const title = readStringField(fragment, 'title').trim()
+  const version = readVersionField(fragment)
+  const artifactMatch = /"artifactId"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(fragment)
+  const artifactId = artifactMatch ? unescapeJsonString(artifactMatch[1]).trim() : ''
   return {
     artifactId,
-    title: textOf(parsed.title).trim(),
+    title,
     ...(version === undefined ? {} : { version }),
-    comments,
-    html: textOf(parsed.html),
+    comments: extractLooseComments(fragment),
+    html: '',
+    degraded: true,
   }
 }
 
@@ -232,7 +390,9 @@ export function parseStructuredMessage(raw: unknown): StructuredMessage | null {
     const payload = parseComponentAction(text)
     return payload ? { kind: 'component-action', payload } : null
   }
-  if (text.startsWith(ARTIFACT_COMMENTS_PREFIX)) {
+  // [路书批注] is matched anywhere in the text: the backend normally prefixes
+  // it, but historic / forwarded messages may carry leading prose.
+  if (text.includes(ARTIFACT_COMMENTS_PREFIX)) {
     const payload = parseArtifactComments(text)
     return payload ? { kind: 'artifact-comments', payload } : null
   }

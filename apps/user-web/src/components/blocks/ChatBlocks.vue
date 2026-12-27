@@ -24,7 +24,11 @@ import BlockRenderer from './BlockRenderer.vue'
 import ConfigDrawer from './ConfigDrawer.vue'
 import {
   activeDrawerIdForScope,
+  clearOpenDrawerRequest,
+  openDrawerRequest,
   publishDrawerCandidate,
+  requestOpenDrawer,
+  requestedDrawerIdForScope,
   withdrawDrawerCandidate,
   type DrawerCandidate,
 } from '../../blocks/drawerRegistry'
@@ -212,9 +216,9 @@ const entries = computed<BlockEntry[]>(() =>
 const visibleEntries = computed<BlockEntry[]>(() =>
   entries.value.filter(entry => {
     if (blockStore.isLocalHidden(entry.id)) return false
-    // config-drawer blocks never render inline in chat: they live in the
-    // top-right trigger + drawer (see drawerCandidates / activeDrawerBlock).
-    if (entry.block && entry.block.type === 'config-drawer') return false
+    // config-drawer blocks render inline as a config card (ConfigDrawerBlock);
+    // the card's open action raises an explicit drawer request below, while
+    // the top-right trigger keeps rendering the active block.
     return true
   }),
 )
@@ -269,7 +273,8 @@ watch(
 )
 
 const drawerAnchorReady = ref(false)
-const activeDrawerId = computed(() => activeDrawerIdForScope(drawerScope()))
+/** Explicit card request wins over the newest-candidate fallback. */
+const activeDrawerId = computed(() => requestedDrawerIdForScope(drawerScope()) || activeDrawerIdForScope(drawerScope()))
 /** Only the instance that owns the active block resolves it to an envelope. */
 const activeDrawerBlock = computed<BlockEnvelope | null>(() => {
   const id = activeDrawerId.value
@@ -281,6 +286,16 @@ const activeDrawerRt = computed<BlockRuntime | undefined>(() => {
   const block = activeDrawerBlock.value
   return block ? runtimes[block.id] : undefined
 })
+/** Reactive nonce handed to ConfigDrawer; >0 asks it to open (again). */
+const activeDrawerOpenRequest = computed(() => {
+  const block = activeDrawerBlock.value
+  return block ? openDrawerRequest(drawerScope(), block.id) : 0
+})
+
+function onDrawerClosed(): void {
+  const block = activeDrawerBlock.value
+  clearOpenDrawerRequest(drawerScope(), block ? block.id : undefined)
+}
 
 function onDrawerSubmit(payload: BlockSubmit): void {
   const block = activeDrawerBlock.value
@@ -390,6 +405,16 @@ function registerDefaults(): void {
     if (typeof props.onDismiss === 'function') {
       try { props.onDismiss(ctx.block) } catch { /* user hook must not break dismiss */ }
     }
+    return true
+  })
+
+  // Inline config card → open its own drawer. Only config-drawer blocks are
+  // handled here; every other block's open_panel keeps its previous behaviour.
+  register('open_panel', (ctx: BlockActionContext): boolean => {
+    if (!ctx.block || ctx.block.type !== 'config-drawer') return false
+    const blockId = typeof ctx.block.id === 'string' ? ctx.block.id.trim() : ''
+    if (!blockId) return false
+    requestOpenDrawer(drawerScope(), blockId)
     return true
   })
 }
@@ -549,7 +574,9 @@ onBeforeUnmount(() => {
       :block="activeDrawerBlock"
       :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
       :submit-error="(activeDrawerRt && activeDrawerRt.submitError) || ''"
+      :open-request="activeDrawerOpenRequest"
       @submit="onDrawerSubmit"
+      @close="onDrawerClosed"
     />
   </Teleport>
 </template>

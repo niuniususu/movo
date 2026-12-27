@@ -177,6 +177,18 @@ const artifactPaths = computed(() => {
     @prompt="text => emit('interaction-continuation', text)"
     @open-artifact="p => emit('artifact-doc-open', p.artifactId)"
   />
+  <AssistantMarkdown
+    v-if="answer.text"
+    class="assistant-content"
+    :content="answer.text"
+    :streaming="live"
+    :artifact-paths="artifactPaths"
+    :file-references="Boolean(codeSession)"
+    @download-artifact="emit('download-artifact-path', $event)"
+    @open-file="emit('open-file', $event)"
+    @image-preview="emit('image-preview', $event)"
+    @open-citation="emit('open-citation', $event)"
+  />
   <div v-if="artifactCards.length" class="movo-artifact-cards" data-movo-artifact-cards>
     <ArtifactCard
       v-for="card in artifactCards"
@@ -192,18 +204,6 @@ const artifactPaths = computed(() => {
       @open="id => emit('artifact-doc-open', id)"
     />
   </div>
-  <AssistantMarkdown
-    v-if="answer.text"
-    class="assistant-content"
-    :content="answer.text"
-    :streaming="live"
-    :artifact-paths="artifactPaths"
-    :file-references="Boolean(codeSession)"
-    @download-artifact="emit('download-artifact-path', $event)"
-    @open-file="emit('open-file', $event)"
-    @image-preview="emit('image-preview', $event)"
-    @open-citation="emit('open-citation', $event)"
-  />
   <div v-if="inlineForms.length" class="movo-inline-forms" data-movo-inline-forms>
     <InteractionInlineCard
       v-for="form in inlineForms"

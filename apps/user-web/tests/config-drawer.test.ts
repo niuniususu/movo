@@ -7,7 +7,11 @@ import test from 'node:test'
 import {
   activeDrawerIdForScope,
   clearDrawerCandidates,
+  clearOpenDrawerRequest,
+  openDrawerRequest,
   publishDrawerCandidate,
+  requestOpenDrawer,
+  requestedDrawerIdForScope,
   withdrawDrawerCandidate,
 } from '../src/blocks/drawerRegistry'
 
@@ -88,3 +92,78 @@ test('ignores malformed candidates instead of throwing', () => {
   publishDrawerCandidate({ blockId: 'ok', sessionId: 's1', updatedAt: 10, seq: 1 })
   assert.equal(activeDrawerIdForScope('s1'), 'ok')
 })
+
+test('explicit open request records the block and bumps a nonce on every click', () => {
+  clearDrawerCandidates()
+  assert.equal(requestedDrawerIdForScope('s1'), '')
+  assert.equal(openDrawerRequest('s1', 'b-a'), 0)
+  requestOpenDrawer('s1', 'b-a')
+  const first = openDrawerRequest('s1', 'b-a')
+  assert.ok(first > 0)
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  requestOpenDrawer('s1', 'b-a')
+  const second = openDrawerRequest('s1', 'b-a')
+  assert.ok(second > first)
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  assert.equal(openDrawerRequest('s1', 'b-other'), 0)
+  // Other scopes are untouched by the request.
+  assert.equal(requestedDrawerIdForScope('s2'), '')
+  assert.equal(openDrawerRequest('s2', 'b-a'), 0)
+})
+
+test('open requests are isolated per scope and the latest requested block wins', () => {
+  clearDrawerCandidates()
+  requestOpenDrawer('s1', 'b-a')
+  requestOpenDrawer('s2', 'b-b')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  assert.equal(requestedDrawerIdForScope('s2'), 'b-b')
+  requestOpenDrawer('s1', 'b-c')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-c')
+  assert.equal(openDrawerRequest('s1', 'b-a'), 0)
+  assert.ok(openDrawerRequest('s1', 'b-c') > 0)
+  // Missing / empty block ids are ignored.
+  requestOpenDrawer('s1', '')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-c')
+})
+
+test('clearOpenDrawerRequest clears only the matching scope/block', () => {
+  clearDrawerCandidates()
+  requestOpenDrawer('s1', 'b-a')
+  clearOpenDrawerRequest('s1', 'b-other')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  clearOpenDrawerRequest('s2', 'b-a')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  clearOpenDrawerRequest('s1', 'b-a')
+  assert.equal(requestedDrawerIdForScope('s1'), '')
+  assert.equal(openDrawerRequest('s1', 'b-a'), 0)
+  // Clearing again is a no-op; clearing without a blockId drops the scope request.
+  clearOpenDrawerRequest('s1', 'b-a')
+  requestOpenDrawer('s1', 'b-a')
+  clearOpenDrawerRequest('s1')
+  assert.equal(requestedDrawerIdForScope('s1'), '')
+})
+
+test('withdraw clears the open request only when it pointed at the withdrawn block', () => {
+  clearDrawerCandidates()
+  publishDrawerCandidate({ blockId: 'b-a', sessionId: 's1', updatedAt: 100, seq: 1 })
+  publishDrawerCandidate({ blockId: 'b-b', sessionId: 's1', updatedAt: 200, seq: 2 })
+  requestOpenDrawer('s1', 'b-a')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  withdrawDrawerCandidate('s1', 'b-b')
+  assert.equal(requestedDrawerIdForScope('s1'), 'b-a')
+  assert.ok(openDrawerRequest('s1', 'b-a') > 0)
+  withdrawDrawerCandidate('s1', 'b-a')
+  assert.equal(requestedDrawerIdForScope('s1'), '')
+  assert.equal(openDrawerRequest('s1', 'b-a'), 0)
+  assert.equal(activeDrawerIdForScope('s1'), '')
+})
+
+test('clearDrawerCandidates drops pending open requests too', () => {
+  clearDrawerCandidates()
+  requestOpenDrawer('s1', 'b-a')
+  assert.ok(openDrawerRequest('s1', 'b-a') > 0)
+  clearDrawerCandidates()
+  assert.equal(requestedDrawerIdForScope('s1'), '')
+  assert.equal(openDrawerRequest('s1', 'b-a'), 0)
+})
+

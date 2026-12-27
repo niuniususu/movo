@@ -417,9 +417,9 @@ class InternalCapabilityCatalog:
                 capability_ref="roadbook.generate@v1", tool_name="roadbook_generate", domain="artifact",
                 display_name="生成可编辑路书",
                 description=(
-                    "Render an editable HTML travel roadbook (Xiaohongshu-style templates: 手账拼贴 rb-journal / 路线图攻略 rb-route / 胶片杂志 rb-film) from the user-confirmed roadbook config-drawer and a structured plan that you write. "
-                    "Call ONLY after the [块提交] message for the roadbook config-drawer arrived. Pass drawerBlockId and plan {days:[{day,date,city,theme,items:[{time,title,detail,kind}],tip}], navigation:[{from,to,mode,duration,distance,tip}], route:[{name,days,note}], practical:{weather,packing,booking,tips,budgetNote,budget}, sources:[{title,url}]}. "
-                    "The template is chosen in the drawer; the tool builds a route-map SVG illustration, navigation section, day-by-day cards, budget/practical info and persists the result as an editable HTML artifact card. Use real information only; when unsure write '以官方为准'. "
+                    "Render an editable HTML travel roadbook (Xiaohongshu-style templates: 手账拼贴 rb-journal / 路线图攻略 rb-route / 胶片杂志 rb-film) from the user-confirmed roadbook config-drawer and the user-CONFIRMED itinerary-plan block. "
+                    "Call ONLY after the user confirmed the itinerary: first render an itinerary-plan block (type=itinerary-plan, pending, payload.plan = the structured plan) with ui_block and wait for its [块提交] with actionKey=confirm. Then pass drawerBlockId and planBlockId (the confirmed itinerary-plan block id). The tool reads the plan from that block; IT REFUSES (plan_not_confirmed) when the newest itinerary-plan is not confirmed or when the user only submitted revision feedback. Never generate a roadbook before the plan is confirmed. "
+                    "The template is chosen in the drawer; the tool builds a route-map SVG illustration (real OSRM geometry when available), navigation section, day-by-day cards, budget/practical info and persists the result as an editable HTML artifact card. Use real information only; when unsure write '以官方为准'. "
                     "After success reply with 2-3 highlights, mention the template, and tell the user they can click the roadbook card to edit text, add comments, view versions or export. Never paste the HTML."
                 ),
                 input_schema=roadbook_generate_input_schema(),

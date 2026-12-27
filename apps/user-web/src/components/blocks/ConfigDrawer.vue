@@ -21,10 +21,13 @@ const props = withDefaults(defineProps<{
   block: BlockEnvelope
   submitting?: boolean
   submitError?: string
-}>(), { submitting: false, submitError: '' })
+  /** Monotonic nonce from drawerRegistry: >0 means "open now" (from an inline card). */
+  openRequest?: number
+}>(), { submitting: false, submitError: '', openRequest: 0 })
 
 const emit = defineEmits<{
   (e: 'submit', payload: BlockSubmit): void
+  (e: 'close'): void
 }>()
 
 type AnyRecord = Record<string, any>
@@ -438,6 +441,7 @@ function closeDrawer(): void {
   if (!open.value) return
   open.value = false
   unlockBodyScroll()
+  emit('close')
   void nextTick(() => {
     const el = triggerRef.value
     if (el && typeof el.focus === 'function') el.focus()
@@ -457,15 +461,25 @@ function onPreviewError(id: string): void {
   previewFailed.add(id)
 }
 
+// A card click bumps `openRequest`; a drawer that is already mounted for the
+// same block opens again even if it was closed in between (new nonce each click).
+watch(
+  () => props.openRequest,
+  (v) => { if (v > 0) openDrawer() },
+)
+
 onMounted(() => {
-  if (typeof document === 'undefined') return
-  anchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
-  if (!anchorReady.value) {
-    void nextTick(() => {
-      anchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
-    })
+  if (typeof document !== 'undefined') {
+    anchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
+    if (!anchorReady.value) {
+      void nextTick(() => {
+        anchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
+      })
+    }
+    document.addEventListener('keydown', onDocumentKeydown)
   }
-  document.addEventListener('keydown', onDocumentKeydown)
+  // Freshly mounted because a card asked for this block: honour the request now.
+  if (props.openRequest > 0) openDrawer()
 })
 
 onBeforeUnmount(() => {

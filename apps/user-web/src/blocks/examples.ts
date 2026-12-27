@@ -356,6 +356,120 @@ const INTERACTION_BASES: Record<string, ExampleBase> = {
       ],
     },
   },
+  'itinerary-plan': {
+    meta: { title: '云南 5 天 4 晚行程规划', subtitle: '昆明 · 大理 · 丽江｜先确认行程，再生成完整路书', icon: '🗺️', tone: 'info' },
+    payload: {
+      title: '云南 5 天 4 晚慢游行程',
+      subtitle: '昆明进、丽江出，节奏舒缓，适合第一次去云南的情侣或朋友同行',
+      templateName: '路线图攻略',
+      templateId: 'tpl-route-map',
+      trip: {
+        destination: '云南 · 昆明 / 大理 / 丽江',
+        dateRange: '2027-03-18 至 2027-03-22',
+        days: 5,
+        travelers: '2 人',
+        budget: '人均 ¥4,500（不含往返大交通）',
+        pace: '轻松慢游',
+        transport: '高铁 + 包车',
+        interests: ['洱海骑行', '古城人文', '雪山风光', '滇味美食'],
+      },
+      plan: {
+        days: [
+          {
+            day: 1, date: '2027-03-18', city: '昆明', theme: '抵达春城 · 翠湖漫步',
+            items: [
+              { time: '10:30', kind: 'traffic', title: '抵达昆明长水机场', detail: '乘地铁 6 号线转 3 号线到市区，约 50 分钟；行李多可打车。' },
+              { time: '12:30', kind: 'food', title: '午餐：文林街过桥米线', detail: '老字号「建新园」，人均约 ¥35。' },
+              { time: '14:30', kind: 'spot', title: '翠湖公园与云南大学老校区', detail: '免费漫步，3 月可见红嘴鸥，校园里的老建筑很适合拍照。' },
+              { time: '18:30', kind: 'food', title: '晚餐：南强街巷小吃', detail: '烤乳扇、豆花米线、官渡粑粑，边逛边吃。' },
+              { time: '21:00', kind: 'stay', title: '入住翠湖旁酒店', detail: '步行可达夜市，第二天去昆明站约 20 分钟。' },
+            ],
+            tip: '第一天以适应海拔为主，别排太满；地铁末班车约 23:00。',
+          },
+          {
+            day: 2, date: '2027-03-19', city: '昆明 → 大理', theme: '高铁去大理 · 古城慢逛',
+            items: [
+              { time: '08:30', kind: 'traffic', title: '昆明站 → 大理站', detail: '高铁约 2 小时 05 分，建议提前 3 天购票并选靠窗座位。' },
+              { time: '11:30', kind: 'spot', title: '大理古城', detail: '复兴路 → 人民路，慢慢逛小店与扎染铺。' },
+              { time: '12:30', kind: 'food', title: '午餐：再回首凉鸡米线', detail: '古城内老店，凉鸡米线配卤鸡皮很受欢迎。' },
+              { time: '15:00', kind: 'spot', title: '崇圣寺三塔倒影公园', detail: '在倒影公园拍三塔全景，下午光线更柔和。' },
+              { time: '18:00', kind: 'stay', title: '入住洱海西岸才村客栈', detail: '临海房看洱海日落，晚上安静。' },
+            ],
+            tip: '古城到才村打车约 15 分钟，晚高峰请提前出发。',
+          },
+          {
+            day: 3, date: '2027-03-20', city: '大理 · 环洱海', theme: '洱海西线一日 · 喜洲与海舌',
+            items: [
+              { time: '08:30', kind: 'traffic', title: '才村租电动车 / 包车出发', detail: '环洱海西线约 40 公里，包车约 ¥350 / 天。' },
+              { time: '09:30', kind: 'spot', title: '喜洲古镇', detail: '严家大院、转角楼与稻田，体验白族扎染。' },
+              { time: '12:00', kind: 'food', title: '午餐：喜洲粑粑 + 白族酸辣鱼', detail: '甜咸两种粑粑各来一个，酸辣鱼两人份足够。' },
+              { time: '14:00', kind: 'spot', title: '海舌生态公园', detail: '洱海边的湿地步道，尽头是伸入湖中的半岛。' },
+              { time: '20:00', kind: 'show', title: '大理古城夜游', detail: '人民路街头艺人表演与灯光夜市，感受古城的夜生活。' },
+              { time: '21:30', kind: 'stay', title: '返回才村客栈', detail: '夜路较暗，骑行请开灯并慢行。' },
+            ],
+            tip: '环洱海紫外线强，务必防晒；电动车注意电量与还车时间。',
+          },
+          {
+            day: 4, date: '2027-03-21', city: '大理 → 丽江', theme: '高铁去丽江 · 古城与演出',
+            items: [
+              { time: '08:00', kind: 'traffic', title: '大理站 → 丽江站', detail: '高铁约 1 小时 22 分，到站后打车约 20 分钟到古城口。' },
+              { time: '10:30', kind: 'stay', title: '入住大研古城客栈', detail: '先放行李、稍作休息，客栈可帮忙接驳行李。' },
+              { time: '12:00', kind: 'food', title: '午餐：纳西烤鱼与鸡豆凉粉', detail: '古城内「88 号小吃店」，人气高建议错峰。' },
+              { time: '14:00', kind: 'spot', title: '黑龙潭公园', detail: '晴天可拍玉龙雪山倒影，门票已含古城维护费。' },
+              { time: '16:30', kind: 'spot', title: '束河古镇', detail: '比大研安静，适合喝茶发呆。' },
+              { time: '19:30', kind: 'show', title: '《丽水金沙》民族歌舞演出', detail: '约 70 分钟，建议提前一天订票。' },
+            ],
+            tip: '大研古城内不能开车，行李可请客栈帮忙接驳。',
+          },
+          {
+            day: 5, date: '2027-03-22', city: '丽江 · 玉龙雪山', theme: '雪山与蓝月谷 · 返程',
+            items: [
+              { time: '07:30', kind: 'traffic', title: '包车前往玉龙雪山景区', detail: '车程约 40 分钟，提前一天和司机约好出发时间。' },
+              { time: '08:30', kind: 'spot', title: '玉龙雪山冰川公园大索道', detail: '上到 4506 米观景台，大索道票需提前实名预约。' },
+              { time: '11:30', kind: 'spot', title: '蓝月谷', detail: '雪山融水形成的蓝色湖泊，沿栈道慢慢走。' },
+              { time: '12:30', kind: 'food', title: '午餐：景区内简餐', detail: '选择不多，可自带干粮和热水。' },
+              { time: '15:30', kind: 'tip', title: '伴手礼采购', detail: '嘉华鲜花饼、东巴纸笔记本，古城内多家门店可打包。' },
+              { time: '17:00', kind: 'traffic', title: '返回丽江三义机场 / 丽江站', detail: '结束 5 天 4 晚行程，建议预留 2 小时到机场。' },
+            ],
+            tip: '大索道票需提前实名预约；海拔高，备好氧气瓶与巧克力，避免剧烈运动。',
+          },
+        ],
+        route: [
+          { name: '昆明', days: '第 1 天', note: '抵达 · 翠湖 · 滇池' },
+          { name: '大理', days: '第 2-3 天', note: '洱海 · 喜洲 · 古城' },
+          { name: '丽江', days: '第 4-5 天', note: '玉龙雪山 · 大研古城' },
+        ],
+        navigation: [
+          { from: '昆明站', to: '大理站', mode: '高铁', duration: '2 小时 05 分', distance: '328 km', tip: '建议提前 3 天购票，选靠窗座位看沿途风景。' },
+          { from: '大理古城', to: '喜洲古镇', mode: '自驾 / 包车', duration: '35 分钟', distance: '21 km', tip: '环洱海西线早出发，避开正午人流。' },
+          { from: '大理站', to: '丽江站', mode: '高铁', duration: '1 小时 22 分', distance: '159 km', tip: '到丽江后打车约 20 分钟到古城口。' },
+        ],
+        practical: {
+          weather: '3 月云南早晚温差大：昆明 12–23°C，丽江 5–18°C，建议叠穿并带防晒。',
+          packing: ['薄羽绒或冲锋衣', 'SPF50 防晒霜与墨镜', '舒适步行鞋', '保湿护肤品', '身份证与常用药'],
+          booking: ['玉龙雪山大索道需提前 1–3 天预约', '昆明→大理、大理→丽江高铁票', '洱海边的热门民宿至少提前 2 周'],
+          tips: ['初到高原第一天不要剧烈运动，多喝水', '古城内石板路多，拉杆箱不如背包方便', '景区餐厅偏贵，可到古城外围本地人餐馆'],
+          budgetNote: '不含往返云南的大交通；住宿按中档民宿双人间估算。',
+          budget: [
+            { item: '往返机票（示例）', amount: '¥1,800 / 人', note: '提前 3 周预订更划算' },
+            { item: '住宿 4 晚', amount: '¥1,600 / 间', note: '大理 2 晚 + 丽江 2 晚，中档民宿' },
+            { item: '城际交通', amount: '¥420 / 人', note: '昆明→大理→丽江高铁 + 市内打车' },
+            { item: '门票与体验', amount: '¥560 / 人', note: '玉龙雪山套票、洱海骑行租车等' },
+          ],
+        },
+        sources: [
+          { title: '云南省文化和旅游厅 · 春季出行提示', url: 'https://example.com/yunnan/spring-tips' },
+          { title: '12306 中国铁路 · 昆明—大理—丽江时刻', url: 'https://example.com/rail/yunnan' },
+          { title: '玉龙雪山景区预约须知（离线摘录，无链接）' },
+        ],
+      },
+      confirmLabel: '确认行程，生成路书',
+      reviseLabel: '按意见修改行程',
+      feedbackPlaceholder: '哪里需要调整？比如「第 3 天想多留半天在洱海」…',
+      followUpPrompt: '我已确认行程规划，请按此计划生成路书。',
+      revisePrompt: '我提交了行程规划的修改意见，请按意见调整后重新给出行程规划。',
+    },
+  },
 }
 
 // ============================================================================
@@ -660,6 +774,7 @@ const ARTIFACT_BASES: Record<string, ExampleBase> = {
       fromVersion: 2,
       note: '请补充小程序渠道的同比数据，并把门店口径与财务月报对齐。',
       status: 'pending',
+      commentCount: 3,
     },
   },
   'export-menu': {
@@ -985,6 +1100,48 @@ function adaptConfigDrawer(state: string, draft: ExampleDraft): void {
     draft.meta.tone = 'positive'
   } else if (state === 'failed') {
     draft.meta.subtitle = '生成失败 · 请稍后重试'
+    draft.meta.tone = 'critical'
+  }
+}
+
+/** itinerary-plan 的额外变体：buildBlockExample('itinerary-plan', 'revise' | 'submitted-revise')。 */
+function isItineraryReviseVariant(type: string, state?: string): boolean {
+  return type === 'itinerary-plan' && (state === 'revise' || state === 'submitted-revise')
+}
+
+function adaptItineraryPlan(state: string, draft: ExampleDraft, variant = ''): void {
+  const p = draft.payload
+  if (variant === 'revise') {
+    // 已提交修改意见：state 仍是 submitted，response.actionKey = 'revise'，并展示 Agent 调整后的 revisionNote。
+    p.revisionNote = '第 3 天改为环洱海慢游，少安排一个购物点，并补充一家适合带孩子吃的餐厅。'
+    draft.response = {
+      actionKey: 'revise',
+      values: { feedback: '第 3 天想多留半天在洱海，少安排购物点，再加一家适合带孩子吃的餐厅。' },
+      submittedAt: STAMP,
+    }
+    draft.meta.subtitle = '已提交修改意见 · Agent 正在调整行程'
+    draft.meta.tone = 'info'
+    return
+  }
+  if (state === 'pending') return
+  if (state === 'expired' || state === 'cancelled') {
+    draft.meta.subtitle = state === 'expired' ? '已过期 · 请让 Agent 重新生成行程规划' : '已取消 · 行程规划未提交'
+    draft.meta.tone = state === 'expired' ? 'warning' : 'neutral'
+    return
+  }
+  // submitted / running / done / failed 都是确认后的状态：保留 confirm 回执，显示路书生成进度。
+  draft.response = { actionKey: 'confirm', values: { decision: 'confirm' }, submittedAt: STAMP }
+  if (state === 'submitted') {
+    draft.meta.subtitle = '已确认行程 · 正在生成路书'
+    draft.meta.tone = 'positive'
+  } else if (state === 'running') {
+    draft.meta.subtitle = 'Agent 正在生成路书…'
+    draft.meta.tone = 'info'
+  } else if (state === 'done') {
+    draft.meta.subtitle = '路书已生成 · 已完成'
+    draft.meta.tone = 'positive'
+  } else if (state === 'failed') {
+    draft.meta.subtitle = '路书生成失败 · 请稍后重试'
     draft.meta.tone = 'critical'
   }
 }
@@ -1338,19 +1495,34 @@ function adaptArtifact(type: string, state: string, draft: ExampleDraft): void {
   }
   if (type === 'revision-request') {
     if (state === 'pending') return
+    const revisionSteps = (stage: number, failed = false) => [
+      { key: 'read', label: '读取批注', status: 'done' },
+      { key: 'rewrite', label: '按批注重写 HTML', status: failed ? 'failed' : stage === 1 ? 'running' : 'done' },
+      { key: 'verify', label: '校验版式与链接', status: stage > 2 ? 'done' : 'pending' },
+      { key: 'publish', label: '发布新版本', status: stage > 3 ? 'done' : 'pending' },
+    ]
     if (state === 'running') {
       p.status = 'running'
+      p.percent = 62
+      p.stage = '正在按批注重写 HTML…'
+      p.steps = revisionSteps(1)
       p.summary = '正在根据修订意见重新生成文档…'
       draft.meta.subtitle = 'v2 → 正在生成 v3'
       draft.meta.tone = 'info'
     } else if (state === 'done') {
       p.status = 'done'
+      p.percent = 100
+      p.stage = '已生成 v3，可打开新版本查看'
+      p.steps = revisionSteps(4)
       p.resultVersion = 3
       p.summary = '已生成 v3：补充小程序同比数据并统一门店口径，共修改 4 处。'
       draft.meta.subtitle = 'v2 → v3 · 修订完成'
       draft.meta.tone = 'positive'
     } else if (state === 'failed') {
       p.status = 'failed'
+      p.percent = 58
+      p.stage = '重写 HTML 失败：模板渲染超时'
+      p.steps = revisionSteps(1, true)
       p.summary = '修订失败：文档模板渲染超时，请稍后重试。'
       draft.meta.subtitle = 'v2 → 修订失败'
       draft.meta.tone = 'critical'
@@ -1588,9 +1760,13 @@ function adaptSystem(type: string, state: string, draft: ExampleDraft): void {
   }
 }
 
-function adaptDraft(type: string, state: string, draft: ExampleDraft): void {
+function adaptDraft(type: string, state: string, draft: ExampleDraft, variant = ''): void {
   if (type === 'config-drawer') {
     adaptConfigDrawer(state, draft)
+    return
+  }
+  if (type === 'itinerary-plan') {
+    adaptItineraryPlan(state, draft, variant)
     return
   }
   if (INTERACTION_TYPES.has(type)) {
@@ -1662,6 +1838,8 @@ function adaptDraft(type: string, state: string, draft: ExampleDraft): void {
 /**
  * 生成某个标准块的完整示例信封（深拷贝，可安全编辑）。
  * - `state` 缺省用该类型 `spec.states[0]`；不在 `spec.states` 内时同样回退到默认状态。
+ * - `itinerary-plan` 额外支持伪状态 `'revise'` / `'submitted-revise'`：返回 state='submitted'、
+ *   response.actionKey='revise'（已提交修改意见）的示例；其余类型仍严格按 spec.states 回退。
  * - 未知 type 直接抛错（调用方应先查 `specOf` / `BLOCK_SPECS`）。
  */
 export function buildBlockExample(type: string, state?: string): BlockEnvelope {
@@ -1670,13 +1848,16 @@ export function buildBlockExample(type: string, state?: string): BlockEnvelope {
   const base = BASES[type]
   if (!base) throw new Error(`[blocks/examples] 缺少示例：${type}`)
   const allowed = spec.states as string[]
-  const resolvedState = typeof state === 'string' && allowed.includes(state) ? state : allowed[0] || 'pending'
+  const reviseVariant = isItineraryReviseVariant(type, state) ? 'revise' : ''
+  const resolvedState = reviseVariant
+    ? 'submitted'
+    : typeof state === 'string' && allowed.includes(state) ? state : allowed[0] || 'pending'
   const draft: ExampleDraft = {
     meta: clone(base.meta),
     payload: clone(base.payload),
     ...(base.actions ? { actions: clone(base.actions) } : {}),
   }
-  adaptDraft(type, resolvedState, draft)
+  adaptDraft(type, resolvedState, draft, reviseVariant)
   const envelope: BlockEnvelope = {
     v: 1,
     id: `blk_demo_${type.replace(/[^a-z0-9]+/gi, '_')}`,

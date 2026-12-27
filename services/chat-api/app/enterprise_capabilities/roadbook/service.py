@@ -411,7 +411,7 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
             "success": False, "ok": False, "code": "config_drawer_not_submitted",
             "blockId": str(drawer_doc.get("id") or ""),
             "message": "用户尚未在路书配置抽屉中确认并提交，不能生成路书。",
-            "next": "请让用户点击页面右上角的「路书配置」按钮，在抽屉里完成模板与行程需求后点「确认并生成路书」；收到 [块提交] 后再调用。",
+            "next": "请让用户点击对话里的「路书配置」卡片（或页面右上角入口），在抽屉里完成模板与行程需求后点「确认并生成路书」；收到 [块提交] 后先渲染 itinerary-plan 行程规划卡并等用户确认，再调用 roadbook_generate。",
         }
     values = response["values"] if isinstance(response["values"], dict) else {}
     fields = _fields_from_response(values)
@@ -422,8 +422,43 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
             "next": "请让用户在配置抽屉里补全目的地 / 出发日期 / 天数后重新提交（可新建一个配置抽屉块）。",
         }
 
-    plan = args.get("plan") if isinstance(args.get("plan"), dict) else {}
-    template_raw = _text(args.get("templateId"), 60) or _text(values.get("templateId"), 60)
+    # Confirmed-plan gate: the itinerary must be rendered as a standard
+    # `itinerary-plan` block and explicitly confirmed by the user before any
+    # roadbook HTML is produced. The plan data always comes from that block.
+    plan_block_id = _text(args.get("planBlockId"), 64)
+    plan_doc: dict[str, Any] | None = None
+    if plan_block_id:
+        plan_doc = await _read_owned_block(plan_block_id, context)
+        if plan_doc is None:
+            return {"success": False, "ok": False, "code": "plan_block_not_found",
+                    "message": f"未找到行程规划卡 {plan_block_id}，请先渲染 itinerary-plan 并等待用户确认。"}
+    else:
+        plan_doc = await _latest_block_of_type(context, ("itinerary-plan",))
+    if plan_doc is None:
+        return {"success": False, "ok": False, "code": "plan_not_confirmed",
+                "message": "尚未生成行程规划，用户还没有确认行程，不能直接生成路书。",
+                "next": "请先用 ui_block 渲染 itinerary-plan（行程规划卡，state=pending），等用户点「确认行程，生成路书」收到 [块提交] 后再调用 roadbook_generate。"}
+    plan_response = plan_doc.get("response")
+    plan_action = str(plan_response.get("actionKey") or "") if isinstance(plan_response, dict) else ""
+    plan_values = plan_response.get("values") if isinstance(plan_response, dict) and isinstance(plan_response.get("values"), dict) else {}
+    if not isinstance(plan_response, dict):
+        return {"success": False, "ok": False, "code": "plan_not_confirmed", "blockId": str(plan_doc.get("id") or ""),
+                "message": "行程规划尚未经用户确认，不能直接生成路书。",
+                "next": "请等待用户在行程规划卡上点「确认行程，生成路书」；不要先调用 roadbook_generate。"}
+    if plan_action != "confirm" and str(plan_values.get("decision") or "") != "confirm":
+        return {"success": False, "ok": False, "code": "plan_not_confirmed", "blockId": str(plan_doc.get("id") or ""),
+                "actionKey": plan_action, "message": "用户没有确认当前行程规划，不能生成路书。",
+                "next": "用户提交了修改意见或取消了行程：请按意见调整行程并重新渲染新的 itinerary-plan 块（新 id、state=pending）后再次等待确认；不要调用 roadbook_generate。"}
+    plan_payload = plan_doc.get("payload") if isinstance(plan_doc.get("payload"), dict) else {}
+    plan = plan_payload.get("plan") if isinstance(plan_payload.get("plan"), dict) else {}
+    if not isinstance(plan.get("days"), list) or not plan.get("days"):
+        return {"success": False, "ok": False, "code": "plan_empty", "blockId": str(plan_doc.get("id") or ""),
+                "message": "已确认的行程规划缺少每日行程数据，无法生成路书。",
+                "next": "请重新渲染 itinerary-plan，payload.plan.days 至少包含一天完整安排，再让用户确认。"}
+    plan_meta = plan_payload.get("trip") if isinstance(plan_payload.get("trip"), dict) else {}
+    plan_block_id = str(plan_doc.get("id") or "")
+    template_raw = (_text(args.get("templateId"), 60) or _text(values.get("templateId"), 60)
+                    or _text(plan_payload.get("templateId"), 60) or _text(plan_meta.get("templateId"), 60))
     lookup = _template_lookup()
     template = lookup.get(template_raw.lower()) if template_raw else None
     if template is None and template_raw:
@@ -443,7 +478,8 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
 
     days = fields.get("days") or (len(plan.get("days")) if isinstance(plan.get("days"), list) else 0) or 3
     title = (_text(args.get("title"), 120) or _text(plan.get("title"), 120)
-             or fields.get("title") or f"{fields.get('destination') or '我的旅行'} {days} 天路书")
+             or _text(plan_payload.get("title"), 120) or fields.get("title")
+             or f"{fields.get('destination') or '我的旅行'} {days} 天路书")
     data = _normalize_plan(plan, fields, title)
     data["templateName"] = str(template.get("name") or "")
     data["templateId"] = str(template.get("id") or "")
@@ -513,7 +549,7 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
     return {
         "success": True, "ok": True, "title": title, "chars": len(html_text),
         "templateId": template.get("id"), "templateName": template.get("name"),
-        "days": data["days"], "route": route_names, "templateNote": template_note,
+        "planBlockId": plan_block_id, "days": data["days"], "route": route_names, "templateNote": template_note,
         "summary": summary,
         "geo": ({"status": "ok", "source": geo.get("attribution") or "", "legs": geo.get("legs") or [], "total": geo.get("total") or {}}
                 if geo_ok else {"status": "unavailable", "reason": str((geo or {}).get("reason") or "")}),
@@ -532,70 +568,14 @@ def roadbook_generate_input_schema() -> dict[str, Any]:
                 "type": "string",
                 "description": "Block id of the submitted roadbook config-drawer (for example roadbook_config_drawer_ab12). Omit to let the tool find the newest submitted config-drawer in this conversation.",
             },
-            "templateId": {"type": "string", "description": "Optional template id override (rb-journal / rb-route / rb-film). Normally omit: read from the submitted drawer."},
-            "title": {"type": "string", "maxLength": 120, "description": "Optional roadbook title; default is '<destination> <days> 天路书'."},
+            "planBlockId": {
+                "type": "string",
+                "description": "Block id of the CONFIRMED itinerary-plan block you rendered with ui_block (for example roadbook_plan_ab12) and the user confirmed by clicking its confirm button. The tool reads payload.plan from that block. Omit to let the tool find the newest itinerary-plan block in this conversation; it must be state=submitted with actionKey=confirm, otherwise the tool refuses (plan_not_confirmed) and you must first render/re-render an itinerary-plan card and wait for confirmation.",
+            },
+            "templateId": {"type": "string", "description": "Optional template id override (rb-journal / rb-route / rb-film). Normally omit: read from the submitted drawer / itinerary-plan block."},
+            "title": {"type": "string", "maxLength": 120, "description": "Optional roadbook title; default is the confirmed plan title or '<destination> <days> 天路书'."},
             "summary": {"type": "string", "maxLength": 160, "description": "Optional version summary."},
             "mediaLimit": {"type": "integer", "minimum": 0, "maximum": 12, "description": "How many itinerary items get an illustration (default 6; 0 disables). Images are filled asynchronously after the roadbook is shown; the image areas show a loading placeholder first."},
-            "plan": {
-                "type": "object",
-                "description": "Structured itinerary written by you from the user's confirmed fields, uploaded document and (optional) search results. The tool renders it into the chosen HTML template. Use real information only; do not invent ticket prices, opening hours or train times (write '以官方为准' when unsure).",
-                "properties": {
-                    "title": {"type": "string"},
-                    "days": {
-                        "type": "array", "maxItems": 30,
-                        "description": "One entry per day, in order. 3–6 items per day is ideal.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "day": {"type": "integer"},
-                                "date": {"type": "string"},
-                                "city": {"type": "string"},
-                                "theme": {"type": "string", "description": "Short day theme, e.g. 昆明老街与滇味"},
-                                "items": {
-                                    "type": "array", "maxItems": 12,
-                                    "items": {
-                                        "type": "object",
-                                        "properties": {
-                                            "time": {"type": "string", "description": "e.g. 09:30 / 上午 / 下午"},
-                                            "title": {"type": "string"},
-                                            "detail": {"type": "string"},
-                                            "kind": {"type": "string", "enum": ["traffic", "spot", "food", "stay", "show", "tip", "other"], "description": "Item kind. spot=景点, food=美食, stay=酒店/住宿, show=演出/表演 — these four may receive an automatically filled illustration; traffic/tip/other stay text-only (other may still get an image if it is a concrete place)."},
-                                            "imageQuery": {"type": "string", "maxLength": 80, "description": "Optional short image-search query for this item, e.g. \"丽江古城 四方街夜景\" or \"大理酸辣鱼\". Defaults to title + city."},
-                                        },
-                                        "required": ["title"], "additionalProperties": True,
-                                    },
-                                },
-                                "tip": {"type": "string"},
-                            },
-                            "required": ["city", "theme", "items"], "additionalProperties": True,
-                        },
-                    },
-                    "route": {
-                        "type": "array", "maxItems": 8,
-                        "description": "Ordered route stops shown on the SVG route map. Omit to derive from each day's city.",
-                        "items": {"type": "object", "properties": {"name": {"type": "string"}, "days": {"type": "string", "description": "e.g. D1-D2"}, "note": {"type": "string"}}, "required": ["name"], "additionalProperties": True},
-                    },
-                    "navigation": {
-                        "type": "array", "maxItems": 12,
-                        "description": "Travel legs between stops with mode / duration / distance / tip. Use '以实时导航为准' when unsure.",
-                        "items": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "mode": {"type": "string"}, "duration": {"type": "string"}, "distance": {"type": "string"}, "tip": {"type": "string"}}, "required": ["from", "to"], "additionalProperties": True},
-                    },
-                    "practical": {
-                        "type": "object",
-                        "properties": {
-                            "weather": {"type": "string"},
-                            "packing": {"type": "array", "items": {"type": "string"}},
-                            "booking": {"type": "array", "items": {"type": "string"}},
-                            "tips": {"type": "array", "items": {"type": "string"}},
-                            "budgetNote": {"type": "string"},
-                            "budget": {"type": "array", "items": {"type": "object", "properties": {"item": {"type": "string"}, "note": {"type": "string"}, "amount": {"type": "string"}}, "additionalProperties": True}},
-                        },
-                        "additionalProperties": True,
-                    },
-                    "sources": {"type": "array", "maxItems": 12, "items": {"type": "object", "properties": {"title": {"type": "string"}, "url": {"type": "string"}}, "additionalProperties": True}},
-                },
-                "additionalProperties": True,
-            },
         },
         "additionalProperties": False,
     }

@@ -13,6 +13,7 @@ import { computed, ref, watch } from 'vue'
 import { NDrawer, NDrawerContent } from 'naive-ui'
 import { listSessionsPaged, type SessionSummary } from '../../api/sessions'
 import { formatAppTime } from '../../composables/appTimezone'
+import { describeUserMessage } from '../chat/machineMessageSummary'
 import { parseInteractionSubmission } from './interactionSubmission'
 
 const props = defineProps<{
@@ -80,9 +81,9 @@ const turns = computed<TurnEntry[]>(() => {
     if (!msg || msg.role !== 'user' || msg.question_answer) return
     if (!String(msg.content || '').trim()) return
     const submission = parseInteractionSubmission(msg.content)
-    const label = submission
-      ? `提交了「${submission.pageTitle || submission.pageId || '交互页'}」`
-      : String(msg.content).replace(/\s+/g, ' ').trim().slice(0, 90)
+    // One shared, leak-free summary for every machine-shaped user message:
+    // [路书批注] / [块提交] / [交互页提交] / [组件操作] / [A2UI action] / raw HTML.
+    const label = describeUserMessage(String(msg.content), 90)
     out.push({
       index,
       no: out.length + 1,
