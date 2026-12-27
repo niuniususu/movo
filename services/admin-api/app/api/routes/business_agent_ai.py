@@ -267,7 +267,9 @@ def _content_text(message: Any) -> str:
     return ""
 
 
-async def _call_chat_completions(config: dict[str, Any], system: str, user: str) -> str:
+async def _call_chat_completions(
+    config: dict[str, Any], system: str, user: str, *, max_tokens: int = 3000
+) -> str:
     payload: dict[str, Any] = {
         "model": config["model_name"],
         "messages": [
@@ -275,7 +277,7 @@ async def _call_chat_completions(config: dict[str, Any], system: str, user: str)
             {"role": "user", "content": user},
         ],
         "temperature": 0.3,
-        "max_tokens": 3000,
+        "max_tokens": max_tokens,
         "stream": False,
     }
     url = _model_url(config)
@@ -796,3 +798,484 @@ async def suggest_business_agent_config(
     if warning and source == "heuristic":
         response["warning"] = warning
     return response
+
+
+# --------------------------------------------------------------------------- #
+# T-0114b: AI flow suggestion (flows + uiBindings + gaps)
+#
+# ``POST /business-agents/ai-suggest-flow`` turns a natural-language intent into
+# a *draft* proposal for the current agent: flows, tool-result → UI bindings,
+# tools that should be added to the allowlist, UI components that do not exist
+# yet, missing tools and open questions.  Nothing is written: the admin-web
+# applies the proposal to the draft, then the admin saves/publishes.
+# --------------------------------------------------------------------------- #
+
+MAX_FLOW_INTENT = 4000
+FLOW_STEP_TYPES = ("open_form", "job", "artifact", "custom")
+UI_DIRECTIVE_TYPE_RE = re.compile(r"^(open_form|job|artifact|custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$")
+UI_PATH_RE = re.compile(r"^\$\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
+FORBIDDEN_UI_SEGMENTS = frozenset({"__proto__", "constructor", "prototype"})
+MAX_UI_BINDING_JSON_CHARS = 16000
+
+
+class AiFlowSuggestPayload(BaseModel):
+    intent: str = Field(min_length=1, max_length=MAX_FLOW_INTENT)
+    agentId: str | None = Field(default=None, max_length=128)
+
+
+def _flow_tool_items(catalog: dict[str, Any]) -> list[dict[str, Any]]:
+    """Enabled tools the flow designer may reference (base + business + plugin)."""
+    return [
+        item
+        for item in catalog.get("items", [])
+        if item.get("enabled") and item.get("layer") in ("base", "business", "plugin")
+    ]
+
+
+def _flow_tool_ref(item: dict[str, Any]) -> str:
+    return str(item.get("allowlistName") or item.get("compiledName") or item.get("name") or "").strip()
+
+
+def _flow_agent_pages(agent: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Pages of the current agent, reduced to what the model needs to pick targets."""
+    result: list[dict[str, Any]] = []
+    for page in (agent or {}).get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        pid = str(page.get("id") or "").strip()
+        if not pid:
+            continue
+        kind = str(page.get("kind") or "form")
+        if kind not in ("form", "component"):
+            kind = "form"
+        fields: list[str] = []
+        schema = page.get("schema")
+        if isinstance(schema, dict) and isinstance(schema.get("fields"), list):
+            for field in schema["fields"][:30]:
+                if not isinstance(field, dict) or not field.get("name"):
+                    continue
+                label = str(field.get("label") or "")
+                required = "，必填" if field.get("required") else ""
+                fields.append(f"{field['name']}({label}{required})")
+        actions: list[str] = []
+        for action in page.get("actions") or []:
+            if isinstance(action, dict) and action.get("name"):
+                actions.append(f"{action['name']}（{action.get('label') or ''}）")
+        result.append(
+            {
+                "id": pid,
+                "kind": kind,
+                "title": str(page.get("title") or pid)[:80],
+                "fields": fields,
+                "actions": actions,
+            }
+        )
+    return result
+
+
+async def _flow_binding_examples(db: Any, main_id: str) -> list[dict[str, Any]]:
+    """Existing tool → UI bindings across the tenant, as return-field naming hints."""
+    examples: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    rows = await db[AGENTS].find(
+        {"main_id": main_id}, {"_id": 1, "key": 1, "ui_bindings": 1}
+    ).to_list(length=200)
+    for row in rows:
+        for binding in row.get("ui_bindings") or []:
+            if not isinstance(binding, dict):
+                continue
+            tool = str(binding.get("tool") or "").strip()
+            ui = binding.get("ui")
+            if not tool or tool in seen or not isinstance(ui, dict):
+                continue
+            seen.add(tool)
+            examples.append({"tool": tool, "when": binding.get("when") or "", "ui": ui})
+            if len(examples) >= 12:
+                return examples
+    return examples
+
+
+def _build_flow_prompt(
+    *,
+    intent: str,
+    agent: dict[str, Any] | None,
+    pages: list[dict[str, Any]],
+    tool_items: list[dict[str, Any]],
+    input_fields_by_name: dict[str, list[str]],
+    allowlist: list[str],
+    examples: list[dict[str, Any]],
+) -> tuple[str, str]:
+    system = (
+        "你是 MOVO 企业智能体的「流程设计助手」。只输出一个 JSON object（不要 Markdown 代码围栏、不要额外说明）。\n"
+        "任务：把管理员描述的业务需求，翻译成该业务 Agent 的对话流程（flows）与「工具返回结果 → 弹出界面」的绑定（uiBindings），"
+        "并如实报告缺什么。你不能调用工具，也不能新建页面。\n"
+        "输出 JSON 结构：\n"
+        '{"flows":[{"id":"英文短名","title":"中文名","steps":[{"type":"open_form|job|custom|artifact",'
+        '"title":"阶段名","pageId":"仅 open_form：表单页 id","componentId":"仅 custom：交互组件页 id","optional":false}]}],'
+        '"uiBindings":[{"tool":"工具调用名 ref（见可用工具清单）","when":"$.ok","ui":{"type":"open_form|job|artifact|custom.<名称>",'
+        '"pageId":"…","componentId":"…","title":"$.字段","data":"$.字段或对象"}}],'
+        '"recommendedTools":["建议加入白名单的工具 ref"],'
+        '"newUiNeeds":[{"title":"需要新建的 UI 名","kind":"form|component","purpose":"用途","fields":["字段名：说明"],'
+        '"actions":[{"name":"动作名","label":"按钮文案"}]}],'
+        '"missingTools":[{"need":"缺少的能力","reason":"为什么需要"}],'
+        '"questions":["需要管理员确认的问题"],"rationale":"一句话理由"}\n'
+        "约束：\n"
+        "- 只能用「当前 Agent 的页面」里的 pageId/componentId：open_form 用 kind=form 页，custom 用 kind=component 页；"
+        "没有合适页面就写进 newUiNeeds，绝不编造 id。\n"
+        "- 工具只能用「可用工具清单」里的 ref。绑定用到的工具如果不在当前白名单里，必须同时列进 recommendedTools；"
+        "没有合适工具就写进 missingTools，绝不编造工具名。\n"
+        "- 界面类型：open_form 必须有 pageId，通常 data 取表单预填数据（如 $.formData），title 取标题（如 $.title）；"
+        "job 必须有 jobId（任务 id，如 $.ticketId），可选 pushToken、title；"
+        "artifact 必须有 data.html（如 $.html），可选 data.summary、title；"
+        "custom.<名称> 必须有 componentId（组件页 id），data 可以是对象，值用 $.字段。\n"
+        "- ui 里要取工具返回值的地方写 \"$.字段名\"（一层字段即可，如 $.title、$.formData、$.html、$.ticketId），固定文字直接写文字。\n"
+        "- 工具返回字段的命名习惯参考「参考绑定示例」与工具描述。\n"
+        "- 默认只给 1 个主流程（覆盖用户从开始到拿到结果的完整主路径），每个流程 2–8 步，按用户实际经历的先后顺序，步骤标题是给用户看的中文。\n"
+        "- 只有需求明确描述多个彼此独立的业务旅程时才给多个流程；同一业务的「修改 / 重试 / 重新生成」分支不要单独建流程"
+        "（写进 questions，或让主流程步骤覆盖）。流程第 1 步优先 open_form（先收集或确认需求），不要把 custom / artifact 放在第 1 步。\n"
+        "- 每个工具只能有一条绑定。\n"
+        "- 需求超出当前工具/页面能力时，如实放进 newUiNeeds / missingTools / questions，不要假装能做。\n"
+        "- 只输出合法 JSON object。\n"
+    )
+    allow_set = set(allowlist)
+    tool_lines: list[str] = []
+    for item in tool_items[:90]:
+        ref = _flow_tool_ref(item)
+        if not ref:
+            continue
+        name = str(item.get("name") or "")
+        label = str(item.get("label") or item.get("displayName") or name)
+        desc = str(item.get("description") or "").replace("\n", " ")[:140]
+        layer = str(item.get("layer") or "")
+        fields = input_fields_by_name.get(name) or []
+        field_text = f"；输入字段: {', '.join(fields[:10])}" if fields else ""
+        marker = "（当前白名单）" if ref in allow_set else ""
+        tool_lines.append(f"- ref={ref} | 名称={label} | 类型={layer}{marker} | 描述={desc}{field_text}")
+    page_lines: list[str] = []
+    for page in pages:
+        if page["kind"] == "component":
+            acts = "、".join(page["actions"]) or "（未声明动作）"
+            page_lines.append(f"- id={page['id']} | kind=component | 标题={page['title']} | 动作={acts}")
+        else:
+            flds = "、".join(page["fields"]) or "（未声明 schema 字段）"
+            page_lines.append(f"- id={page['id']} | kind=form | 标题={page['title']} | 表单字段={flds}")
+    example_lines = [
+        f"- {ex['tool']} → when={ex.get('when') or '(总是)'} ui="
+        f"{json.dumps(ex['ui'], ensure_ascii=False, separators=(',', ':'))[:420]}"
+        for ex in examples
+    ]
+    agent_info = ""
+    if agent is not None:
+        agent_info = (
+            f"当前 Agent：name={agent.get('name') or ''} | key={agent.get('key') or ''}\n"
+            f"description={str(agent.get('description') or '')[:400]}\n"
+            f"instructions 摘要：{str(agent.get('instructions') or '')[:800]}"
+        )
+    current_flows = json.dumps((agent or {}).get("flows") or [], ensure_ascii=False, separators=(",", ":"))[:1500]
+    parts = [
+        f"管理员需求：\n{intent}",
+        agent_info or "当前 Agent：（未指定，按新 Agent 的通用需求设计）",
+        "当前工具白名单（ref）：\n" + json.dumps(allowlist, ensure_ascii=False),
+        "当前 Agent 的页面（只能用这些 pageId/componentId）：\n" + ("\n".join(page_lines) or "（当前 Agent 没有绑定任何页面 → 需要新建的 UI 放进 newUiNeeds）"),
+        "可用工具清单（绑定只能用这些 ref）：\n" + ("\n".join(tool_lines) or "（当前没有可用工具 → 需要的能力放进 missingTools）"),
+        "参考绑定示例（其它 Agent 已有绑定，说明工具返回字段的命名习惯）：\n" + ("\n".join(example_lines) or "（无）"),
+        f"当前已有流程（供参考，可重新设计）：{current_flows or '[]'}",
+        "请只输出符合上述结构的 JSON object。",
+    ]
+    return system, "\n\n".join(parts)
+
+
+def _sanitize_ui_value(value: Any, depth: int = 0) -> tuple[bool, Any]:
+    """Keep JSON-safe UI templates; every ``$.x`` reference must be a safe path."""
+    if depth > 8:
+        return False, None
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, inner in value.items():
+            name = str(key)
+            if name in FORBIDDEN_UI_SEGMENTS:
+                return False, None
+            ok, cleaned = _sanitize_ui_value(inner, depth + 1)
+            if not ok:
+                return False, None
+            out[name] = cleaned
+        return True, out
+    if isinstance(value, list):
+        items: list[Any] = []
+        for inner in value[:200]:
+            ok, cleaned = _sanitize_ui_value(inner, depth + 1)
+            if not ok:
+                return False, None
+            items.append(cleaned)
+        return True, items
+    if isinstance(value, str):
+        if value.startswith("$$."):
+            return True, value[:4000]
+        if value.startswith("$."):
+            if not UI_PATH_RE.match(value):
+                return False, None
+            if any(part in FORBIDDEN_UI_SEGMENTS for part in value[2:].split(".")):
+                return False, None
+            return True, value
+        return True, value[:4000]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return True, value
+    return False, None
+
+
+def _normalize_flow_proposal(
+    raw: dict[str, Any],
+    *,
+    pages: list[dict[str, Any]],
+    tool_items: list[dict[str, Any]],
+    current_allowlist: list[str],
+) -> tuple[dict[str, Any], list[str]]:
+    """Validate the model output against the live catalogue/pages; drop invalid parts with warnings."""
+    warnings: list[str] = []
+    enabled_by_ref: dict[str, dict[str, Any]] = {}
+    for item in tool_items:
+        ref = _flow_tool_ref(item)
+        if ref:
+            enabled_by_ref[ref] = item
+    page_by_id = {page["id"]: page for page in pages}
+
+    recommended: list[str] = []
+    for value in raw.get("recommendedTools") or []:
+        if isinstance(value, str):
+            ref = value.strip()
+            if ref in enabled_by_ref and ref not in recommended:
+                recommended.append(ref)
+    allowed_tools = set(current_allowlist) | set(recommended)
+
+    flows: list[dict[str, Any]] = []
+    seen_flow_ids: set[str] = set()
+    raw_flows = raw.get("flows") if isinstance(raw.get("flows"), list) else []
+    for flow in raw_flows[:6]:
+        if not isinstance(flow, dict):
+            warnings.append("已忽略一个不合法的流程（不是对象）")
+            continue
+        fid = str(flow.get("id") or "").strip()
+        title = str(flow.get("title") or "").strip()[:120]
+        if not KEY_RE.match(fid) or fid in seen_flow_ids or not title:
+            warnings.append(f"已忽略流程（id 不合法、重复或缺少标题）：{title or fid or '（空）'}")
+            continue
+        steps: list[dict[str, Any]] = []
+        raw_steps = flow.get("steps") if isinstance(flow.get("steps"), list) else []
+        for step in raw_steps[:8]:
+            if not isinstance(step, dict):
+                continue
+            step_type = str(step.get("type") or "").strip()
+            if step_type not in FLOW_STEP_TYPES:
+                continue
+            cleaned: dict[str, Any] = {"type": step_type}
+            step_title = str(step.get("title") or "").strip()[:100]
+            if step_title:
+                cleaned["title"] = step_title
+            if step_type == "open_form":
+                page_id = str(step.get("pageId") or "").strip()
+                if page_by_id.get(page_id, {}).get("kind") != "form":
+                    continue
+                cleaned["pageId"] = page_id
+            elif step_type == "custom":
+                component_id = str(step.get("componentId") or "").strip()
+                if page_by_id.get(component_id, {}).get("kind") != "component":
+                    continue
+                cleaned["componentId"] = component_id
+            if step.get("optional") is True:
+                cleaned["optional"] = True
+            steps.append(cleaned)
+        if not steps:
+            warnings.append(f"已忽略流程「{title}」：没有可用的阶段（引用的页面/组件不存在）")
+            continue
+        seen_flow_ids.add(fid)
+        flows.append({"id": fid, "title": title, "steps": steps[:8]})
+
+    bindings: list[dict[str, Any]] = []
+    seen_tools: set[str] = set()
+    raw_bindings = raw.get("uiBindings") if isinstance(raw.get("uiBindings"), list) else []
+    for binding in raw_bindings[:30]:
+        if not isinstance(binding, dict):
+            continue
+        tool = str(binding.get("tool") or "").strip()
+        ui = binding.get("ui")
+        if not tool or tool in seen_tools or not isinstance(ui, dict):
+            continue
+        if tool not in allowed_tools or tool not in enabled_by_ref:
+            warnings.append(f"已忽略绑定（工具不在白名单/不可用）：{tool}")
+            continue
+        ui_type = str(ui.get("type") or "").strip()
+        if not UI_DIRECTIVE_TYPE_RE.match(ui_type):
+            warnings.append(f"已忽略绑定（界面类型不合法）：{tool} → {ui_type[:40]}")
+            continue
+        ok, clean_ui = _sanitize_ui_value(ui)
+        if not ok or not isinstance(clean_ui, dict):
+            warnings.append(f"已忽略绑定（界面映射含不安全的取值路径）：{tool}")
+            continue
+        clean_ui["type"] = ui_type
+        if ui_type == "open_form":
+            if page_by_id.get(str(clean_ui.get("pageId") or ""), {}).get("kind") != "form":
+                warnings.append(f"已忽略绑定（打开表单缺少合法 pageId）：{tool}")
+                continue
+        elif ui_type.startswith("custom."):
+            if page_by_id.get(str(clean_ui.get("componentId") or ""), {}).get("kind") != "component":
+                warnings.append(f"已忽略绑定（交互组件缺少合法 componentId）：{tool}")
+                continue
+        elif ui_type == "job":
+            if not str(clean_ui.get("jobId") or "").strip():
+                warnings.append(f"已忽略绑定（任务进度缺少 jobId）：{tool}")
+                continue
+        elif ui_type == "artifact":
+            data = clean_ui.get("data")
+            if not isinstance(data, dict) or not str(data.get("html") or "").strip():
+                warnings.append(f"已忽略绑定（产出物缺少 data.html）：{tool}")
+                continue
+        try:
+            size = len(json.dumps(clean_ui, ensure_ascii=False, separators=(",", ":")))
+        except (TypeError, ValueError):
+            size = MAX_UI_BINDING_JSON_CHARS + 1
+        if size > MAX_UI_BINDING_JSON_CHARS:
+            warnings.append(f"已忽略绑定（界面映射过大）：{tool}")
+            continue
+        when = str(binding.get("when") or "").strip()
+        if when and (not when.startswith("$.") or not UI_PATH_RE.match(when)):
+            when = "$.ok"
+            warnings.append(f"绑定的触发条件不合法，已改为 $.ok：{tool}")
+        cleaned_binding: dict[str, Any] = {"tool": tool, "ui": clean_ui}
+        if when:
+            cleaned_binding["when"] = when
+        seen_tools.add(tool)
+        bindings.append(cleaned_binding)
+
+    new_ui_needs: list[dict[str, Any]] = []
+    raw_needs = raw.get("newUiNeeds") if isinstance(raw.get("newUiNeeds"), list) else []
+    for need in raw_needs[:8]:
+        if not isinstance(need, dict):
+            continue
+        title = str(need.get("title") or "").strip()[:60]
+        kind = str(need.get("kind") or "form").strip()
+        if kind not in ("form", "component"):
+            kind = "form"
+        if not title:
+            continue
+        actions = []
+        for action in (need.get("actions") or [])[:10]:
+            if isinstance(action, dict) and action.get("name"):
+                actions.append({"name": str(action["name"])[:40], "label": str(action.get("label") or "")[:60]})
+        new_ui_needs.append(
+            {
+                "title": title,
+                "kind": kind,
+                "purpose": str(need.get("purpose") or "").strip()[:240],
+                "fields": [str(x)[:100] for x in (need.get("fields") or [])[:20] if isinstance(x, str)],
+                "actions": actions,
+            }
+        )
+
+    missing_tools: list[dict[str, Any]] = []
+    for item in (raw.get("missingTools") or [])[:6] if isinstance(raw.get("missingTools"), list) else []:
+        if isinstance(item, dict) and item.get("need"):
+            missing_tools.append({"need": str(item["need"])[:60], "reason": str(item.get("reason") or "")[:200]})
+
+    questions = [str(x)[:200] for x in (raw.get("questions") or [])[:4] if isinstance(x, str) and x.strip()] if isinstance(raw.get("questions"), list) else []
+    rationale = str(raw.get("rationale") or "").strip()[:400]
+    proposal = {
+        "flows": flows,
+        "uiBindings": bindings,
+        "recommendedTools": recommended,
+        "newUiNeeds": new_ui_needs,
+        "missingTools": missing_tools,
+        "questions": questions,
+        "rationale": rationale,
+    }
+    return proposal, warnings
+
+
+@router.post("/ai-suggest-flow")
+async def suggest_business_agent_flow(
+    payload: AiFlowSuggestPayload,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    main_id = str(current_user.get("main_id") or "default")
+    intent = payload.intent.strip()
+    if not intent:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="intent 不能为空")
+    db = get_db()
+
+    current_agent: dict[str, Any] | None = None
+    agent_id = (payload.agentId or "").strip()
+    if agent_id:
+        current_agent = await db[AGENTS].find_one({"_id": agent_id, "main_id": main_id})
+        if current_agent is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="业务 Agent 不存在")
+
+    catalog = await build_tool_catalog(main_id)
+    tool_items = _flow_tool_items(catalog)
+    pages = _flow_agent_pages(current_agent)
+    allowlist = [str(x) for x in ((current_agent or {}).get("tool_allowlist") or [])]
+    examples = await _flow_binding_examples(db, main_id)
+
+    input_fields_by_name: dict[str, list[str]] = {}
+    try:
+        docs = await db["external_tools"].find({"main_id": main_id}).to_list(length=500)
+    except Exception:  # pragma: no cover - defensive: the catalogue still works without inputs
+        docs = []
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        cfg = doc.get("config") if isinstance(doc.get("config"), dict) else {}
+        schema = cfg.get("inputSchema")
+        if isinstance(schema, list):
+            names = [str(field.get("name")) for field in schema if isinstance(field, dict) and field.get("name")]
+            input_fields_by_name[str(doc.get("name") or "")] = names[:12]
+
+    config, unavailable_reason = await _resolve_chat_model(main_id)
+    model_info: dict[str, Any] | None = None
+    if config is not None:
+        model_info = {
+            "name": config["model_name"],
+            "displayName": config["display_name"],
+            "instanceId": config["instance_id"],
+        }
+    if config is None:
+        return {
+            "ok": False,
+            "source": "none",
+            "error": unavailable_reason or "未配置可用的对话模型",
+            "warnings": [],
+            "model": None,
+        }
+
+    system, user = _build_flow_prompt(
+        intent=intent,
+        agent=current_agent,
+        pages=pages,
+        tool_items=tool_items,
+        input_fields_by_name=input_fields_by_name,
+        allowlist=allowlist,
+        examples=examples,
+    )
+    try:
+        text = await _call_chat_completions(config, system, user, max_tokens=5000)
+        raw = _extract_json_object(text)
+        proposal, warnings = _normalize_flow_proposal(
+            raw, pages=pages, tool_items=tool_items, current_allowlist=allowlist
+        )
+    except (ModelCallError, SuggestionInvalid, httpx.HTTPError, TimeoutError, OSError, ValueError) as exc:
+        return {
+            "ok": False,
+            "source": "none",
+            "error": f"模型调用或解析失败：{str(exc)[:200]}",
+            "warnings": [],
+            "model": model_info,
+        }
+
+    if not proposal["flows"] and not proposal["uiBindings"]:
+        return {
+            "ok": False,
+            "source": "model",
+            "error": "模型没有给出可用的流程或界面绑定（可能超出了当前工具/页面能力，见「需要新建的 UI / 缺少的工具」）",
+            "warnings": warnings,
+            "model": model_info,
+            "proposal": proposal,
+        }
+    return {"ok": True, "source": "model", "model": model_info, "proposal": proposal, "warnings": warnings}

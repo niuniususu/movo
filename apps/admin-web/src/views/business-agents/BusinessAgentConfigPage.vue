@@ -507,6 +507,112 @@
                     <span class="flows-stat"><strong>{{ form.uiBindings.length }}</strong> 条绑定</span>
                   </div>
 
+                  <!-- AI 生成流程 -->
+                  <section class="flows-block ai-flow-card" data-ai-flow>
+                    <header class="flows-block-head">
+                      <div class="flows-block-heading">
+                        <h3 class="flows-block-title">AI 生成流程</h3>
+                        <p class="flows-block-desc">用一两句话描述业务需求，AI 会结合本 Agent 的页面和工具，给出流程、界面绑定，以及还缺哪些 UI 或工具。生成的是建议：点「应用到草稿」后仍可修改，保存/发布后才生效。</p>
+                      </div>
+                    </header>
+                    <div class="ai-flow-input-row">
+                      <n-input
+                        v-model:value="aiFlow.intent"
+                        class="ai-flow-intent"
+                        type="textarea"
+                        :autosize="{ minRows: 2, maxRows: 5 }"
+                        maxlength="4000"
+                        placeholder="例如：用户想投标，先填投标需求表单，然后编制与审校，确认审校后生成投标书。"
+                      />
+                      <n-button type="primary" class="ai-flow-run-btn" :loading="aiFlow.loading" :disabled="aiFlow.loading" @click="runAiFlowSuggest">
+                        {{ aiFlow.loading ? 'AI 正在分析…' : '让 AI 生成流程建议' }}
+                      </n-button>
+                    </div>
+                    <p v-if="aiFlow.error" class="field-hint field-hint-error ai-flow-error" data-ai-flow-error>{{ aiFlow.error }}</p>
+                    <div v-if="aiFlow.result?.proposal" class="ai-flow-result" data-ai-flow-result>
+                      <p v-if="aiFlow.result.proposal.rationale" class="ai-flow-rationale">AI 理由：{{ aiFlow.result.proposal.rationale }}</p>
+                      <div v-if="aiFlow.result.proposal.flows.length" class="ai-flow-block" data-ai-proposed-flows>
+                        <div class="ai-flow-block-title">建议的流程（{{ aiFlow.result.proposal.flows.length }} 个）</div>
+                        <div v-for="(flow, fi) in aiFlow.result.proposal.flows" :key="`ai-flow-${fi}`" class="ai-flow-flow">
+                          <div class="ai-flow-flow-title">{{ flow.title }} <code>{{ flow.id }}</code></div>
+                          <div class="stage-track">
+                            <template v-for="(step, si) in flow.steps" :key="`ai-step-${fi}-${si}`">
+                              <div class="stage-card stage-card--readonly" :class="`stage-card--${stageKind(step)}`">
+                                <span class="stage-card-top">
+                                  <span class="stage-num">{{ si + 1 }}</span>
+                                  <span class="stage-type">{{ stageTypeLabel(step.type) }}</span>
+                                </span>
+                                <span class="stage-card-title">{{ stageTitle(step) }}</span>
+                                <span v-if="stageTarget(step)" class="stage-card-target">{{ stageTarget(step) }}</span>
+                              </div>
+                              <span v-if="si < flow.steps.length - 1" class="stage-arrow" aria-hidden="true">→</span>
+                            </template>
+                          </div>
+                        </div>
+                      </div>
+                      <div v-if="aiFlow.result.proposal.uiBindings.length" class="ai-flow-block" data-ai-proposed-bindings>
+                        <div class="ai-flow-block-title">建议的界面绑定（{{ aiFlow.result.proposal.uiBindings.length }} 条）</div>
+                        <div v-for="(binding, bi) in aiFlow.result.proposal.uiBindings" :key="`ai-bind-${bi}`" class="ai-flow-binding">
+                          <span class="ai-flow-binding-tool">{{ toolLabel(binding.tool) }}</span>
+                          <span class="ai-flow-binding-when">{{ whenLabel(binding.when) }}</span>
+                          <span class="stage-arrow" aria-hidden="true">→</span>
+                          <span>{{ directiveLabel(binding) }}</span>
+                        </div>
+                      </div>
+                      <div v-if="aiFlow.result.proposal.recommendedTools.length" class="ai-flow-block" data-ai-recommended-tools>
+                        <div class="ai-flow-block-title">建议加入白名单的工具（{{ aiFlow.result.proposal.recommendedTools.length }} 个）</div>
+                        <div class="ai-flow-tags">
+                          <span v-for="tool in aiFlow.result.proposal.recommendedTools" :key="tool" class="ai-flow-tag">{{ toolLabel(tool) }} <code>{{ tool }}</code></span>
+                        </div>
+                      </div>
+                      <div v-if="aiFlow.result.proposal.newUiNeeds.length" class="ai-flow-block ai-flow-gaps" data-ai-new-ui>
+                        <div class="ai-flow-block-title">需要新建的 UI（{{ aiFlow.result.proposal.newUiNeeds.length }} 个）</div>
+                        <div v-for="(need, ni) in aiFlow.result.proposal.newUiNeeds" :key="`ai-need-${ni}`" class="ai-flow-gap">
+                          <div>
+                            <span class="page-kind-badge" :class="need.kind === 'component' ? 'page-kind--component' : 'page-kind--form'">{{ need.kind === 'component' ? '交互组件' : '表单' }}</span>
+                            <strong class="ai-flow-gap-title">{{ need.title }}</strong>
+                            <span class="ai-flow-gap-purpose">{{ need.purpose }}</span>
+                          </div>
+                          <div v-if="need.fields.length" class="field-hint">字段：{{ need.fields.join('；') }}</div>
+                          <div v-if="need.actions.length" class="field-hint">动作：{{ need.actions.map((a) => a.label || a.name).join('、') }}</div>
+                        </div>
+                        <p class="field-hint">当前 Agent 的页面里没有匹配的 UI：建好页面并绑定到本 Agent（流水线向导 → 绑定 UI / UI 组件库）后，再让 AI 生成一次。</p>
+                      </div>
+                      <div v-if="aiFlow.result.proposal.missingTools.length" class="ai-flow-block" data-ai-missing-tools>
+                        <div class="ai-flow-block-title">缺少的工具（{{ aiFlow.result.proposal.missingTools.length }} 个）</div>
+                        <div v-for="(item, mi) in aiFlow.result.proposal.missingTools" :key="`ai-missing-${mi}`" class="ai-flow-gap">
+                          <strong class="ai-flow-gap-title">{{ item.need }}</strong>
+                          <span class="ai-flow-gap-purpose">{{ item.reason }}</span>
+                        </div>
+                      </div>
+                      <div v-if="aiFlow.result.proposal.questions.length" class="ai-flow-block" data-ai-questions>
+                        <div class="ai-flow-block-title">建议先确认的问题</div>
+                        <ul class="ai-flow-questions">
+                          <li v-for="(question, qi) in aiFlow.result.proposal.questions" :key="`ai-q-${qi}`">{{ question }}</li>
+                        </ul>
+                      </div>
+                      <div v-if="aiFlow.result.warnings?.length" class="ai-flow-block ai-flow-warnings">
+                        <div class="ai-flow-block-title">已自动忽略不合法的建议</div>
+                        <ul class="ai-flow-questions">
+                          <li v-for="(warning, wi) in aiFlow.result.warnings" :key="`ai-w-${wi}`">{{ warning }}</li>
+                        </ul>
+                      </div>
+                      <div class="ai-flow-apply-row">
+                        <template v-if="!aiFlow.confirmApply">
+                          <n-button type="primary" size="small" class="ai-flow-apply-btn" @click="askApplyAiFlow">应用到草稿</n-button>
+                          <span class="field-hint">只改草稿：替换现有流程与绑定，并加入建议的工具；点右上角「保存」/「发布」才持久化/生效。</span>
+                        </template>
+                        <template v-else>
+                          <span class="ai-flow-confirm-text">
+                            将用 AI 建议替换现有 {{ form.flows.length }} 个流程、{{ form.uiBindings.length }} 条绑定<template v-if="aiExtraTools.length">，并把 {{ aiExtraTools.length }} 个工具加入白名单</template>。只改草稿。
+                          </span>
+                          <n-button type="primary" size="small" class="ai-flow-apply-confirm" @click="applyAiFlowProposal">确认替换</n-button>
+                          <n-button size="small" secondary @click="aiFlow.confirmApply = false">取消</n-button>
+                        </template>
+                      </div>
+                    </div>
+                  </section>
+
                   <!-- 流程与阶段 -->
                   <section class="flows-block" data-flows-block="flows">
                     <header class="flows-block-head">
@@ -690,7 +796,7 @@
                           <span v-if="!form.toolAllowlist.includes(binding.tool)" class="binding-warn">不在工具白名单</span>
                         </div>
                         <div class="binding-flow">
-                          <span class="binding-when"><span class="binding-k">条件</span> <code>{{ binding.when || '（总是）' }}</code></span>
+                          <span class="binding-when"><span class="binding-k">何时弹出</span> {{ whenLabel(binding.when) }}</span>
                           <span class="binding-arrow" aria-hidden="true">→</span>
                           <span class="binding-ui"><span class="binding-k">界面</span> {{ directiveLabel(binding) }}</span>
                           <span v-if="bindingStage(binding)" class="binding-stage">阶段 {{ bindingStage(binding) }}</span>
@@ -721,7 +827,11 @@
                           />
                         </div>
                         <div class="flow-field">
-                          <label class="flow-label">触发条件（when，JSONPath）</label>
+                          <label class="flow-label">什么时候弹出这个界面</label>
+                          <n-select v-model:value="bindingEditorWhenMode" size="small" class="binding-when-mode" :options="whenModeOptions" />
+                        </div>
+                        <div v-if="bindingEditorWhenMode === 'custom'" class="flow-field">
+                          <label class="flow-label">自定义条件（高级，JSONPath：返回值里某个字段为真）</label>
                           <n-input v-model:value="bindingEditor.when" size="small" class="binding-when-input" placeholder="$.ok" />
                         </div>
                         <div class="flow-field">
@@ -746,17 +856,47 @@
                       <p v-if="bindingEditorKind === 'open_form' && !formPageOptions.length" class="field-hint field-hint-error">本 Agent 还没有表单页：先到「流水线向导 → 绑定 UI」添加表单页，再回来绑定。</p>
                       <p v-if="bindingEditorKind === 'custom' && !componentPageOptions.length" class="field-hint field-hint-error">本 Agent 还没有交互组件页：先到「流水线向导 → 绑定 UI」从组件库添加交互组件，再回来绑定。</p>
                       <p v-if="!form.toolAllowlist.length" class="field-hint field-hint-error">本 Agent 还没有配置工具白名单：先到「工具与审批」勾选工具，这里才有可选的触发工具。</p>
+                      <div v-if="bindingEditorSlots.length" class="binding-slots">
+                        <div class="binding-slots-title">界面里显示什么（从工具返回结果里取哪些字段）</div>
+                        <div class="flow-field-grid">
+                          <div v-for="slot in bindingEditorSlots" :key="slot.key" class="flow-field">
+                            <label class="flow-label">
+                              {{ slot.label }}
+                              <span v-if="slot.required" class="slot-required">必填</span>
+                            </label>
+                            <n-input
+                              :value="slotField(slot.key)"
+                              size="small"
+                              class="binding-slot-input"
+                              :data-slot="slot.key"
+                              :placeholder="`工具返回里的字段名，例如 ${slot.defaultField}`"
+                              @update:value="(value) => setSlotField(slot.key, value)"
+                            >
+                              <template #prefix><span class="slot-prefix">$.</span></template>
+                            </n-input>
+                          </div>
+                        </div>
+                        <div class="binding-slots-foot">
+                          <n-button size="small" secondary class="binding-fill-defaults" @click="fillDefaultSlots">填入常用字段名</n-button>
+                          <span class="field-hint">不知道填什么？先点「填入常用字段名」，再按工具实际返回改；固定文字或复杂映射用下面的高级 JSON。</span>
+                        </div>
+                        <p v-if="bindingEditorKind === 'custom'" class="field-hint">交互组件的「组件数据」是一组字段（对象），仍在下面的高级 JSON 里维护。</p>
+                      </div>
                       <div class="flow-field">
-                        <label class="flow-label">结果映射 JSON（高级）：决定界面里显示什么数据</label>
-                        <n-input
-                          v-model:value="bindingEditor.jsonText"
-                          class="mono-input binding-json-input"
-                          type="textarea"
-                          :autosize="{ minRows: 4, maxRows: 12 }"
-                        />
-                        <p class="field-hint">
-                          这是上面「界面类型 / 目标」的完整形态，可补充 <code>title</code>、<code>data</code> 等字段（值写 <code>$.字段</code> 表示从工具返回结果里取值）。改动上面的结构化字段会重写这里；保存此绑定时以这里的 JSON 为准。
-                        </p>
+                        <n-button text size="small" type="primary" class="binding-advanced-toggle" @click="bindingEditor.showJson = !bindingEditor.showJson">
+                          {{ bindingEditor.showJson ? '收起高级 JSON' : '高级：直接编辑结果映射 JSON' }}
+                        </n-button>
+                        <template v-if="bindingEditor.showJson">
+                          <n-input
+                            v-model:value="bindingEditor.jsonText"
+                            class="mono-input binding-json-input"
+                            type="textarea"
+                            :autosize="{ minRows: 4, maxRows: 12 }"
+                          />
+                          <p class="field-hint">
+                            这是这条绑定的完整「结果映射」（工具返回结果 → 界面）。一般不用改；改动上面的字段槽位会重写这里，保存此绑定时以这里的 JSON 为准。
+                          </p>
+                        </template>
                       </div>
                       <p v-if="bindingEditor.error" class="field-hint field-hint-error binding-editor-error" data-binding-error>{{ bindingEditor.error }}</p>
                       <div class="binding-editor-actions">
@@ -900,6 +1040,7 @@ import {
   TrashOutline,
 } from '@vicons/ionicons5';
 import {
+  aiSuggestFlow,
   disableBusinessAgent,
   enableBusinessAgent,
   fetchBusinessAgent,
@@ -909,6 +1050,7 @@ import {
   publishBusinessAgent,
   updateBusinessAgent,
   type BusinessAgent,
+  type BusinessAgentAiFlowResult,
   type BusinessAgentFlow,
   type BusinessAgentFlowStep,
   type BusinessAgentPage,
@@ -1129,6 +1271,11 @@ function fillForm(detail: BusinessAgent): void {
   closeStage();
   flowRename.index = -1;
   closeBindingEditor();
+  aiFlow.intent = '';
+  aiFlow.loading = false;
+  aiFlow.error = '';
+  aiFlow.result = null;
+  aiFlow.confirmApply = false;
   formError.value = '';
 }
 
@@ -1871,6 +2018,8 @@ interface BindingEditorState {
   when: string;
   ui: Record<string, any>;
   jsonText: string;
+  /** 高级：直接编辑结果映射 JSON（默认折叠；含复杂 data 对象时自动展开）。 */
+  showJson: boolean;
   error: string;
 }
 
@@ -1881,8 +2030,121 @@ const bindingEditor = reactive<BindingEditorState>({
   when: '',
   ui: {},
   jsonText: '',
+  showJson: false,
   error: '',
 });
+
+/* ---- T-0114a：把 JSONPath 藏到「高级」后面：触发条件预设 + 结果映射字段槽位 ---- */
+
+const whenModeOptions: SelectOption[] = [
+  { label: '工具返回成功时（读取返回的 ok 字段）', value: 'ok' },
+  { label: '总是触发（不判断返回值）', value: 'always' },
+  { label: '自定义返回字段（高级）', value: 'custom' },
+];
+
+const bindingEditorWhenMode = computed<string>({
+  get: () => {
+    const when = String(bindingEditor.when || '').trim();
+    if (!when) return 'always';
+    if (when === '$.ok') return 'ok';
+    return 'custom';
+  },
+  set: (value: any) => {
+    const mode = String(value || '');
+    if (mode === 'ok') bindingEditor.when = '$.ok';
+    else if (mode === 'always') bindingEditor.when = '';
+    else if (mode === 'custom' && !String(bindingEditor.when || '').trim()) bindingEditor.when = '$.ok';
+  },
+});
+
+/** 绑定列表行的人话摘要（不暴露 JSONPath）。 */
+function whenLabel(when?: string | null): string {
+  const raw = String(when || '').trim();
+  if (!raw) return '总是触发';
+  if (raw === '$.ok') return '工具返回成功时';
+  if (raw.startsWith('$.')) return `返回里 ${raw.slice(2)} 为真时`;
+  return raw;
+}
+
+interface UiSlot {
+  /** ui 对象里的路径，如 title / data / data.html */
+  key: string;
+  label: string;
+  defaultField: string;
+  required?: boolean;
+}
+
+const UI_SLOTS: Record<string, UiSlot[]> = {
+  open_form: [
+    { key: 'title', label: '界面标题', defaultField: 'title' },
+    { key: 'data', label: '表单预填数据', defaultField: 'formData' },
+  ],
+  job: [
+    { key: 'jobId', label: '任务 ID', defaultField: 'ticketId', required: true },
+    { key: 'pushToken', label: '进度推送令牌', defaultField: 'callbackToken' },
+    { key: 'title', label: '进度卡标题', defaultField: 'jobTitle' },
+  ],
+  artifact: [
+    { key: 'title', label: '文档标题', defaultField: 'title' },
+    { key: 'data.html', label: 'HTML 内容', defaultField: 'html', required: true },
+    { key: 'data.summary', label: '摘要', defaultField: 'summary' },
+  ],
+  custom: [{ key: 'title', label: '卡片标题', defaultField: 'title' }],
+};
+
+const bindingEditorSlots = computed<UiSlot[]>(() => UI_SLOTS[bindingEditorKind.value] || []);
+
+function uiGetPath(ui: any, path: string): any {
+  return path.split('.').reduce((current: any, part: string) => {
+    if (current && typeof current === 'object' && !Array.isArray(current)) return current[part];
+    return undefined;
+  }, ui);
+}
+
+function uiSetPath(ui: any, path: string, value: any): void {
+  const parts = path.split('.');
+  let target = ui;
+  for (const part of parts.slice(0, -1)) {
+    if (!target[part] || typeof target[part] !== 'object' || Array.isArray(target[part])) target[part] = {};
+    target = target[part];
+  }
+  const leaf = parts[parts.length - 1];
+  if (value === undefined) delete target[leaf];
+  else target[leaf] = value;
+}
+
+/** 槽位显示的是「工具返回里的字段名」（不带 $.）；固定值/复杂映射显示为空、留在高级 JSON 里。 */
+function slotField(key: string): string {
+  const raw = uiGetPath(bindingEditor.ui, key);
+  if (typeof raw === 'string' && raw.startsWith('$.')) return raw.slice(2);
+  return '';
+}
+
+function setSlotField(key: string, value: any): void {
+  const text = String(value ?? '').trim();
+  const current = uiGetPath(bindingEditor.ui, key);
+  if (!text) {
+    if (typeof current === 'string' && current.startsWith('$.')) uiSetPath(bindingEditor.ui, key, undefined);
+  } else {
+    uiSetPath(bindingEditor.ui, key, text.startsWith('$.') ? text : `$.${text}`);
+  }
+  syncBindingJson();
+}
+
+function fillDefaultSlots(): void {
+  for (const slot of bindingEditorSlots.value) {
+    const current = uiGetPath(bindingEditor.ui, slot.key);
+    if (current === undefined || current === null || (typeof current === 'string' && current.startsWith('$.'))) {
+      if (!slotField(slot.key)) uiSetPath(bindingEditor.ui, slot.key, `$.${slot.defaultField}`);
+    }
+  }
+  syncBindingJson();
+}
+
+function bindingHasExtraUiFields(ui: Record<string, any>): boolean {
+  const allowed = new Set(['type', 'pageId', 'componentId', ...bindingEditorSlots.value.map((slot) => slot.key.split('.')[0])]);
+  return Object.keys(ui || {}).some((key) => !allowed.has(key));
+}
 
 function syncBindingJson(): void {
   bindingEditor.jsonText = JSON.stringify(bindingEditor.ui, null, 2);
@@ -1996,6 +2258,7 @@ function openNewBinding(): void {
   bindingEditor.tool = tool;
   bindingEditor.when = '$.ok';
   bindingEditor.ui = ui;
+  bindingEditor.showJson = false;
   bindingEditor.error = '';
   syncBindingJson();
 }
@@ -2008,6 +2271,7 @@ function openEditBinding(index: number): void {
   bindingEditor.tool = binding.tool || '';
   bindingEditor.when = binding.when || '';
   bindingEditor.ui = cloneJson(binding.ui || {});
+  bindingEditor.showJson = bindingHasExtraUiFields(bindingEditor.ui);
   bindingEditor.error = '';
   syncBindingJson();
 }
@@ -2015,6 +2279,7 @@ function openEditBinding(index: number): void {
 function closeBindingEditor(): void {
   bindingEditor.open = false;
   bindingEditor.index = -1;
+  bindingEditor.showJson = false;
   bindingEditor.error = '';
 }
 
@@ -2042,7 +2307,14 @@ function uiDirectiveProblem(ui: any, where: string): string {
     const page = agentPages.value.find((item) => item.id === componentId);
     if (!page) return `${where}引用的组件 ${componentId} 不在本 Agent 的 pages 里`;
     if (pageKind(page) !== 'component') return `${where}是交互组件，目标必须是交互组件页（kind=component）`;
-  } else if (type !== 'job' && type !== 'artifact') {
+  } else if (type === 'job') {
+    if (!String(ui.jobId || '').trim()) return `${where}是任务进度界面，必须指定「任务 ID」取自工具返回的哪个字段（例如 ticketId）`;
+  } else if (type === 'artifact') {
+    const data = ui.data;
+    if (!data || typeof data !== 'object' || !String(data.html || '').trim()) {
+      return `${where}是产出物界面，必须指定「HTML 内容」取自工具返回的哪个字段（例如 html）`;
+    }
+  } else {
     return `${where}的界面类型不合法（open_form / job / artifact / custom.<名称>）`;
   }
   return '';
@@ -2056,7 +2328,7 @@ function validateBindingDraft(): string {
     return `工具「${toolLabel(tool)}」已经有一条绑定；每个工具只能绑定一个界面`;
   }
   const when = bindingEditor.when.trim();
-  if (when && !when.startsWith('$.')) return '触发条件需是以 $. 开头的路径（例如 $.ok）；留空表示总是触发';
+  if (when && !when.startsWith('$.')) return '自定义触发条件需是以 $. 开头的路径（例如 $.ok）；一般直接用上面的预设即可';
   return '';
 }
 
@@ -2136,6 +2408,69 @@ function validateFlowsAndBindings(): string {
     if (problem) return problem;
   }
   return '';
+}
+
+/* ---- T-0114b：AI 生成流程（建议只进草稿；保存/发布后才生效） ---- */
+
+interface AiFlowState {
+  intent: string;
+  loading: boolean;
+  error: string;
+  result: BusinessAgentAiFlowResult | null;
+  confirmApply: boolean;
+}
+
+const aiFlow = reactive<AiFlowState>({ intent: '', loading: false, error: '', result: null, confirmApply: false });
+
+const aiExtraTools = computed<string[]>(() => {
+  const list = aiFlow.result?.proposal?.recommendedTools || [];
+  return list.filter((tool) => tool && !form.toolAllowlist.includes(tool));
+});
+
+async function runAiFlowSuggest(): Promise<void> {
+  if (aiFlow.loading) return;
+  const intent = aiFlow.intent.trim();
+  aiFlow.confirmApply = false;
+  if (!intent) {
+    aiFlow.error = '先用一两句话描述你的业务需求（用户要做什么、会经历哪些环节）';
+    return;
+  }
+  aiFlow.loading = true;
+  aiFlow.error = '';
+  aiFlow.result = null;
+  try {
+    const res = await aiSuggestFlow(intent, agent.value?.id);
+    aiFlow.result = res;
+    if (!res.ok) aiFlow.error = res.error || 'AI 没有给出可用的建议';
+  } catch (error: any) {
+    aiFlow.error = `AI 生成失败：${errorText(error)}`;
+  } finally {
+    aiFlow.loading = false;
+  }
+}
+
+function askApplyAiFlow(): void {
+  const proposal = aiFlow.result?.proposal;
+  if (!proposal) return;
+  if (!form.flows.length && !form.uiBindings.length && !aiExtraTools.value.length) {
+    applyAiFlowProposal();
+    return;
+  }
+  aiFlow.confirmApply = true;
+}
+
+function applyAiFlowProposal(): void {
+  const proposal = aiFlow.result?.proposal;
+  if (!proposal) return;
+  form.flows = cloneJson(proposal.flows || []);
+  form.uiBindings = cloneJson(proposal.uiBindings || []);
+  const extra = aiExtraTools.value;
+  if (extra.length) form.toolAllowlist = [...form.toolAllowlist, ...extra];
+  closeStage();
+  closeBindingEditor();
+  flowRename.index = -1;
+  aiFlow.confirmApply = false;
+  message.success('已应用到草稿：请检查阶段与绑定，点右上角「保存」持久化，点「发布」生效');
 }
 
 function fail(message: string, section?: SectionKey): null {
@@ -3336,12 +3671,192 @@ onMounted(() => {
   color: #5a6880;
   font-size: 11.5px;
 }
+.slot-required {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #fdeef0;
+  color: #c4374d;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.slot-prefix {
+  color: #7a8797;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.binding-slots {
+  margin-top: 12px;
+  padding: 10px 12px 8px;
+  border: 1px solid #e3eaf6;
+  border-radius: 10px;
+  background: #fff;
+}
+.binding-slots-title {
+  margin-bottom: 8px;
+  color: #26344f;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.binding-slots-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.binding-advanced-toggle {
+  margin-top: 2px;
+}
+.stage-card--readonly {
+  cursor: default;
+}
+.ai-flow-card {
+  padding: 14px 14px 12px;
+  border: 1px solid #d9e4fb;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f8faff, #ffffff);
+}
+.ai-flow-input-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.ai-flow-intent {
+  flex: 1;
+  min-width: 0;
+}
+.ai-flow-run-btn {
+  flex: none;
+}
+.ai-flow-error {
+  margin-top: 8px;
+}
+.ai-flow-result {
+  margin-top: 12px;
+}
+.ai-flow-rationale {
+  margin: 0 0 8px;
+  color: #26344f;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.ai-flow-block {
+  margin-bottom: 12px;
+}
+.ai-flow-block-title {
+  margin-bottom: 6px;
+  color: #26344f;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.ai-flow-flow {
+  margin-bottom: 8px;
+}
+.ai-flow-flow-title {
+  margin-bottom: 6px;
+  color: #17233d;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ai-flow-flow-title code {
+  margin-left: 4px;
+  color: #7a8797;
+  font-size: 11px;
+}
+.ai-flow-binding {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 3px 0;
+  color: #26344f;
+  font-size: 12.5px;
+}
+.ai-flow-binding-tool {
+  font-weight: 600;
+}
+.ai-flow-binding-when {
+  color: #7a8797;
+  font-size: 11.5px;
+}
+.ai-flow-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ai-flow-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #edf3ff;
+  color: #2f6bff;
+  font-size: 11.5px;
+}
+.ai-flow-tag code {
+  color: #5a6880;
+  font-size: 10.5px;
+}
+.ai-flow-gaps {
+  padding: 10px 12px 8px;
+  border: 1px solid #f1e0c0;
+  border-radius: 10px;
+  background: #fffaf0;
+}
+.ai-flow-gap {
+  padding: 4px 0;
+  color: #26344f;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.ai-flow-gap-title {
+  margin: 0 6px;
+  color: #17233d;
+}
+.ai-flow-gap-purpose {
+  color: #5a6880;
+  font-size: 12px;
+}
+.ai-flow-questions {
+  margin: 0;
+  padding-left: 18px;
+  color: #26344f;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.ai-flow-warnings {
+  padding: 8px 12px;
+  border: 1px dashed #cdd7e8;
+  border-radius: 10px;
+  background: #fbfcff;
+  color: #7a8797;
+}
+.ai-flow-apply-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px dashed #d9e4fb;
+}
+.ai-flow-confirm-text {
+  color: #b26a00;
+  font-size: 12.5px;
+}
 @media (max-width: 680px) {
   .flow-field-grid {
     grid-template-columns: 1fr;
   }
   .binding-row {
     flex-direction: column;
+  }
+  .ai-flow-input-row {
+    flex-direction: column;
+    align-items: stretch;
   }
   .page-usage {
     margin-left: 0;

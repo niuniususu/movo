@@ -408,6 +408,50 @@ export async function aiSuggest(intent: string, agentId?: string): Promise<Busin
   return result as BusinessAgentAiSuggestResult;
 }
 
+/** One UI component the AI thinks must be created before the flow can work. */
+export interface BusinessAgentAiNewUiNeed {
+  title: string;
+  kind: 'form' | 'component' | string;
+  purpose: string;
+  fields: string[];
+  actions: Array<{ name: string; label: string }>;
+}
+
+/** Draft proposal returned by `POST /business-agents/ai-suggest-flow` (T-0114b). */
+export interface BusinessAgentAiFlowProposal {
+  flows: BusinessAgentFlow[];
+  uiBindings: BusinessAgentUiBinding[];
+  recommendedTools: string[];
+  newUiNeeds: BusinessAgentAiNewUiNeed[];
+  missingTools: Array<{ need: string; reason: string }>;
+  questions: string[];
+  rationale: string;
+}
+
+export interface BusinessAgentAiFlowResult {
+  ok: boolean;
+  source?: string;
+  error?: string;
+  warnings?: string[];
+  model?: { name?: string; displayName?: string; instanceId?: string } | null;
+  proposal?: BusinessAgentAiFlowProposal;
+}
+
+/**
+ * Ask the tenant's default chat model for a flow + UI-binding draft. Nothing is
+ * written by the backend; the caller applies the proposal to the local draft.
+ */
+export async function aiSuggestFlow(intent: string, agentId?: string): Promise<BusinessAgentAiFlowResult> {
+  const body: Record<string, string> = { intent };
+  if (agentId) body.agentId = agentId;
+  const { data } = await apiClient.post<BusinessAgentAiFlowResult>('/api/business-agents/ai-suggest-flow', body, {
+    timeout: 180000,
+  });
+  const raw = data as any;
+  const result = raw && !raw.proposal && raw.data && raw.data.proposal ? raw.data : raw;
+  return result as BusinessAgentAiFlowResult;
+}
+
 export type ToolCatalogLayer = 'base' | 'plugin' | 'business';
 
 export interface ToolCatalogItem {
