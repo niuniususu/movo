@@ -11,7 +11,7 @@
     </header>
 
     <n-alert type="info" :bordered="false" class="pp-alert" title="工具 ≠ UI 组件">
-      <strong>工具</strong>是模型调用的动作（搜索、导出、生成标书…）；<strong>UI 组件</strong>是对话里给人看的界面（表单、审校看板、结果卡），在本步骤从组件库选择并绑定为 Agent 的 pages。<strong>插件</strong>是提供能力（工具/渲染协议）的包，例如 A2UI 插件带来 A2UI 界面生成工具；业务 UI 组件不放 A2UI 插件里。工具结果展示成哪个组件，由「高级编辑」的 flows / uiBindings 编排（复杂流程才需要）。
+      <strong>工具</strong>是模型调用的动作（搜索、导出、生成标书…）；<strong>UI 组件</strong>是对话里给人看的界面（表单、审校看板、结果卡），在本步骤从组件库选择并绑定为 Agent 的 pages。<strong>插件</strong>是提供能力（工具/渲染协议）的包，例如 A2UI 插件带来 A2UI 界面生成工具；业务 UI 组件不放 A2UI 插件里。工具结果展示成哪个组件、流程按什么阶段推进，到「高级编辑 → 流程与界面」里查看和修改（复杂流程才需要）。
     </n-alert>
 
     <n-alert v-if="suggestedKinds.length" type="info" :bordered="false" class="pp-alert">

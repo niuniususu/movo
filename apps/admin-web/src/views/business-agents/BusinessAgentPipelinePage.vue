@@ -173,6 +173,7 @@
               :loading="optionsLoading"
               :error="previewOptionsError"
               @retry="loadOptions"
+              @open-flows="openFlowsEditor"
             />
           </div>
         </div>
@@ -715,6 +716,10 @@ function goBack(): void {
 
 function openAdvanced(): void {
   void router.push({ name: 'BusinessAgentConfig', params: { id: agentId.value } });
+}
+
+function openFlowsEditor(): void {
+  void router.push({ name: 'BusinessAgentConfig', params: { id: agentId.value }, query: { section: 'flows' } });
 }
 
 /* -------------------------------- persistence -------------------------------- */

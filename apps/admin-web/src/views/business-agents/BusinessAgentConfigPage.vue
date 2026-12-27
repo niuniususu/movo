@@ -492,6 +492,300 @@
                     <p class="field-hint">{{ t('businessAgents.form.entryHint') }}</p>
                   </div>
                 </div>
+
+                <!-- 流程与界面 -->
+                <div v-else-if="activeSection === 'flows'" class="config-section flows-section" data-section-body="flows">
+                  <n-alert type="info" :bordered="false" class="flows-intro">
+                    流程 = 用户完成一件事要经过的几个阶段。每个阶段由一次「工具返回结果 → 弹出界面」的绑定触发：先在这里看全每个流程的所有阶段，再点阶段或绑定修改。改完点右上角「保存」写入草稿，点「发布」才会在对话中生效。
+                    <span class="flows-intro-note">注意：插件工具直接返回的界面（例如路书插件的 travel_plan_form）不经过这里的绑定，对应阶段会显示「尚未绑定触发工具」，属正常。</span>
+                  </n-alert>
+
+                  <div class="flows-stats" data-flows-stats>
+                    <span class="flows-stat"><strong>{{ form.flows.length }}</strong> 个流程</span>
+                    <span class="flows-stat"><strong>{{ totalStageCount }}</strong> 个阶段</span>
+                    <span class="flows-stat"><strong>{{ agentPages.length }}</strong> 个界面</span>
+                    <span class="flows-stat"><strong>{{ form.uiBindings.length }}</strong> 条绑定</span>
+                  </div>
+
+                  <!-- 流程与阶段 -->
+                  <section class="flows-block" data-flows-block="flows">
+                    <header class="flows-block-head">
+                      <div class="flows-block-heading">
+                        <h3 class="flows-block-title">流程与阶段</h3>
+                        <p class="flows-block-desc">一个流程就是一条从左到右的阶段轨道；点任意阶段卡，在下方修改它的标题、类型和目标页面。</p>
+                      </div>
+                      <n-button secondary size="small" class="flows-add-flow-btn" @click="addFlow">
+                        <template #icon><n-icon :component="AddOutline" /></template>
+                        新建流程
+                      </n-button>
+                    </header>
+
+                    <div v-if="!form.flows.length" class="flows-empty" data-flows-empty>
+                      还没有流程。没有流程时界面仍可由绑定直接弹出，但对话里不会出现「第 N 步 / 共 M 步」的流程进度。点「新建流程」开始。
+                    </div>
+
+                    <article v-for="(flow, fi) in form.flows" :key="`flow-${fi}`" class="flow-card" :data-flow-card="flow.id">
+                      <header class="flow-card-head">
+                        <div class="flow-card-title-row">
+                          <span class="flow-card-index">流程 {{ fi + 1 }}</span>
+                          <h4 class="flow-card-title">{{ flow.title || '（未命名流程）' }}</h4>
+                          <code class="flow-card-id">{{ flow.id || '（缺少 ID）' }}</code>
+                          <span class="flow-card-count">{{ flow.steps.length }} 个阶段</span>
+                        </div>
+                        <div class="flow-card-actions">
+                          <n-button text size="small" type="primary" class="flow-rename-btn" @click="startRenameFlow(fi)">
+                            <template #icon><n-icon :component="CreateOutline" /></template>
+                            重命名
+                          </n-button>
+                          <n-button text size="small" type="error" class="flow-delete-btn" @click="removeFlow(fi)">
+                            <template #icon><n-icon :component="TrashOutline" /></template>
+                            删除流程
+                          </n-button>
+                        </div>
+                      </header>
+
+                      <div v-if="flowRename.index === fi" class="flow-rename-row" data-flow-rename>
+                        <n-input v-model:value="flowRename.title" size="small" class="flow-rename-title" maxlength="120" placeholder="流程名称，例如：标书编制" />
+                        <n-input v-model:value="flowRename.id" size="small" class="flow-rename-id" maxlength="48" placeholder="流程 ID，例如：bid" />
+                        <n-button size="small" type="primary" class="flow-rename-save" @click="finishRenameFlow(fi)">确定</n-button>
+                        <n-button size="small" secondary class="flow-rename-cancel" @click="flowRename.index = -1">取消</n-button>
+                      </div>
+                      <p v-if="flowRename.index === fi" class="field-hint flow-rename-hint">
+                        流程 ID 用于运行记录：小写字母开头，只能含小写字母、数字、下划线、短横线（2–48 位）。改 ID 后旧运行记录不会跟随。
+                      </p>
+
+                      <div class="stage-track" role="list" :aria-label="`${flow.title || flow.id} 的阶段`">
+                        <template v-for="(step, si) in flow.steps" :key="`step-${si}`">
+                          <div class="stage-item" role="listitem">
+                            <button
+                              type="button"
+                              class="stage-card"
+                              :class="[`stage-card--${stageKind(step)}`, { 'is-selected': selectedStage.flow === fi && selectedStage.step === si }]"
+                              :data-stage-card="`${flow.id}:${si}`"
+                              :data-stage-type="step.type"
+                              :aria-pressed="selectedStage.flow === fi && selectedStage.step === si"
+                              @click="selectStage(fi, si)"
+                            >
+                              <span class="stage-card-top">
+                                <span class="stage-num">{{ si + 1 }}</span>
+                                <span class="stage-type">{{ stageTypeLabel(step.type) }}</span>
+                                <span v-if="step.optional" class="stage-optional">可选</span>
+                              </span>
+                              <span class="stage-card-title">{{ stageTitle(step) }}</span>
+                              <span v-if="stageTarget(step)" class="stage-card-target">{{ stageTarget(step) }}</span>
+                              <span class="stage-card-trigger" :class="{ 'is-unbound': !stageTriggers(step).length }">
+                                {{ stageTriggerText(step) }}
+                              </span>
+                            </button>
+                          </div>
+                          <span v-if="si < flow.steps.length - 1" class="stage-arrow" aria-hidden="true">→</span>
+                        </template>
+                        <button type="button" class="stage-add-card" :data-stage-add="flow.id" @click="addStage(fi)">
+                          <n-icon :component="AddOutline" />
+                          <span>添加阶段</span>
+                        </button>
+                      </div>
+
+                      <div v-if="selectedStep && selectedStage.flow === fi" class="stage-editor" data-stage-editor>
+                        <div class="stage-editor-head">
+                          <span class="stage-editor-title">编辑阶段 {{ selectedStage.step + 1 }} / {{ flow.steps.length }}</span>
+                          <n-button text size="small" class="stage-editor-close" @click="closeStage">收起</n-button>
+                        </div>
+                        <div class="flow-field-grid">
+                          <div class="flow-field flow-field--wide">
+                            <label class="flow-label">阶段标题（给用户看的步骤名）</label>
+                            <n-input
+                              :value="selectedStep.title || ''"
+                              size="small"
+                              class="stage-title-input"
+                              maxlength="100"
+                              placeholder="例如：确认投标需求"
+                              @update:value="(value) => setStageTitle(fi, selectedStage.step, value)"
+                            />
+                          </div>
+                          <div class="flow-field">
+                            <label class="flow-label">阶段类型</label>
+                            <n-select
+                              :value="selectedStep.type"
+                              size="small"
+                              class="stage-type-select"
+                              :options="stageTypeOptions"
+                              @update:value="(value) => setStageType(fi, selectedStage.step, value)"
+                            />
+                          </div>
+                          <div v-if="selectedStep.type === 'open_form'" class="flow-field">
+                            <label class="flow-label">目标页面（表单）</label>
+                            <n-select
+                              :value="selectedStep.pageId || null"
+                              size="small"
+                              class="stage-page-select"
+                              filterable
+                              :options="formPageOptions"
+                              placeholder="选择表单页面"
+                              @update:value="(value) => setStageTarget(fi, selectedStage.step, 'pageId', value)"
+                            />
+                          </div>
+                          <div v-if="selectedStep.type === 'custom'" class="flow-field">
+                            <label class="flow-label">目标组件（交互组件）</label>
+                            <n-select
+                              :value="selectedStep.componentId || null"
+                              size="small"
+                              class="stage-component-select"
+                              filterable
+                              :options="componentPageOptions"
+                              placeholder="选择交互组件"
+                              @update:value="(value) => setStageTarget(fi, selectedStage.step, 'componentId', value)"
+                            />
+                          </div>
+                        </div>
+                        <p v-if="stagePageProblem(selectedStep)" class="field-hint field-hint-error stage-page-problem">{{ stagePageProblem(selectedStep) }}</p>
+                        <div class="stage-editor-foot">
+                          <div class="stage-editor-optional">
+                            <n-switch
+                              :value="!!selectedStep.optional"
+                              size="small"
+                              class="stage-optional-switch"
+                              @update:value="(value) => setStageOptional(fi, selectedStage.step, value)"
+                            />
+                            <span>可选阶段（没完成也不阻塞后面的阶段）</span>
+                          </div>
+                          <div class="stage-editor-actions">
+                            <n-button size="small" secondary class="stage-move-up" :disabled="selectedStage.step === 0" @click="moveStage(fi, selectedStage.step, -1)">上移</n-button>
+                            <n-button size="small" secondary class="stage-move-down" :disabled="selectedStage.step === flow.steps.length - 1" @click="moveStage(fi, selectedStage.step, 1)">下移</n-button>
+                            <n-button size="small" secondary type="error" class="stage-remove-btn" @click="removeStage(fi, selectedStage.step)">删除阶段</n-button>
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  </section>
+
+                  <!-- 界面绑定 -->
+                  <section class="flows-block" data-flows-block="bindings">
+                    <header class="flows-block-head">
+                      <div class="flows-block-heading">
+                        <h3 class="flows-block-title">界面绑定（工具结果 → 界面）</h3>
+                        <p class="flows-block-desc">模型调用某个工具后，若返回结果满足条件，就自动弹出对应界面。流程里每个阶段就是靠这里的绑定触发的；按工具的中文名选择即可，不必记编译名。</p>
+                      </div>
+                      <n-button secondary size="small" class="flows-add-binding-btn" @click="openNewBinding">
+                        <template #icon><n-icon :component="AddOutline" /></template>
+                        新增绑定
+                      </n-button>
+                    </header>
+
+                    <div v-if="!form.uiBindings.length" class="flows-empty" data-bindings-empty>
+                      还没有界面绑定。没有绑定时，工具结果只作为普通文字返回，不会弹出表单、进度卡或交互组件。
+                    </div>
+
+                    <div
+                      v-for="(binding, bi) in form.uiBindings"
+                      :key="`binding-${bi}`"
+                      class="binding-row"
+                      :class="{ 'is-editing': bindingEditor.open && bindingEditor.index === bi }"
+                      :data-binding-row="binding.tool"
+                    >
+                      <div class="binding-main">
+                        <div class="binding-tool">
+                          <span class="binding-tool-label">{{ toolLabel(binding.tool) }}</span>
+                          <code class="binding-tool-code">{{ binding.tool }}</code>
+                          <span v-if="!form.toolAllowlist.includes(binding.tool)" class="binding-warn">不在工具白名单</span>
+                        </div>
+                        <div class="binding-flow">
+                          <span class="binding-when"><span class="binding-k">条件</span> <code>{{ binding.when || '（总是）' }}</code></span>
+                          <span class="binding-arrow" aria-hidden="true">→</span>
+                          <span class="binding-ui"><span class="binding-k">界面</span> {{ directiveLabel(binding) }}</span>
+                          <span v-if="bindingStage(binding)" class="binding-stage">阶段 {{ bindingStage(binding) }}</span>
+                        </div>
+                      </div>
+                      <div class="binding-actions">
+                        <n-button text size="small" type="primary" class="binding-edit-btn" @click="openEditBinding(bi)">编辑</n-button>
+                        <n-button text size="small" type="error" class="binding-delete-btn" @click="removeBinding(bi)">删除</n-button>
+                      </div>
+                    </div>
+
+                    <div v-if="bindingEditor.open" class="binding-editor" data-binding-editor>
+                      <div class="binding-editor-head">
+                        <span class="binding-editor-title">{{ bindingEditor.index === -1 ? '新增界面绑定' : '编辑界面绑定' }}</span>
+                        <span class="binding-editor-sub">{{ bindingEditor.index === -1 ? '选一个工具，指定它返回后弹出什么界面' : `工具：${toolLabel(bindingEditor.tool)}` }}</span>
+                        <n-button text size="small" class="binding-editor-cancel" @click="closeBindingEditor">取消</n-button>
+                      </div>
+                      <div class="flow-field-grid">
+                        <div class="flow-field flow-field--wide">
+                          <label class="flow-label">触发工具（本 Agent 工具白名单里的工具）</label>
+                          <n-select
+                            v-model:value="bindingEditor.tool"
+                            size="small"
+                            filterable
+                            class="binding-tool-select"
+                            :options="bindingToolOptions"
+                            placeholder="选择工具"
+                          />
+                        </div>
+                        <div class="flow-field">
+                          <label class="flow-label">触发条件（when，JSONPath）</label>
+                          <n-input v-model:value="bindingEditor.when" size="small" class="binding-when-input" placeholder="$.ok" />
+                        </div>
+                        <div class="flow-field">
+                          <label class="flow-label">界面类型</label>
+                          <n-select v-model:value="bindingEditorKind" size="small" class="binding-kind-select" :options="bindingKindOptions" />
+                        </div>
+                        <div v-if="bindingEditorKind === 'open_form'" class="flow-field">
+                          <label class="flow-label">目标页面（表单）</label>
+                          <n-select v-model:value="bindingEditorPageId" size="small" filterable class="binding-page-select" :options="formPageOptions" placeholder="选择表单页面" />
+                        </div>
+                        <template v-if="bindingEditorKind === 'custom'">
+                          <div class="flow-field">
+                            <label class="flow-label">目标组件（交互组件）</label>
+                            <n-select v-model:value="bindingEditorComponentId" size="small" filterable class="binding-component-select" :options="componentPageOptions" placeholder="选择交互组件" />
+                          </div>
+                          <div class="flow-field">
+                            <label class="flow-label">自定义类型名（custom.&lt;名称&gt;）</label>
+                            <n-input v-model:value="bindingEditorCustomName" size="small" class="binding-custom-name" placeholder="例如 bidReview" />
+                          </div>
+                        </template>
+                      </div>
+                      <p v-if="bindingEditorKind === 'open_form' && !formPageOptions.length" class="field-hint field-hint-error">本 Agent 还没有表单页：先到「流水线向导 → 绑定 UI」添加表单页，再回来绑定。</p>
+                      <p v-if="bindingEditorKind === 'custom' && !componentPageOptions.length" class="field-hint field-hint-error">本 Agent 还没有交互组件页：先到「流水线向导 → 绑定 UI」从组件库添加交互组件，再回来绑定。</p>
+                      <p v-if="!form.toolAllowlist.length" class="field-hint field-hint-error">本 Agent 还没有配置工具白名单：先到「工具与审批」勾选工具，这里才有可选的触发工具。</p>
+                      <div class="flow-field">
+                        <label class="flow-label">结果映射 JSON（高级）：决定界面里显示什么数据</label>
+                        <n-input
+                          v-model:value="bindingEditor.jsonText"
+                          class="mono-input binding-json-input"
+                          type="textarea"
+                          :autosize="{ minRows: 4, maxRows: 12 }"
+                        />
+                        <p class="field-hint">
+                          这是上面「界面类型 / 目标」的完整形态，可补充 <code>title</code>、<code>data</code> 等字段（值写 <code>$.字段</code> 表示从工具返回结果里取值）。改动上面的结构化字段会重写这里；保存此绑定时以这里的 JSON 为准。
+                        </p>
+                      </div>
+                      <p v-if="bindingEditor.error" class="field-hint field-hint-error binding-editor-error" data-binding-error>{{ bindingEditor.error }}</p>
+                      <div class="binding-editor-actions">
+                        <n-button type="primary" size="small" class="binding-save-btn" @click="commitBindingEditor">保存此绑定</n-button>
+                        <span class="field-hint">只写入草稿；点右上角「保存」持久化，点「发布」后在对话中生效。</span>
+                      </div>
+                    </div>
+                  </section>
+
+                  <!-- 界面清单 -->
+                  <section class="flows-block" data-flows-block="pages">
+                    <header class="flows-block-head">
+                      <div class="flows-block-heading">
+                        <h3 class="flows-block-title">界面清单（本 Agent 已绑定的页面）</h3>
+                        <p class="flows-block-desc">表单页和交互组件页在「流水线向导 → 绑定 UI」里从 UI 组件库选择并保存为 pages 快照；这里只读展示，供上面选目标时对照。</p>
+                      </div>
+                      <n-button secondary size="small" class="flows-goto-pipeline-btn" @click="openPipeline">去流水线向导绑定 UI</n-button>
+                    </header>
+                    <div v-if="!agentPages.length" class="flows-empty">本 Agent 还没有绑定任何页面。到「流水线向导 → 绑定 UI」从组件库选择表单或交互组件。</div>
+                    <div v-for="page in agentPages" :key="page.id" class="page-row" :data-page-id="page.id">
+                      <span class="page-kind-badge" :class="pageKind(page) === 'component' ? 'page-kind--component' : 'page-kind--form'">
+                        {{ pageKind(page) === 'component' ? '交互组件' : '表单' }}
+                      </span>
+                      <span class="page-title">{{ page.title }}</span>
+                      <code class="page-id">{{ page.id }}</code>
+                      <span class="page-usage">{{ pageUsage(page) }}</span>
+                    </div>
+                  </section>
+                </div>
               </n-form>
 
               <footer class="panel-footer">
@@ -583,6 +877,7 @@ import {
   type SelectOption,
 } from 'naive-ui';
 import {
+  AddOutline,
   AlertCircleOutline,
   ArrowBackOutline,
   BookOutline,
@@ -591,8 +886,10 @@ import {
   ChevronForwardOutline,
   ColorPaletteOutline,
   ConstructOutline,
+  CreateOutline,
   ExtensionPuzzleOutline,
   GitNetworkOutline,
+  LayersOutline,
   PersonOutline,
   PlayCircleOutline,
   RocketOutline,
@@ -600,6 +897,7 @@ import {
   SparklesOutline,
   StopCircleOutline,
   TimeOutline,
+  TrashOutline,
 } from '@vicons/ionicons5';
 import {
   disableBusinessAgent,
@@ -611,10 +909,14 @@ import {
   publishBusinessAgent,
   updateBusinessAgent,
   type BusinessAgent,
+  type BusinessAgentFlow,
+  type BusinessAgentFlowStep,
+  type BusinessAgentPage,
   type BusinessAgentPayload,
   type BusinessAgentPluginOption,
   type BusinessAgentSubAgent,
   type BusinessAgentTheme,
+  type BusinessAgentUiBinding,
 } from '@/api/business-agents';
 import { fetchSkills, type SkillItem } from '@/api/skills';
 import { fetchToolCatalog, fetchTools, type ExternalToolItem, type ToolCatalogItem } from '@/api/tools';
@@ -623,7 +925,7 @@ import { fetchDirectoryTree, type KnowledgeDirectoryNode } from '@/api/knowledge
 import { t } from '@/composables/i18n';
 import BusinessAgentVersionsDrawer from './BusinessAgentVersionsDrawer.vue';
 
-type SectionKey = 'basic' | 'prompt' | 'skills' | 'tools' | 'subAgents' | 'knowledge' | 'plugins' | 'appearance';
+type SectionKey = 'basic' | 'prompt' | 'skills' | 'tools' | 'flows' | 'subAgents' | 'knowledge' | 'plugins' | 'appearance';
 type ConfirmKind = 'publish' | 'disable' | 'enable';
 
 interface ConfigSection {
@@ -642,6 +944,7 @@ const sections: ConfigSection[] = [
   { key: 'prompt', labelKey: 'businessAgents.config.nav.prompt', descKey: 'businessAgents.config.desc.prompt', icon: ChatbubbleEllipsesOutline },
   { key: 'skills', labelKey: 'businessAgents.config.nav.skills', descKey: 'businessAgents.config.desc.skills', icon: SparklesOutline },
   { key: 'tools', labelKey: 'businessAgents.config.nav.tools', descKey: 'businessAgents.config.desc.tools', icon: ConstructOutline },
+  { key: 'flows', labelKey: 'businessAgents.config.nav.flows', descKey: 'businessAgents.config.desc.flows', icon: LayersOutline },
   { key: 'subAgents', labelKey: 'businessAgents.config.nav.subAgents', descKey: 'businessAgents.config.desc.subAgents', icon: GitNetworkOutline },
   { key: 'knowledge', labelKey: 'businessAgents.config.nav.knowledge', descKey: 'businessAgents.config.desc.knowledge', icon: BookOutline },
   { key: 'plugins', labelKey: 'businessAgents.config.nav.plugins', descKey: 'businessAgents.config.desc.plugins', icon: ExtensionPuzzleOutline },
@@ -705,6 +1008,8 @@ const form = reactive({
   cardsText: '',
   entryText: '',
   reasoningLevel: null as string | null,
+  flows: [] as BusinessAgentFlow[],
+  uiBindings: [] as BusinessAgentUiBinding[],
   status: 'draft',
 });
 
@@ -759,6 +1064,7 @@ function statusTagType(status: string): 'success' | 'warning' | 'default' {
 
 function badgeFor(key: SectionKey): string | number {
   if (key === 'skills') return form.skillIds.length || '';
+  if (key === 'flows') return form.flows.length || '';
   if (key === 'subAgents') return form.subAgents.length || '';
   if (key === 'knowledge') return form.knowledgeBaseIds.length || '';
   if (key === 'plugins') return form.pluginIds.length || '';
@@ -817,7 +1123,12 @@ function fillForm(detail: BusinessAgent): void {
   form.cardsText = detail.cards?.length ? JSON.stringify(detail.cards, null, 2) : '';
   form.entryText = detail.entry && Object.keys(detail.entry).length ? JSON.stringify(detail.entry, null, 2) : '';
   form.reasoningLevel = detail.reasoningLevel || null;
+  form.flows = cloneJson(detail.flows || []);
+  form.uiBindings = cloneJson(detail.uiBindings || []);
   form.status = detail.status || 'draft';
+  closeStage();
+  flowRename.index = -1;
+  closeBindingEditor();
   formError.value = '';
 }
 
@@ -882,7 +1193,7 @@ async function loadAgents(): Promise<void> {
 async function loadAgent(resetSection = false): Promise<void> {
   const id = String(route.params.id || '');
   if (resetSection) {
-    activeSection.value = 'basic';
+    activeSection.value = sectionFromQuery();
     formError.value = '';
     pending.value = null;
     versionsVisible.value = false;
@@ -1222,6 +1533,611 @@ function updateSubAgentKeys(keys: string[] | null): void {
   });
 }
 
+/* -------------------------------------------------------------------------- */
+/* 流程与界面（flows / uiBindings）                                              */
+/* -------------------------------------------------------------------------- */
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value ?? null)) as T;
+}
+
+function sectionFromQuery(): SectionKey {
+  const requested = String(route.query.section || '');
+  return (sections.some((item) => item.key === requested) ? requested : 'basic') as SectionKey;
+}
+
+/** Pages are owned by the pipeline wizard (pages snapshot); this section only reads them. */
+const agentPages = computed<BusinessAgentPage[]>(() => agent.value?.pages || []);
+
+function pageKind(page: BusinessAgentPage): 'form' | 'component' {
+  return page.kind === 'component' ? 'component' : 'form';
+}
+
+const formPages = computed(() => agentPages.value.filter((page) => pageKind(page) === 'form'));
+const componentPages = computed(() => agentPages.value.filter((page) => pageKind(page) === 'component'));
+
+const formPageOptions = computed<SelectOption[]>(() =>
+  formPages.value.map((page) => ({ label: `${page.title}（${page.id}）`, value: page.id })),
+);
+const componentPageOptions = computed<SelectOption[]>(() =>
+  componentPages.value.map((page) => ({ label: `${page.title}（${page.id}）`, value: page.id })),
+);
+
+const stageTypeOptions: SelectOption[] = [
+  { label: '打开表单 · 用户在表单里填写或确认', value: 'open_form' },
+  { label: '任务进度 · 后台任务的进度卡', value: 'job' },
+  { label: '交互组件 · 自定义看板 / 比选卡', value: 'custom' },
+  { label: '产出物 · HTML 文档（标书 / 路书等）', value: 'artifact' },
+];
+
+const bindingKindOptions: SelectOption[] = [
+  { label: '打开表单', value: 'open_form' },
+  { label: '任务进度', value: 'job' },
+  { label: '交互组件', value: 'custom' },
+  { label: '产出物', value: 'artifact' },
+];
+
+const STAGE_TYPE_LABELS: Record<string, string> = {
+  open_form: '表单',
+  job: '任务',
+  custom: '组件',
+  artifact: '产出',
+};
+
+function stageKind(step: BusinessAgentFlowStep): string {
+  return STAGE_TYPE_LABELS[step.type] ? step.type : 'open_form';
+}
+
+function stageTypeLabel(type: string): string {
+  return STAGE_TYPE_LABELS[type] || type || '未知';
+}
+
+function stageTargetPage(step: BusinessAgentFlowStep): BusinessAgentPage | undefined {
+  if (step.type === 'open_form') return agentPages.value.find((page) => page.id === step.pageId);
+  if (step.type === 'custom') return agentPages.value.find((page) => page.id === step.componentId);
+  return undefined;
+}
+
+function stageTitle(step: BusinessAgentFlowStep): string {
+  const title = String(step.title || '').trim();
+  if (title) return title;
+  const page = stageTargetPage(step);
+  if (page?.title) return page.title;
+  return stageTypeLabel(step.type);
+}
+
+function stageTarget(step: BusinessAgentFlowStep): string {
+  if (step.type === 'open_form') {
+    const page = stageTargetPage(step);
+    if (page) return `页面 · ${page.title}`;
+    return step.pageId ? `页面 · ${step.pageId}（不在 pages 里）` : '还没选目标页面';
+  }
+  if (step.type === 'custom') {
+    const page = stageTargetPage(step);
+    if (page) return `组件 · ${page.title}`;
+    return step.componentId ? `组件 · ${step.componentId}（不在 pages 里）` : '还没选目标组件';
+  }
+  return '';
+}
+
+/** 工具目录：编译名 → 中文显示名（工具中心 displayName / label）。 */
+const toolLabelMap = computed(() => {
+  const map = new Map<string, string>();
+  for (const item of toolCatalogItems.value) {
+    const label = String(item.label || item.displayName || item.name || '').trim();
+    if (!label) continue;
+    const names = new Set<string>();
+    if (item.compiledName) names.add(String(item.compiledName));
+    for (const name of item.compiledNames || []) names.add(String(name));
+    if (item.allowlistName) names.add(String(item.allowlistName));
+    if (item.name) names.add(String(item.name));
+    for (const name of names) if (name && !map.has(name)) map.set(name, label);
+  }
+  return map;
+});
+
+function toolLabel(tool: string): string {
+  const name = String(tool || '');
+  const fromCatalog = toolLabelMap.value.get(name);
+  if (fromCatalog) return fromCatalog;
+  const external = tools.value.find((item) => item.name === name);
+  return external?.displayName || name;
+}
+
+function bindingMatchesStep(binding: BusinessAgentUiBinding, step: BusinessAgentFlowStep): boolean {
+  const type = String(binding.ui?.type || '');
+  if (step.type === 'open_form') return type === 'open_form' && String(binding.ui?.pageId || '') === String(step.pageId || '');
+  if (step.type === 'custom') return type.startsWith('custom.') && String(binding.ui?.componentId || '') === String(step.componentId || '');
+  return type === step.type;
+}
+
+function stageTriggers(step: BusinessAgentFlowStep): string[] {
+  return form.uiBindings.filter((binding) => bindingMatchesStep(binding, step)).map((binding) => toolLabel(binding.tool));
+}
+
+function stageTriggerText(step: BusinessAgentFlowStep): string {
+  // job / artifact 绑定不带 flow id：多个流程共用同类型阶段时无法归属到单个工具，只说明「由这类绑定触发」。
+  if (step.type === 'job' || step.type === 'artifact') {
+    const bindings = form.uiBindings.filter((binding) => String(binding.ui?.type || '') === step.type);
+    if (!bindings.length) return '尚未绑定触发工具';
+    const sameTypeSteps = form.flows.reduce(
+      (total, flow) => total + flow.steps.filter((item) => item.type === step.type).length,
+      0,
+    );
+    if (bindings.length === 1 && sameTypeSteps === 1) return `由「${toolLabel(bindings[0].tool)}」触发`;
+    return `由「${stageTypeLabel(step.type)}」类绑定触发`;
+  }
+  const names = stageTriggers(step);
+  return names.length ? `由「${names.join('」「')}」触发` : '尚未绑定触发工具';
+}
+
+function bindingStage(binding: BusinessAgentUiBinding): string {
+  for (const flow of form.flows) {
+    const index = flow.steps.findIndex((step) => bindingMatchesStep(binding, step));
+    if (index >= 0) return `${flow.title || flow.id} · 第 ${index + 1} 步`;
+  }
+  return '';
+}
+
+function directiveLabel(binding: BusinessAgentUiBinding): string {
+  const ui = binding.ui || ({} as any);
+  const type = String(ui.type || '');
+  if (type === 'open_form') {
+    const page = agentPages.value.find((item) => item.id === ui.pageId);
+    return `打开表单「${page?.title || ui.pageId || '未选页面'}」`;
+  }
+  if (type === 'job') return '任务进度卡';
+  if (type === 'artifact') return '产出物（HTML 文档）';
+  if (type.startsWith('custom.')) {
+    const page = agentPages.value.find((item) => item.id === ui.componentId);
+    return `交互组件「${page?.title || ui.componentId || '未选组件'}」`;
+  }
+  return type || '（缺少界面类型）';
+}
+
+function pageUsage(page: BusinessAgentPage): string {
+  const uses: string[] = [];
+  form.flows.forEach((flow) => {
+    flow.steps.forEach((step, index) => {
+      const referenced = (step.type === 'open_form' && step.pageId === page.id) || (step.type === 'custom' && step.componentId === page.id);
+      if (referenced) uses.push(`流程「${flow.title || flow.id}」第 ${index + 1} 步`);
+    });
+  });
+  form.uiBindings.forEach((binding) => {
+    const ui = binding.ui || ({} as any);
+    if (ui.pageId === page.id || ui.componentId === page.id) uses.push(`绑定「${toolLabel(binding.tool)}」`);
+  });
+  return uses.length ? uses.join(' · ') : '未被流程或绑定引用';
+}
+
+const selectedStage = reactive({ flow: -1, step: -1 });
+const selectedStep = computed<BusinessAgentFlowStep | null>(
+  () => form.flows[selectedStage.flow]?.steps?.[selectedStage.step] || null,
+);
+const totalStageCount = computed(() => form.flows.reduce((total, flow) => total + (flow.steps?.length || 0), 0));
+
+function selectStage(flowIndex: number, stepIndex: number): void {
+  selectedStage.flow = flowIndex;
+  selectedStage.step = stepIndex;
+}
+
+function closeStage(): void {
+  selectedStage.flow = -1;
+  selectedStage.step = -1;
+}
+
+function stagePageProblem(step: BusinessAgentFlowStep): string {
+  if (step.type === 'open_form') {
+    if (!formPages.value.length) return '本 Agent 还没有表单页：先到「流水线向导 → 绑定 UI」添加表单页。';
+    if (!step.pageId) return '打开表单阶段必须选择一个目标页面。';
+    if (!formPages.value.some((page) => page.id === step.pageId)) return `页面 ${step.pageId} 不在本 Agent 的表单页里，请重新选择。`;
+  }
+  if (step.type === 'custom') {
+    if (!componentPages.value.length) return '本 Agent 还没有交互组件页：先到「流水线向导 → 绑定 UI」从组件库添加交互组件。';
+    if (!step.componentId) return '交互组件阶段必须选择一个目标组件。';
+    if (!componentPages.value.some((page) => page.id === step.componentId)) return `组件 ${step.componentId} 不在本 Agent 的交互组件页里，请重新选择。`;
+  }
+  return '';
+}
+
+const flowRename = reactive({ index: -1, title: '', id: '' });
+
+function nextFlowId(): string {
+  let index = form.flows.length + 1;
+  while (form.flows.some((flow) => flow.id === `flow-${index}`)) index += 1;
+  return `flow-${index}`;
+}
+
+function addFlow(): void {
+  const id = nextFlowId();
+  const title = `新流程 ${form.flows.length + 1}`;
+  form.flows.push({ id, title, steps: [] });
+  closeStage();
+  flowRename.index = form.flows.length - 1;
+  flowRename.title = title;
+  flowRename.id = id;
+}
+
+function startRenameFlow(flowIndex: number): void {
+  const flow = form.flows[flowIndex];
+  if (!flow) return;
+  flowRename.index = flowIndex;
+  flowRename.title = flow.title || '';
+  flowRename.id = flow.id || '';
+}
+
+function finishRenameFlow(flowIndex: number): void {
+  const flow = form.flows[flowIndex];
+  if (!flow) {
+    flowRename.index = -1;
+    return;
+  }
+  flow.title = flowRename.title.trim();
+  flow.id = flowRename.id.trim();
+  flowRename.index = -1;
+}
+
+function removeFlow(flowIndex: number): void {
+  form.flows.splice(flowIndex, 1);
+  if (flowRename.index === flowIndex) flowRename.index = -1;
+  closeStage();
+}
+
+function addStage(flowIndex: number): void {
+  const flow = form.flows[flowIndex];
+  if (!flow) return;
+  const step: BusinessAgentFlowStep = { type: 'open_form', title: '新阶段' };
+  const first = formPages.value[0];
+  if (first) step.pageId = first.id;
+  flow.steps.push(step);
+  selectStage(flowIndex, flow.steps.length - 1);
+}
+
+function setStageTitle(flowIndex: number, stepIndex: number, value: any): void {
+  const step = form.flows[flowIndex]?.steps?.[stepIndex];
+  if (!step) return;
+  step.title = String(value ?? '');
+}
+
+function setStageType(flowIndex: number, stepIndex: number, value: any): void {
+  const step = form.flows[flowIndex]?.steps?.[stepIndex];
+  if (!step) return;
+  const type = String(value || '');
+  if (!STAGE_TYPE_LABELS[type]) return;
+  step.type = type;
+  if (type === 'open_form') {
+    delete step.componentId;
+    if (!step.pageId || !formPages.value.some((page) => page.id === step.pageId)) {
+      const first = formPages.value[0];
+      if (first) step.pageId = first.id;
+      else delete step.pageId;
+    }
+  } else if (type === 'custom') {
+    delete step.pageId;
+    if (!step.componentId || !componentPages.value.some((page) => page.id === step.componentId)) {
+      const first = componentPages.value[0];
+      if (first) step.componentId = first.id;
+      else delete step.componentId;
+    }
+  } else {
+    delete step.pageId;
+    delete step.componentId;
+  }
+}
+
+function setStageTarget(flowIndex: number, stepIndex: number, field: 'pageId' | 'componentId', value: any): void {
+  const step = form.flows[flowIndex]?.steps?.[stepIndex];
+  if (!step) return;
+  const target = String(value || '');
+  if (target) step[field] = target;
+  else delete step[field];
+}
+
+function setStageOptional(flowIndex: number, stepIndex: number, value: boolean): void {
+  const step = form.flows[flowIndex]?.steps?.[stepIndex];
+  if (!step) return;
+  if (value) step.optional = true;
+  else delete step.optional;
+}
+
+function moveStage(flowIndex: number, stepIndex: number, delta: number): void {
+  const flow = form.flows[flowIndex];
+  if (!flow) return;
+  const target = stepIndex + delta;
+  if (target < 0 || target >= flow.steps.length) return;
+  const [item] = flow.steps.splice(stepIndex, 1);
+  flow.steps.splice(target, 0, item);
+  if (selectedStage.flow === flowIndex && selectedStage.step === stepIndex) selectedStage.step = target;
+}
+
+function removeStage(flowIndex: number, stepIndex: number): void {
+  const flow = form.flows[flowIndex];
+  if (!flow) return;
+  flow.steps.splice(stepIndex, 1);
+  if (selectedStage.flow !== flowIndex) return;
+  if (!flow.steps.length) {
+    closeStage();
+  } else if (selectedStage.step === stepIndex) {
+    selectedStage.step = Math.min(stepIndex, flow.steps.length - 1);
+  } else if (selectedStage.step > stepIndex) {
+    selectedStage.step -= 1;
+  }
+}
+
+interface BindingEditorState {
+  open: boolean;
+  index: number;
+  tool: string;
+  when: string;
+  ui: Record<string, any>;
+  jsonText: string;
+  error: string;
+}
+
+const bindingEditor = reactive<BindingEditorState>({
+  open: false,
+  index: -1,
+  tool: '',
+  when: '',
+  ui: {},
+  jsonText: '',
+  error: '',
+});
+
+function syncBindingJson(): void {
+  bindingEditor.jsonText = JSON.stringify(bindingEditor.ui, null, 2);
+}
+
+function camelName(raw: string): string {
+  const parts = String(raw || '').split(/[^A-Za-z0-9]+/).filter(Boolean);
+  if (!parts.length) return 'ui';
+  const head = parts[0].charAt(0).toLowerCase() + parts[0].slice(1);
+  return head + parts.slice(1).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+}
+
+const bindingEditorKind = computed<string>({
+  get: () => {
+    const type = String(bindingEditor.ui?.type || '');
+    if (type.startsWith('custom.')) return 'custom';
+    if (type === 'open_form' || type === 'job' || type === 'artifact') return type;
+    return 'open_form';
+  },
+  set: (value: any) => {
+    const kind = String(value || '');
+    const ui = bindingEditor.ui || (bindingEditor.ui = {});
+    if (kind === 'custom') {
+      delete ui.pageId;
+      if (!ui.componentId) {
+        const first = componentPages.value[0];
+        if (first) ui.componentId = first.id;
+      }
+      const suffix = String(ui.type || '').startsWith('custom.') ? String(ui.type).slice(7) : camelName(String(ui.componentId || 'ui'));
+      ui.type = `custom.${suffix}`;
+    } else if (kind === 'open_form') {
+      delete ui.componentId;
+      ui.type = 'open_form';
+      if (!ui.pageId) {
+        const first = formPages.value[0];
+        if (first) ui.pageId = first.id;
+      }
+    } else if (kind === 'job' || kind === 'artifact') {
+      delete ui.pageId;
+      delete ui.componentId;
+      ui.type = kind;
+    }
+    syncBindingJson();
+  },
+});
+
+const bindingEditorCustomName = computed<string>({
+  get: () => {
+    const type = String(bindingEditor.ui?.type || '');
+    return type.startsWith('custom.') ? type.slice(7) : '';
+  },
+  set: (value: any) => {
+    const name = String(value || '').trim() || 'ui';
+    bindingEditor.ui.type = `custom.${name}`;
+    syncBindingJson();
+  },
+});
+
+const bindingEditorPageId = computed<string | null>({
+  get: () => String(bindingEditor.ui?.pageId || '') || null,
+  set: (value: any) => {
+    const next = String(value || '');
+    if (next) bindingEditor.ui.pageId = next;
+    else delete bindingEditor.ui.pageId;
+    syncBindingJson();
+  },
+});
+
+const bindingEditorComponentId = computed<string | null>({
+  get: () => String(bindingEditor.ui?.componentId || '') || null,
+  set: (value: any) => {
+    const next = String(value || '');
+    if (next) bindingEditor.ui.componentId = next;
+    else delete bindingEditor.ui.componentId;
+    syncBindingJson();
+  },
+});
+
+const bindingToolOptions = computed<SelectOption[]>(() => {
+  const seen = new Set<string>();
+  const options: SelectOption[] = [];
+  const push = (name: string, suffix = '') => {
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    const label = toolLabel(name);
+    options.push({ label: label === name ? `${name}${suffix}` : `${label} · ${name}${suffix}`, value: name });
+  };
+  for (const name of form.toolAllowlist) push(name);
+  if (bindingEditor.open && bindingEditor.tool) {
+    push(bindingEditor.tool, form.toolAllowlist.includes(bindingEditor.tool) ? '' : ' · 不在白名单');
+  }
+  return options;
+});
+
+// 一旦改动编辑器里的内容，就清掉上一次「保存此绑定」留下的报错。
+watch(
+  () => [bindingEditor.jsonText, bindingEditor.tool, bindingEditor.when, bindingEditorKind.value],
+  () => {
+    if (bindingEditor.error) bindingEditor.error = '';
+  },
+);
+
+function openNewBinding(): void {
+  const used = new Set(form.uiBindings.map((binding) => binding.tool));
+  const tool = form.toolAllowlist.find((name) => !used.has(name)) || form.toolAllowlist[0] || '';
+  const ui: Record<string, any> = { type: 'open_form' };
+  const first = formPages.value[0];
+  if (first) ui.pageId = first.id;
+  bindingEditor.open = true;
+  bindingEditor.index = -1;
+  bindingEditor.tool = tool;
+  bindingEditor.when = '$.ok';
+  bindingEditor.ui = ui;
+  bindingEditor.error = '';
+  syncBindingJson();
+}
+
+function openEditBinding(index: number): void {
+  const binding = form.uiBindings[index];
+  if (!binding) return;
+  bindingEditor.open = true;
+  bindingEditor.index = index;
+  bindingEditor.tool = binding.tool || '';
+  bindingEditor.when = binding.when || '';
+  bindingEditor.ui = cloneJson(binding.ui || {});
+  bindingEditor.error = '';
+  syncBindingJson();
+}
+
+function closeBindingEditor(): void {
+  bindingEditor.open = false;
+  bindingEditor.index = -1;
+  bindingEditor.error = '';
+}
+
+function removeBinding(index: number): void {
+  form.uiBindings.splice(index, 1);
+  if (bindingEditor.open) {
+    if (bindingEditor.index === index) closeBindingEditor();
+    else if (bindingEditor.index > index) bindingEditor.index -= 1;
+  }
+}
+
+function uiDirectiveProblem(ui: any, where: string): string {
+  if (!ui || typeof ui !== 'object' || Array.isArray(ui)) return `${where}缺少 ui 对象`;
+  const type = String(ui.type || '').trim();
+  if (type === 'open_form') {
+    const pageId = String(ui.pageId || '');
+    if (!pageId) return `${where}是打开表单，还没选目标页面`;
+    const page = agentPages.value.find((item) => item.id === pageId);
+    if (!page) return `${where}引用的页面 ${pageId} 不在本 Agent 的 pages 里`;
+    if (pageKind(page) === 'component') return `${where}是打开表单，目标页面必须是表单页`;
+  } else if (type.startsWith('custom.')) {
+    if (!/^custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/.test(type)) return `${where}的自定义类型名不合法（custom.<名称>）`;
+    const componentId = String(ui.componentId || '');
+    if (!componentId) return `${where}是交互组件，还没选目标组件`;
+    const page = agentPages.value.find((item) => item.id === componentId);
+    if (!page) return `${where}引用的组件 ${componentId} 不在本 Agent 的 pages 里`;
+    if (pageKind(page) !== 'component') return `${where}是交互组件，目标必须是交互组件页（kind=component）`;
+  } else if (type !== 'job' && type !== 'artifact') {
+    return `${where}的界面类型不合法（open_form / job / artifact / custom.<名称>）`;
+  }
+  return '';
+}
+
+function validateBindingDraft(): string {
+  const tool = bindingEditor.tool.trim();
+  if (!tool) return '请选择触发工具';
+  if (!/^[a-zA-Z][a-zA-Z0-9_]{0,127}$/.test(tool)) return '工具名不合法';
+  if (form.uiBindings.some((binding, index) => binding.tool === tool && index !== bindingEditor.index)) {
+    return `工具「${toolLabel(tool)}」已经有一条绑定；每个工具只能绑定一个界面`;
+  }
+  const when = bindingEditor.when.trim();
+  if (when && !when.startsWith('$.')) return '触发条件需是以 $. 开头的路径（例如 $.ok）；留空表示总是触发';
+  return '';
+}
+
+function commitBindingEditor(): void {
+  bindingEditor.error = '';
+  let parsed: any;
+  try {
+    parsed = JSON.parse(bindingEditor.jsonText || '{}');
+  } catch {
+    bindingEditor.error = '结果映射 JSON 解析失败，请检查格式（引号、逗号、括号）';
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    bindingEditor.error = '结果映射必须是一个 JSON 对象';
+    return;
+  }
+  bindingEditor.ui = parsed;
+  const problem = validateBindingDraft() || uiDirectiveProblem(parsed, '这条绑定');
+  if (problem) {
+    bindingEditor.error = problem;
+    return;
+  }
+  const original = bindingEditor.index >= 0 ? form.uiBindings[bindingEditor.index] : null;
+  const next: BusinessAgentUiBinding = {
+    ...(original || {}),
+    tool: bindingEditor.tool.trim(),
+    ui: cloneJson(parsed),
+  };
+  const when = bindingEditor.when.trim();
+  if (when) next.when = when;
+  else delete next.when;
+  if (bindingEditor.index >= 0) form.uiBindings.splice(bindingEditor.index, 1, next);
+  else form.uiBindings.push(next);
+  closeBindingEditor();
+  message.success('绑定已写入草稿：点右上角「保存」持久化，点「发布」后在对话中生效');
+}
+
+function validateFlowsAndBindings(): string {
+  const seenFlowIds = new Set<string>();
+  for (const [flowIndex, flow] of form.flows.entries()) {
+    const fid = String(flow.id || '').trim();
+    const name = String(flow.title || '').trim() || fid || `第 ${flowIndex + 1} 个流程`;
+    if (!KEY_RE.test(fid)) return `流程「${name}」的 ID 不合法：小写字母开头，只能含小写字母、数字、下划线、短横线（2–48 位）`;
+    if (seenFlowIds.has(fid)) return `流程 ID「${fid}」重复，请改名`;
+    seenFlowIds.add(fid);
+    if (!String(flow.title || '').trim()) return `流程「${fid}」缺少名称`;
+    if (String(flow.title).length > 120) return `流程「${name}」的名称不能超过 120 字`;
+    if (!flow.steps.length) return `流程「${name}」还没有阶段：请至少添加一个阶段`;
+    for (const [stepIndex, step] of flow.steps.entries()) {
+      const label = `流程「${name}」第 ${stepIndex + 1} 步`;
+      if (!STAGE_TYPE_LABELS[step.type]) return `${label}的类型不合法（open_form / job / artifact / custom）`;
+      if (step.title && String(step.title).length > 100) return `${label}的标题不能超过 100 字`;
+      if (step.type === 'open_form') {
+        const page = agentPages.value.find((item) => item.id === step.pageId);
+        if (!step.pageId) return `${label}（打开表单）还没选目标页面`;
+        if (!page) return `${label}引用的页面 ${step.pageId} 不在本 Agent 的 pages 里`;
+        if (pageKind(page) === 'component') return `${label}是打开表单，目标页面必须是表单页`;
+      }
+      if (step.type === 'custom') {
+        const page = agentPages.value.find((item) => item.id === step.componentId);
+        if (!step.componentId) return `${label}（交互组件）还没选目标组件`;
+        if (!page) return `${label}引用的组件 ${step.componentId} 不在本 Agent 的 pages 里`;
+        if (pageKind(page) !== 'component') return `${label}是交互组件，目标必须是交互组件页（kind=component）`;
+      }
+    }
+  }
+  const seenTools = new Set<string>();
+  for (const [index, binding] of form.uiBindings.entries()) {
+    const where = `第 ${index + 1} 条绑定`;
+    const tool = String(binding.tool || '').trim();
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,127}$/.test(tool)) return `${where}的工具名不合法`;
+    if (seenTools.has(tool)) return `工具「${toolLabel(tool)}」重复绑定了多个界面`;
+    seenTools.add(tool);
+    const when = String(binding.when || '').trim();
+    if (when && !when.startsWith('$.')) return `${where}的触发条件需以 $. 开头（如 $.ok），留空表示总是触发`;
+    const problem = uiDirectiveProblem(binding.ui, where);
+    if (problem) return problem;
+  }
+  return '';
+}
+
 function fail(message: string, section?: SectionKey): null {
   if (section) activeSection.value = section;
   formError.value = message;
@@ -1275,6 +2191,9 @@ function buildPayload(): BusinessAgentPayload | null {
     .filter((item) => item.key && item.key !== key)
     .map((item) => ({ key: item.key, description: (item.description || '').trim().slice(0, 500) }));
 
+  const flowsProblem = validateFlowsAndBindings();
+  if (flowsProblem) return fail(flowsProblem, 'flows');
+
   // PATCH intentionally carries the complete editable configuration so sections
   // that are not currently visible are never cleared by a save.
   return {
@@ -1296,6 +2215,8 @@ function buildPayload(): BusinessAgentPayload | null {
     cards,
     entry,
     reasoningLevel: (form.reasoningLevel || '').trim(),
+    flows: cloneJson(form.flows),
+    uiBindings: cloneJson(form.uiBindings),
   };
 }
 
@@ -1945,6 +2866,487 @@ onMounted(() => {
   color: #7a8797;
   font-size: 12px;
   line-height: 1.6;
+}
+
+/* ---- 流程与界面（T-0113a） ---- */
+.flows-section {
+  gap: 0;
+}
+.flows-intro {
+  margin-bottom: 14px;
+}
+.flows-intro-note {
+  display: block;
+  margin-top: 4px;
+  color: #7a8797;
+  font-size: 12px;
+}
+.flows-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  border-radius: 10px;
+  background: #f6f8fd;
+  color: #5a6880;
+  font-size: 12.5px;
+}
+.flows-stat strong {
+  margin-right: 2px;
+  color: #17233d;
+  font-size: 15px;
+}
+.flows-block {
+  margin-bottom: 26px;
+  min-width: 0;
+}
+.flows-block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.flows-block-heading {
+  min-width: 0;
+}
+.flows-block-title {
+  margin: 0 0 4px;
+  color: #17233d;
+  font-size: 15px;
+  font-weight: 700;
+}
+.flows-block-desc {
+  margin: 0;
+  color: #7a8797;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.flows-empty {
+  padding: 14px 16px;
+  border: 1px dashed #cdd7e8;
+  border-radius: 10px;
+  background: #fbfcff;
+  color: #7a8797;
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.flow-card {
+  padding: 14px 14px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #e1e8f4;
+  border-radius: 12px;
+  background: #fff;
+}
+.flow-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.flow-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.flow-card-index {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #edf3ff;
+  color: #366aff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.flow-card-title {
+  margin: 0;
+  color: #17233d;
+  font-size: 15px;
+  font-weight: 700;
+}
+.flow-card-id {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #f2f5fa;
+  color: #5a6880;
+  font-size: 11.5px;
+}
+.flow-card-count {
+  color: #7a8797;
+  font-size: 11.5px;
+}
+.flow-card-actions {
+  display: flex;
+  gap: 2px;
+}
+.flow-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.flow-rename-title {
+  flex: 1 1 220px;
+}
+.flow-rename-id {
+  flex: 0 1 180px;
+}
+.flow-rename-hint {
+  margin-bottom: 10px;
+}
+.stage-track {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stage-item {
+  display: flex;
+}
+.stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 156px;
+  max-width: 230px;
+  padding: 10px 12px;
+  border: 1px solid #dfe7f4;
+  border-radius: 10px;
+  background: #fbfcff;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.stage-card:hover {
+  border-color: #9db9ff;
+}
+.stage-card.is-selected {
+  border-color: #366aff;
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(54, 106, 255, 0.18);
+}
+.stage-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-num {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #e8eefc;
+  color: #366aff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.stage-type {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #eef4ff;
+  color: #2f6bff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.stage-card--job .stage-type,
+.stage-card--job .stage-num {
+  background: #f2efff;
+  color: #6b4fd8;
+}
+.stage-card--custom .stage-type,
+.stage-card--custom .stage-num {
+  background: #e7f8f5;
+  color: #0d8f86;
+}
+.stage-card--artifact .stage-type,
+.stage-card--artifact .stage-num {
+  background: #fff4e0;
+  color: #b26a00;
+}
+.stage-optional {
+  padding: 0 5px;
+  border: 1px dashed #c8d2e2;
+  border-radius: 999px;
+  color: #7a8797;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.stage-card-title {
+  color: #17233d;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.stage-card-target {
+  color: #5a6880;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.stage-card-trigger {
+  color: #366aff;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.stage-card-trigger.is-unbound {
+  color: #b26a00;
+}
+.stage-arrow {
+  display: flex;
+  align-items: center;
+  padding: 0 1px;
+  color: #a9b6ca;
+  font-size: 16px;
+}
+.stage-add-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 96px;
+  padding: 10px 12px;
+  border: 1px dashed #b9c7de;
+  border-radius: 10px;
+  background: #fff;
+  color: #366aff;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.stage-add-card:hover {
+  border-color: #366aff;
+  background: #f6f9ff;
+}
+.stage-editor {
+  margin-top: 12px;
+  padding: 12px 12px 10px;
+  border: 1px solid #e3eaf6;
+  border-radius: 10px;
+  background: #f7f9fe;
+}
+.stage-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.stage-editor-title {
+  color: #26344f;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.flow-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.flow-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.flow-field--wide {
+  grid-column: 1 / -1;
+}
+.flow-label {
+  color: #26344f;
+  font-size: 12px;
+  font-weight: 600;
+}
+.stage-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.stage-editor-optional {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #5a6880;
+  font-size: 12px;
+}
+.stage-editor-actions {
+  display: flex;
+  gap: 6px;
+}
+.stage-page-problem {
+  margin-top: 6px;
+}
+.binding-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid #e3eaf6;
+  border-radius: 10px;
+  background: #fff;
+}
+.binding-row.is-editing {
+  border-color: #366aff;
+  box-shadow: 0 0 0 2px rgba(54, 106, 255, 0.14);
+}
+.binding-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.binding-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.binding-tool-label {
+  color: #17233d;
+  font-size: 13px;
+  font-weight: 600;
+}
+.binding-tool-code {
+  color: #7a8797;
+  font-size: 11px;
+}
+.binding-warn {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #fff4e0;
+  color: #b26a00;
+  font-size: 11px;
+  line-height: 18px;
+}
+.binding-flow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: #26344f;
+  font-size: 12.5px;
+}
+.binding-k {
+  margin-right: 2px;
+  color: #7a8797;
+  font-size: 11px;
+}
+.binding-when code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #f2f5fa;
+  font-size: 11.5px;
+}
+.binding-arrow {
+  color: #a9b6ca;
+}
+.binding-stage {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #edf3ff;
+  color: #366aff;
+  font-size: 11px;
+  line-height: 18px;
+}
+.binding-actions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+.binding-editor {
+  padding: 12px;
+  margin: 10px 0 4px;
+  border: 1px solid #cfdcf5;
+  border-radius: 12px;
+  background: #f7f9fe;
+}
+.binding-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.binding-editor-title {
+  color: #17233d;
+  font-size: 13px;
+  font-weight: 700;
+}
+.binding-editor-sub {
+  flex: 1;
+  color: #7a8797;
+  font-size: 12px;
+}
+.binding-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.page-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid #e8edf7;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12.5px;
+}
+.page-kind-badge {
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #eef4ff;
+  color: #2f6bff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.page-kind--component {
+  background: #e7f8f5;
+  color: #0d8f86;
+}
+.page-title {
+  color: #17233d;
+  font-weight: 600;
+}
+.page-id {
+  color: #7a8797;
+  font-size: 11px;
+}
+.page-usage {
+  margin-left: auto;
+  color: #5a6880;
+  font-size: 11.5px;
+}
+@media (max-width: 680px) {
+  .flow-field-grid {
+    grid-template-columns: 1fr;
+  }
+  .binding-row {
+    flex-direction: column;
+  }
+  .page-usage {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
 }
 @media (max-width: 1080px) {
   .config-workspace {

@@ -37,10 +37,10 @@ export interface BusinessAgent {
   entry: BusinessAgentEntry;
   /** Declarative interactive pages (form / component snapshots) exposed by this agent. */
   pages?: BusinessAgentPage[];
-  /** Declarative flows. The pipeline wizard never edits them (advanced editor / API only). */
-  flows?: Array<Record<string, any>>;
-  /** Declarative UI bindings. The pipeline wizard never edits them (advanced editor / API only). */
-  uiBindings?: Array<Record<string, any>>;
+  /** Declarative flows. Edited in the advanced editor's 流程与界面 section; the pipeline wizard only counts them. */
+  flows?: BusinessAgentFlow[];
+  /** Declarative UI bindings. Edited in the advanced editor's 流程与界面 section; the pipeline wizard only counts them. */
+  uiBindings?: BusinessAgentUiBinding[];
   status: 'draft' | 'active' | 'disabled' | string;
   draftRevision: number;
   publishedVersion: number;
@@ -99,7 +99,52 @@ export interface BusinessAgentPayload {
   cards: Array<Record<string, any>>;
   entry: BusinessAgentEntry;
   reasoningLevel?: string;
+  /** Declarative flows (steps of one user journey). */
+  flows?: BusinessAgentFlow[];
+  /** Tool result JSON → movo.ui directive bindings. */
+  uiBindings?: BusinessAgentUiBinding[];
   status?: string;
+}
+
+/** One stage of a declarative flow (`flows[].steps[]`). */
+export interface BusinessAgentFlowStep {
+  /** open_form (form page) | job (progress card) | custom (interactive component) | artifact (produced document). */
+  type: 'open_form' | 'job' | 'artifact' | 'custom' | string;
+  /** Human readable step title shown on the progress badge (max 100 chars). */
+  title?: string;
+  /** Target page id for `open_form` steps. */
+  pageId?: string;
+  /** Target kind=component page id for `custom` steps. */
+  componentId?: string;
+  /** Optional step: a never-started optional step does not block later steps. */
+  optional?: boolean;
+  [key: string]: any;
+}
+
+/** A declarative flow: the ordered stages one user journey goes through. */
+export interface BusinessAgentFlow {
+  id: string;
+  title: string;
+  steps: BusinessAgentFlowStep[];
+  [key: string]: any;
+}
+
+/** The `movo.ui` directive template produced by a uiBinding (values may be `$.field` paths). */
+export interface BusinessAgentUiDirective {
+  /** open_form | job | artifact | custom.<name> */
+  type: string;
+  pageId?: string;
+  componentId?: string;
+  [key: string]: any;
+}
+
+/** Tool result JSON → movo.ui directive binding (`uiBindings[]`). */
+export interface BusinessAgentUiBinding {
+  tool: string;
+  /** JSONPath-lite condition, e.g. `$.ok`; empty means always. */
+  when?: string;
+  ui: BusinessAgentUiDirective;
+  [key: string]: any;
 }
 
 export interface BusinessAgentSkillPin {

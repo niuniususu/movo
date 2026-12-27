@@ -174,6 +174,9 @@
           <div class="pp-summary-value">
             流程 flows {{ flowCount }} 条 · UI 绑定 uiBindings {{ uiBindingCount }} 条
           </div>
+          <n-button text type="primary" size="small" class="pp-open-flows-btn" @click="emit('open-flows')">
+            查看并编辑「流程与界面」→
+          </n-button>
           <div class="pp-muted">图标、开场白、卡片、工具审批、知识库等其它字段同样不在本向导的修改范围，保存时保持原值。</div>
         </div>
       </div>
@@ -275,6 +278,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'retry'): void;
+  (e: 'open-flows'): void;
 }>();
 
 const expanded = ref(false);
