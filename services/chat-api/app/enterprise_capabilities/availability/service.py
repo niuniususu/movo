@@ -41,6 +41,7 @@ LOCAL_CAPABILITIES = frozenset({
     "business_agent.invoke@v1",
     "report.start@v1", "report.section@v1", "report.finish@v1",
     "ui.block@v1",
+    "poster.generate@v1",
 })
 
 

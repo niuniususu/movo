@@ -25,8 +25,13 @@ const blockType = computed(() => asText(props.block && props.block.type))
 
 // ---------------- image ----------------
 const rawSrc = computed(() => asText(payload.value.src).trim())
-/** 仅允许 http/https 绝对地址；javascript: / data: / 相对路径一律不渲染 img。 */
-const safeSrc = computed(() => (isHttpUrl(rawSrc.value) ? rawSrc.value : ''))
+/** 仅允许 http/https 绝对地址或 MOVO 自己的同源文件路径；javascript: / data: / 其它相对路径一律不渲染 img。 */
+const safeSrc = computed(() => {
+  const value = rawSrc.value
+  if (isHttpUrl(value)) return value
+  if (value.startsWith('/askai-api/api/files/') || value.startsWith('/api/files/')) return value
+  return ''
+})
 const imageFailed = ref(false)
 watch(safeSrc, () => {
   imageFailed.value = false
@@ -35,6 +40,21 @@ const imageAlt = computed(
   () => asText(payload.value.alt).trim() || asText(meta.value.title).trim() || '图片',
 )
 const imageCaption = computed(() => asText(payload.value.caption).trim())
+/** Streamed image generation (standard `image` block with state=running and payload.generation). */
+const generation = computed(() => asRecord(payload.value.generation))
+const imageState = computed(() => asText(props.block && props.block.state).trim())
+const imageGenerating = computed(() => ['pending', 'queued', 'running'].includes(imageState.value))
+const imageGenFailed = computed(() => !safeSrc.value && ['failed', 'error'].includes(imageState.value))
+const imageGenPercent = computed(() => {
+  const raw = Number(generation.value.percent)
+  return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 0
+})
+const imageGenStage = computed(() => asText(generation.value.stage).trim() || '正在生成图片')
+const imageGenElapsed = computed(() => {
+  const raw = Number(generation.value.elapsedSeconds)
+  return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0
+})
+const imageErrorText = computed(() => asText(payload.value.error).trim())
 
 // ---------------- file ----------------
 const fileName = computed(() => asText(payload.value.name).trim() || '未命名文件')
@@ -152,15 +172,72 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   <BlockShell :block="block">
     <!-- image -->
     <div v-if="blockType === 'image'" class="blk-image">
-      <img
-        v-if="safeSrc && !imageFailed"
-        class="blk-image__img"
-        :src="safeSrc"
-        :alt="imageAlt"
-        loading="lazy"
-        decoding="async"
-        @error="imageFailed = true"
-      />
+      <div
+        v-if="imageGenerating"
+        class="blk-image__gen"
+        data-image-generating
+        role="status"
+        aria-live="polite"
+      >
+        <div class="blk-image__gen-head">
+          <span class="blk-image__spinner" aria-hidden="true" />
+          <span class="blk-image__gen-label">图像模型生成中…</span>
+          <span class="blk-image__gen-pct" data-image-gen-percent>{{ imageGenPercent }}%</span>
+        </div>
+        <div
+          class="blk-image__bar"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="imageGenPercent"
+          :aria-label="'海报生成进度'"
+        >
+          <div class="blk-image__bar-fill" :style="{ width: imageGenPercent + '%' }" />
+        </div>
+        <div class="blk-image__gen-stage" data-image-gen-stage>
+          {{ imageGenStage }}<span v-if="imageGenElapsed"> · 已用时 {{ imageGenElapsed }}s</span>
+        </div>
+        <div class="blk-image__gen-preview" aria-hidden="true">
+          <div class="blk-image__gen-sheet">
+            <span class="blk-image__gen-skeleton blk-image__gen-skeleton--title" />
+            <span class="blk-image__gen-skeleton blk-image__gen-skeleton--sub" />
+            <span class="blk-image__gen-skeleton blk-image__gen-skeleton--line" />
+            <span class="blk-image__gen-skeleton blk-image__gen-skeleton--line short" />
+          </div>
+        </div>
+      </div>
+      <div
+        v-else-if="imageGenFailed"
+        class="blk-image__placeholder blk-image__placeholder--error"
+        role="alert"
+        data-image-gen-failed
+      >
+        <svg class="blk-image__icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6" />
+          <path d="M12 7.5v5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          <circle cx="12" cy="16.3" r="1" fill="currentColor" />
+        </svg>
+        <span>图片生成失败</span>
+        <span v-if="imageErrorText" class="blk-image__error-text">{{ imageErrorText }}</span>
+      </div>
+      <a
+        v-else-if="safeSrc && !imageFailed"
+        class="blk-image__link"
+        :href="safeSrc"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="查看原图"
+        aria-label="查看原图"
+      >
+        <img
+          class="blk-image__img"
+          :src="safeSrc"
+          :alt="imageAlt"
+          loading="lazy"
+          decoding="async"
+          @error="imageFailed = true"
+        />
+      </a>
       <div
         v-else
         class="blk-image__placeholder"
@@ -258,6 +335,12 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   flex-direction: column;
   gap: 6px;
 }
+.blk-image__link {
+  display: inline-block;
+  max-width: 100%;
+  align-self: flex-start;
+  cursor: zoom-in;
+}
 .blk-image__img {
   display: block;
   max-width: 100%;
@@ -292,6 +375,100 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   line-height: 1.6;
   color: var(--m-muted, #6b7280);
   overflow-wrap: anywhere;
+}
+.blk-image__gen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--m-border, #e5e7eb);
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--m-bg-soft, #f8fafc), var(--m-bg, #fff));
+}
+.blk-image__gen-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--m-text, #111827);
+}
+.blk-image__gen-label { font-weight: 600; }
+.blk-image__gen-pct {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--m-primary, #2563eb);
+}
+.blk-image__spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid var(--m-border, #e5e7eb);
+  border-top-color: var(--m-primary, #2563eb);
+  border-radius: 50%;
+  animation: blk-image-spin 0.9s linear infinite;
+}
+@keyframes blk-image-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .blk-image__spinner { animation-duration: 2.4s; } }
+.blk-image__bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--m-border, #e5e7eb);
+  overflow: hidden;
+}
+.blk-image__bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--m-primary, #2563eb), #60a5fa);
+  transition: width 0.6s ease;
+}
+.blk-image__gen-stage {
+  font-size: 12px;
+  color: var(--m-muted, #6b7280);
+  overflow-wrap: anywhere;
+}
+.blk-image__gen-preview {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 2px;
+}
+.blk-image__gen-sheet {
+  width: min(240px, 70%);
+  aspect-ratio: 3 / 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 22px;
+  border-radius: 10px;
+  background: linear-gradient(160deg, #e2e8f0, #f8fafc 55%, #dbeafe);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
+}
+.blk-image__gen-skeleton {
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.25), rgba(148, 163, 184, 0.55), rgba(148, 163, 184, 0.25));
+  background-size: 200% 100%;
+  animation: blk-image-shimmer 1.6s ease-in-out infinite;
+}
+.blk-image__gen-skeleton--title { width: 74%; height: 18px; }
+.blk-image__gen-skeleton--sub { width: 48%; margin-bottom: 18px; }
+.blk-image__gen-skeleton--line { width: 82%; }
+.blk-image__gen-skeleton--line.short { width: 58%; }
+@keyframes blk-image-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .blk-image__gen-skeleton { animation: none; } }
+.blk-image__placeholder--error {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(254, 226, 226, 0.35);
+  color: var(--m-danger, #dc2626);
+}
+.blk-image__error-text {
+  font-size: 12px;
+  color: var(--m-muted, #6b7280);
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 /* ---------- file ---------- */

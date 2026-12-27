@@ -26,6 +26,7 @@ from app.enterprise_capabilities.pdf_editing import (
     pdf_retain_pages_output_schema,
 )
 from app.enterprise_capabilities.blocks.service import ui_block_input_schema
+from app.enterprise_capabilities.poster.service import poster_generate_input_schema
 from .timeouts import (
     CONTENT_PRODUCTION_INACTIVITY_TIMEOUT_MS,
     CONTENT_PRODUCTION_TOTAL_TIMEOUT_MS,
@@ -398,6 +399,17 @@ class InternalCapabilityCatalog:
                 ),
                 input_schema=ui_block_input_schema(),
                 risk_level="write", timeout_ms=30_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="poster.generate@v1", tool_name="poster_generate", domain="artifact",
+                display_name="生成旅行海报",
+                description=(
+                    "Render a real travel poster image from the user-confirmed itinerary config and the chosen template. Call ONLY after the poster_template_choice block was submitted: the tool reads the confirmed values from the poster_config_form block response and the selected template from poster_template_choice, builds a Chinese poster prompt, and streams progress on a standard image block (poster_image_card: running percent/stage -> done with src). "
+                    "Requires an active image_generation model in the admin model center. If the config form is missing/not submitted, returns success=false with a next hint - ask the user to confirm the form first, never invent generation. "
+                    "After success reply with one or two sentences naming the template; do not repeat the prompt or paste the image URL."
+                ),
+                input_schema=poster_generate_input_schema(),
+                risk_level="write", timeout_ms=300_000, idempotent=False,
             ),
             _definition(
                 capability_ref="report.start@v1", tool_name="report_start", domain="artifact",

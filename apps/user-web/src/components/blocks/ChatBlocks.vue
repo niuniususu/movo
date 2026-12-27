@@ -349,7 +349,19 @@ async function submitBlock(id: string, payload: BlockSubmit): Promise<void> {
       ? latest.payload.followUpPrompt.trim()
       : ''
     const next = explicit || followUp
-    if (next) void emitPromptWhenIdle(next)
+    if (next) {
+      // Standard machine-readable submission context: the Agent receives the
+      // confirmed values (for example a form's edited fields) with the follow-up
+      // prompt, so it never has to guess what the user changed on the card.
+      let text = next
+      if (payload.values !== undefined) {
+        try {
+          const context = JSON.stringify({ blockId: id, actionKey: payload.actionKey, values: payload.values })
+          text = next + '\n\n[块提交] ' + (context.length > 6000 ? context.slice(0, 6000) : context)
+        } catch { /* unserializable values: send the plain follow-up */ }
+      }
+      void emitPromptWhenIdle(text)
+    }
     if (shouldPoll(latest)) schedulePoll(id)
     else clearTimer(id)
   } catch (error) {

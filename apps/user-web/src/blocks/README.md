@@ -1,4 +1,4 @@
-﻿本文件随代码提交；同步自工作区 docs/business-agent-block-protocol.md（docs/ 在 .gitignore 中）。
+本文件随代码提交；同步自工作区 docs/business-agent-block-protocol.md（docs/ 在 .gitignore 中）。
 
 # MOVO 业务 Agent 标准块协议（v1）
 
@@ -22,7 +22,7 @@
 }
 ```
 
-- `id`：稳定资源 id，同一 `id` 的后续写入是**原地 upsert（整块替换 payload/state/actions/meta）**，`version` 递增；前端按 `seq`/`version` 丢弃陈旧响应。
+- `id`：稳定资源 id，同一 `id` 的后续写入是**原地 upsert（整块替换 payload/state/actions/meta）**，`version` 递增；前端按 `seq`/`version` 丢弃陈旧响应。id 在租户+用户内**跨所有对话全局唯一**：不同对话必须使用不同的 id（例如 `poster_config_form_7k2m` 每次对话一个后缀），同一对话刷新同一块才复用 id；否则返回 409 `block_id_conflict`。
 - `type`：必须出现在 `BLOCK_SPECS`（前端）与后端白名单中，共 6 族 47 个类型。
 - `meta`：AI 填写的标题/副标题/图标/语气；缺省时由渲染器回退到类型默认标题，再回退到业务字典（平台兜底）。
 - `state`：只能取共享状态词汇：`idle pending queued running done submitted partial failed cancelled expired error draft saved exporting exported open resolved active`。状态由服务端持有，AI 通过工具上报，不能只靠文本声称。
@@ -50,7 +50,7 @@
 | `chart` | `{ chartType: 'bar'|'line'|'pie', series: [{ name, data: [{ label, value }] }], unit?, caption? }` |
 | `risk-list` | `{ items: [{ level: 'high'|'medium'|'low', clause, issue, suggestion }], note? }` |
 | `checklist` | `{ items: [{ label, detail?, checked? }], note? }` |
-| `image` | `{ src (https), alt?, caption? }` |
+| `image` | `{ src, alt?, caption?, generation?: {percent, stage, elapsedSeconds}, error?, model?, templateId?, templateName? }`。`src` 可为 http/https 或同源 `/askai-api/api/files/…`。`state=running` + `generation` 时渲染为生图进度卡（进度条/百分比/阶段/已用时/骨架预览，`state=done` 显示可点开原图的图片，`failed` 显示 `error`）。 |
 | `file` | `{ name, kind?, size?, summary?, artifactId?, version?, url? }` |
 | `timeline` | `{ items: [{ time, title, detail?, tone? }] }` |
 | `tabs` | `{ tabs: [{ label, content }], defaultTab? }` |
@@ -69,7 +69,7 @@
 | `feedback` | `{ question?, reasons?: string[] }` | `{ rating: 'up'|'down', reason? }` |
 
 `FormField = { name, label, type?: 'text'|'textarea'|'number'|'date'|'select'|'checkbox'|'file', required?: boolean, placeholder?, options?: [{value,label}], default?: any }`。
-B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把它作为下一条用户消息发给 Agent。
+B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把它作为下一条用户消息发给 Agent，并在文本末尾追加机器可读的提交上下文：`[块提交] {"blockId":"…","actionKey":"…","values":{…}}`。Agent 据此拿到用户在卡片上确认或修改后的值（例如 `form` 的 `values.values`、`choice` 的 `values.selected`）。
 
 ### C. 任务与进度
 
@@ -135,4 +135,3 @@ B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把�
 - 前端组件位于 `apps/user-web/src/components/blocks/`：`BlockRenderer.vue`（壳与派发）、`ChatBlocks.vue`（轮询/提交/集成）、各族 `XxxBlock.vue`（只渲染与 emit）。
 - 组件 props：`{ block: BlockEnvelope }`；emits：`(e:'action', action: BlockAction)`（直接派发动作）与 `(e:'submit', payload: BlockSubmit)`（交互响应）。
 - 组件禁止使用 `v-html` 渲染 AI 文本；唯一例外是 `live-preview` 的 `html` 放入无 `allow-same-origin` 的 sandbox iframe（`allow-scripts`）。
-
