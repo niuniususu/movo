@@ -451,6 +451,34 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
                 "next": "用户提交了修改意见或取消了行程：请按意见调整行程并重新渲染新的 itinerary-plan 块（新 id、state=pending）后再次等待确认；不要调用 roadbook_generate。"}
     plan_payload = plan_doc.get("payload") if isinstance(plan_doc.get("payload"), dict) else {}
     plan = plan_payload.get("plan") if isinstance(plan_payload.get("plan"), dict) else {}
+    # A user may have manually edited the itinerary in the card before confirming:
+    # the edited plan travels in response.values.plan and takes precedence.
+    edited_plan = plan_values.get("plan") if isinstance(plan_values, dict) else None
+    edited_trip = plan_values.get("trip") if isinstance(plan_values, dict) and isinstance(plan_values.get("trip"), dict) else {}
+    if isinstance(edited_plan, dict) and isinstance(edited_plan.get("days"), list) and edited_plan.get("days"):
+        plan = edited_plan
+        if edited_trip:
+            plan_payload = {**plan_payload, "trip": edited_trip}
+            # 用户在行程规划卡里手改过的行程字段优先于配置抽屉里的旧值：
+            # _normalize_plan 先读 fields，不合并的话目的地 / 预算 / 节奏会被旧值盖回去。
+            merged_fields = dict(fields)
+            for key in ("destination", "travelers", "budget", "pace", "transport"):
+                value = _text(edited_trip.get(key), 80)
+                if value:
+                    merged_fields[key] = value
+            edited_days = _int(edited_trip.get("days"), 0)
+            if edited_days > 0:
+                merged_fields["days"] = min(MAX_PLAN_DAYS, edited_days)
+            edited_interests = edited_trip.get("interests")
+            if isinstance(edited_interests, (list, tuple)):
+                merged_fields["interests"] = [str(item).strip() for item in edited_interests if str(item).strip()][:10]
+            elif isinstance(edited_interests, str):
+                merged_fields["interests"] = [item.strip() for item in re.split(r"[,，、;/；\n]+", edited_interests) if item.strip()][:10]
+            edited_range = _text(edited_trip.get("dateRange"), 60)
+            edited_start = re.search(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}", edited_range or "")
+            if edited_start:
+                merged_fields["startDate"] = edited_start.group(0)
+            fields = merged_fields
     if not isinstance(plan.get("days"), list) or not plan.get("days"):
         return {"success": False, "ok": False, "code": "plan_empty", "blockId": str(plan_doc.get("id") or ""),
                 "message": "已确认的行程规划缺少每日行程数据，无法生成路书。",

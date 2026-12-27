@@ -90,16 +90,28 @@ const directives = computed<BlockDirectiveRef[]>(() => {
     } catch {
       directive = null
     }
-    if (!directive || directive.type !== 'block') continue
-    const blockId = typeof directive.blockId === 'string' ? directive.blockId.trim() : ''
-    if (!blockId || seen.has(blockId)) continue
-    seen.add(blockId)
-    out.push({
-      blockId,
-      blockType: typeof directive.blockType === 'string' ? directive.blockType : '',
-      seq: typeof directive.seq === 'number' ? directive.seq : undefined,
-      state: typeof directive.state === 'string' ? directive.state : undefined,
-    })
+    // v2 tool results may carry additional block directives in payload.uiBlocks
+    // (e.g. bid_finish renders four review blocks alongside its artifact card).
+    const extras: any[] = []
+    const rawExtras = item.payload && typeof item.payload === 'object' ? (item.payload as any).uiBlocks : null
+    if (Array.isArray(rawExtras)) {
+      for (const extra of rawExtras) {
+        if (extra && typeof extra === 'object') extras.push(extra)
+      }
+    }
+    const candidates = [directive, ...extras]
+    for (const candidate of candidates) {
+      if (!candidate || candidate.type !== 'block') continue
+      const blockId = typeof candidate.blockId === 'string' ? candidate.blockId.trim() : ''
+      if (!blockId || seen.has(blockId)) continue
+      seen.add(blockId)
+      out.push({
+        blockId,
+        blockType: typeof candidate.blockType === 'string' ? candidate.blockType : '',
+        seq: typeof candidate.seq === 'number' ? candidate.seq : undefined,
+        state: typeof candidate.state === 'string' ? candidate.state : undefined,
+      })
+    }
   }
   return out
 })

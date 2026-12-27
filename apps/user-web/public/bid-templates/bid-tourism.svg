@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-labelledby="tourTitle tourDesc">
+  <title id="tourTitle">文旅活动 · 技术标 模板预览</title>
+  <desc id="tourDesc">会务活动策划方案封面示意：文旅活动技术标，含山形、波浪与章节卡片。</desc>
+  <defs>
+    <linearGradient id="tourTeal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f766e"/>
+      <stop offset="1" stop-color="#115e59"/>
+    </linearGradient>
+    <linearGradient id="tourSun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9d57"/>
+      <stop offset="1" stop-color="#ff7a2b"/>
+    </linearGradient>
+    <clipPath id="tourClip">
+      <path d="M0 0 H600 V438 C536 470 470 446 396 460 C300 478 220 496 132 472 C84 459 40 444 0 452 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="600" height="800" fill="#fffaf3"/>
+  <!-- 顶部青绿主视觉 -->
+  <path d="M0 0 H600 V438 C536 470 470 446 396 460 C300 478 220 496 132 472 C84 459 40 444 0 452 Z" fill="url(#tourTeal)"/>
+  <!-- 橙色太阳与光晕 -->
+  <circle cx="470" cy="128" r="86" fill="none" stroke="#ff8a3d" stroke-width="1.6" opacity="0.4"/>
+  <circle cx="470" cy="128" r="70" fill="url(#tourSun)"/>
+  <circle cx="470" cy="128" r="104" fill="none" stroke="#ff8a3d" stroke-width="1.2" opacity="0.22" stroke-dasharray="3 9"/>
+  <!-- 山形层叠（裁剪在主视觉内） -->
+  <g clip-path="url(#tourClip)">
+    <path d="M0 458 L78 398 L128 428 L214 326 L292 418 L352 372 L428 440 L500 392 L600 448 V520 H0 Z" fill="#0b5b55" opacity="0.72"/>
+    <path d="M0 478 L70 438 L132 462 L196 410 L266 470 L338 430 L414 474 L492 438 L600 474 V520 H0 Z" fill="#0a4c48" opacity="0.92"/>
+    <path d="M214 326 L238 352 L222 349 L214 360 L204 348 L190 352 Z" fill="#fffaf3" opacity="0.85"/>
+    <path d="M500 392 L520 412 L507 410 L500 420 L492 409 L480 412 Z" fill="#fffaf3" opacity="0.6"/>
+    <path d="M0 452 H600" stroke="#ff8a3d" stroke-width="2" opacity="0.55"/>
+  </g>
+  <!-- 漂浮装饰点 -->
+  <g fill="#fffaf3">
+    <circle cx="64" cy="182" r="3" opacity="0.7"/>
+    <circle cx="352" cy="86" r="2.4" opacity="0.6"/>
+    <circle cx="560" cy="300" r="3" opacity="0.5"/>
+    <circle cx="40" cy="318" r="2" opacity="0.5"/>
+  </g>
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC','Source Han Sans SC',sans-serif">
+    <!-- 顶部英文小字与标签 -->
+    <text x="48" y="58" font-size="10.5" letter-spacing="2.6" fill="#b8e6df">CULTURE &amp; TOURISM EVENT PLANNING</text>
+    <rect x="48" y="84" width="172" height="32" rx="16" fill="#ff8a3d"/>
+    <text x="134" y="105" text-anchor="middle" font-size="14" font-weight="600" letter-spacing="1" fill="#ffffff">文旅活动 · 技术标</text>
+    <!-- 主标题 -->
+    <text x="48" y="236" font-size="46" font-weight="700" fill="#ffffff" letter-spacing="1">会务活动策划方案</text>
+    <text x="48" y="280" font-size="14" letter-spacing="1.5" fill="#d5f0eb">创意策划 · 现场执行 · 数字传播</text>
+    <rect x="48" y="304" width="72" height="4" rx="2" fill="#ff8a3d"/>
+    <!-- 项目名称 -->
+    <text x="48" y="540" font-size="12" letter-spacing="3" fill="#ff8a3d">项 目 名 称</text>
+    <text x="48" y="576" font-size="24" font-weight="600" fill="#0f3d3a">2027 年度会务服务采购项目</text>
+    <line x1="48" y1="600" x2="552" y2="600" stroke="#eadfce" stroke-width="1.2"/>
+    <!-- 三张章节卡片 -->
+    <g>
+      <rect x="48" y="620" width="157" height="98" rx="12" fill="#ffffff" stroke="#cfe3df" stroke-width="1.4"/>
+      <rect x="48" y="620" width="157" height="6" rx="3" fill="#ff8a3d"/>
+      <text x="66" y="660" font-size="20" font-weight="700" fill="#ff8a3d">01</text>
+      <text x="66" y="686" font-size="15" font-weight="600" fill="#0f3d3a">创意策划</text>
+      <rect x="66" y="698" width="46" height="3" rx="1.5" fill="#0f766e" opacity="0.4"/>
+    </g>
+    <g>
+      <rect x="221" y="620" width="157" height="98" rx="12" fill="#ffffff" stroke="#cfe3df" stroke-width="1.4"/>
+      <rect x="221" y="620" width="157" height="6" rx="3" fill="#0f766e"/>
+      <text x="239" y="660" font-size="20" font-weight="700" fill="#ff8a3d">02</text>
+      <text x="239" y="686" font-size="15" font-weight="600" fill="#0f3d3a">现场执行</text>
+      <rect x="239" y="698" width="46" height="3" rx="1.5" fill="#0f766e" opacity="0.4"/>
+    </g>
+    <g>
+      <rect x="394" y="620" width="157" height="98" rx="12" fill="#ffffff" stroke="#cfe3df" stroke-width="1.4"/>
+      <rect x="394" y="620" width="157" height="6" rx="3" fill="#ff8a3d"/>
+      <text x="412" y="660" font-size="20" font-weight="700" fill="#ff8a3d">03</text>
+      <text x="412" y="686" font-size="15" font-weight="600" fill="#0f3d3a">服务保障</text>
+      <rect x="412" y="698" width="46" height="3" rx="1.5" fill="#0f766e" opacity="0.4"/>
+    </g>
+    <!-- 波浪装饰 -->
+    <g fill="none" stroke-linecap="round">
+      <path d="M48 746 q14 -10 28 0 t28 0 t28 0" stroke="#0f766e" stroke-width="2.4" opacity="0.45"/>
+      <path d="M152 746 q14 -10 28 0 t28 0 t28 0" stroke="#ff8a3d" stroke-width="2.4" opacity="0.7"/>
+    </g>
+    <!-- 页脚 -->
+    <text x="552" y="752" text-anchor="end" font-size="12" letter-spacing="1.4" fill="#8a7a66">浙江远行文旅有限公司</text>
+    <text x="552" y="774" text-anchor="end" font-size="12" letter-spacing="2" fill="#0f766e">— 01 —</text>
+  </g>
+</svg>

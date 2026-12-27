@@ -60,12 +60,12 @@ def _base(**overrides):
 
 class BlockSpecTests(unittest.TestCase):
     def test_whitelist_counts(self):
-        self.assertEqual(len(blocks.BLOCK_SPECS), 49)
-        self.assertEqual(len(blocks.BLOCK_TYPES), 49)
+        self.assertEqual(len(blocks.BLOCK_SPECS), 50)
+        self.assertEqual(len(blocks.BLOCK_TYPES), 50)
         counts = {}
         for spec in blocks.BLOCK_SPECS:
             counts[spec["family"]] = counts.get(spec["family"], 0) + 1
-        self.assertEqual(counts, {"content": 13, "interaction": 9, "task": 7, "artifact": 6, "action": 6, "system": 8})
+        self.assertEqual(counts, {"content": 13, "interaction": 10, "task": 7, "artifact": 6, "action": 6, "system": 8})
         self.assertEqual(set(blocks.DEFAULT_STATES), set(blocks.BLOCK_TYPES))
         for spec in blocks.BLOCK_SPECS:
             self.assertIn(blocks.DEFAULT_STATES[spec["type"]], spec["states"])
@@ -73,7 +73,7 @@ class BlockSpecTests(unittest.TestCase):
 
     def test_catalog_shape(self):
         catalog = blocks.block_catalog()
-        self.assertEqual(len(catalog), 49)
+        self.assertEqual(len(catalog), 50)
         self.assertEqual(set(catalog[0]), {"type", "family", "name", "summary", "states"})
         self.assertIsInstance(catalog[0]["states"], list)
 
@@ -91,7 +91,7 @@ class BlockSpecTests(unittest.TestCase):
             else:
                 states = re.findall(r"'([^']+)'", states_raw)
             parsed.append({"type": block_type, "family": family, "name": name, "summary": summary, "states": states})
-        self.assertEqual(len(parsed), 49, "could not parse all specs.ts entries")
+        self.assertEqual(len(parsed), 50, "could not parse all specs.ts entries")
         backend = blocks.block_catalog()
         self.assertEqual(parsed, backend)
 

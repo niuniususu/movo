@@ -18,7 +18,7 @@ function check(cond: unknown, message: string): void {
 }
 
 const types = BLOCK_SPECS.map((s) => s.type)
-check(types.length === 49, 'BLOCK_SPECS should have 49 types, got ' + types.length)
+check(types.length === 50, 'BLOCK_SPECS should have 50 types, got ' + types.length)
 check(new Set(types).size === types.length, 'types are unique')
 check(Object.keys(BLOCK_EXAMPLES).length === types.length, 'BLOCK_EXAMPLES covers every spec')
 for (const t of types) check(BLOCK_EXAMPLES[t] && BLOCK_EXAMPLES[t].type === t, 'BLOCK_EXAMPLES has ' + t)
@@ -231,6 +231,55 @@ for (const st of ['running', 'done', 'failed']) {
 check(buildBlockExample('itinerary-plan', 'done').meta.subtitle.includes('已完成'), 'itinerary-plan done subtitle')
 check(buildBlockExample('itinerary-plan', 'running').meta.subtitle.includes('正在生成'), 'itinerary-plan running subtitle')
 check(!('response' in buildBlockExample('itinerary-plan', 'expired')) && !('response' in buildBlockExample('itinerary-plan', 'cancelled')), 'itinerary-plan expired/cancelled have no response')
+
+// ---- outline-plan (50th standard block: interaction family, bid / long-doc outline) ----
+const outlineSpec = specOf('outline-plan')
+check(!!outlineSpec && outlineSpec.family === 'interaction', 'outline-plan is an interaction-family spec')
+check(!!outlineSpec && outlineSpec.name === '大纲规划卡', 'outline-plan name is 大纲规划卡')
+check(!!outlineSpec && outlineSpec.summary === '标书/长文档大纲确认：章节结构、要点、分值与字数，可确认或提修改意见', 'outline-plan summary matches protocol')
+check(!!outlineSpec && JSON.stringify(outlineSpec.states) === JSON.stringify(['pending', 'running', 'submitted', 'done', 'failed', 'expired', 'cancelled']), 'outline-plan states match protocol')
+const outlineBase = BLOCK_EXAMPLES['outline-plan']
+check(outlineBase.state === 'pending' && outlineBase.family === 'interaction', 'outline-plan default example is pending interaction')
+check(outlineBase.payload.templateName === '政务会务', 'outline-plan templateName 政务会务')
+check(outlineBase.payload.doc.projectName === '2027 年度会务服务采购项目', 'outline-plan doc.projectName')
+check(outlineBase.payload.doc.purchaser === '杭州市西湖风景名胜区管理委员会', 'outline-plan doc.purchaser')
+check(outlineBase.payload.doc.bidType === '技术标' && outlineBase.payload.doc.bidDeadline === '2027-01-15', 'outline-plan doc bidType + deadline')
+check(outlineBase.payload.doc.budget === '120 万元' && outlineBase.payload.doc.bidder === '浙江远行文旅有限公司', 'outline-plan doc budget + bidder')
+check(Array.isArray(outlineBase.payload.sections) && outlineBase.payload.sections.length === 8, 'outline-plan has 8 sections')
+const outlineTitles = [
+  '项目理解与总体方案', '会务服务流程与实施方案', '智慧会务与数字化管理', '服务团队与人员配置',
+  '类似业绩与履约能力', '质量保障与应急预案', '报价响应', '服务承诺与增值服务',
+]
+check(outlineBase.payload.sections.map((s: any) => s.title).join('|') === outlineTitles.join('|'), 'outline-plan section titles + order')
+check(outlineBase.payload.sections.map((s: any) => s.score).join(',') === '10,15,12,12,15,10,15,11', 'outline-plan section scores')
+check(outlineBase.payload.sections.map((s: any) => s.words).join(',') === '2600,3400,1800,2200,2400,2100,1600,1500', 'outline-plan section words')
+check(outlineBase.payload.sections.every((s: any) => typeof s.id === 'string' && !!s.id && typeof s.summary === 'string' && s.summary.length > 0), 'outline-plan sections have id + summary')
+check(outlineBase.payload.sections.every((s: any) => Array.isArray(s.points) && s.points.length >= 2 && s.points.length <= 3), 'outline-plan sections have 2–3 points')
+check(outlineBase.payload.sections.some((s: any) => s.required === true), 'outline-plan marks required sections')
+check(!('revisionNote' in outlineBase.payload), 'outline-plan pending has no revisionNote')
+check(typeof outlineBase.payload.confirmLabel === 'string' && outlineBase.payload.confirmLabel.length > 0, 'outline-plan confirmLabel')
+check(typeof outlineBase.payload.reviseLabel === 'string' && outlineBase.payload.reviseLabel.length > 0, 'outline-plan reviseLabel')
+check(typeof outlineBase.payload.feedbackPlaceholder === 'string' && outlineBase.payload.feedbackPlaceholder.length > 0, 'outline-plan feedbackPlaceholder')
+check(typeof outlineBase.payload.followUpPrompt === 'string' && outlineBase.payload.followUpPrompt.length > 0, 'outline-plan followUpPrompt')
+check(typeof outlineBase.payload.revisePrompt === 'string' && outlineBase.payload.revisePrompt.length > 0, 'outline-plan revisePrompt')
+check(!('response' in outlineBase), 'outline-plan pending has no response')
+const outlineSub = buildBlockExample('outline-plan', 'submitted')
+check(outlineSub.state === 'submitted' && outlineSub.response!.actionKey === 'confirm' && outlineSub.response!.values!.decision === 'confirm', 'outline-plan submitted response is confirm')
+const outlineRevise = buildBlockExample('outline-plan', 'revise')
+check(outlineRevise.state === 'submitted' && outlineRevise.response!.actionKey === 'revise', 'outline-plan revise example is submitted + revise')
+check(typeof outlineRevise.response!.values!.feedback === 'string' && outlineRevise.response!.values!.feedback.length > 0, 'outline-plan revise response carries feedback')
+check(typeof outlineRevise.payload.revisionNote === 'string' && outlineRevise.payload.revisionNote.length > 0, 'outline-plan revise example has revisionNote')
+check(outlineRevise.payload.sections.length === 8, 'outline-plan revise keeps all 8 sections')
+check(validateBlockEnvelope(outlineRevise).ok, 'outline-plan revise example is valid')
+check(buildBlockExample('outline-plan', 'submitted-revise').response!.actionKey === 'revise', 'outline-plan submitted-revise alias works')
+for (const st of ['running', 'done', 'failed']) {
+  const b = buildBlockExample('outline-plan', st)
+  check(b.state === st && !!b.response && b.response.actionKey === 'confirm', `outline-plan/${st} keeps the confirm response`)
+}
+check(buildBlockExample('outline-plan', 'done').meta.subtitle.includes('已完成'), 'outline-plan done subtitle')
+check(buildBlockExample('outline-plan', 'running').meta.subtitle.includes('正在'), 'outline-plan running subtitle')
+check(!('response' in buildBlockExample('outline-plan', 'expired')) && !('response' in buildBlockExample('outline-plan', 'cancelled')), 'outline-plan expired/cancelled have no response')
+check(!('revisionNote' in buildBlockExample('outline-plan', 'submitted').payload), 'outline-plan revisionNote only on the revise variant')
 console.log(`checked ${checks} assertions across ${types.length} types and ${stateCases} type×state examples`)
 if (failures > 0) {
   console.error(`FAILED: ${failures} assertion(s)`)

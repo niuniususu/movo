@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from time import monotonic
@@ -349,7 +350,12 @@ class DshTurnRunner:
                     # _tool_ui_directive lazily re-resolves the business agent
                     # binding (bounded retries) when a tool result actually
                     # carries a movo.ui directive and the turn had no agent yet.
-                    ui_directive, resolved_key, resolved_version = await self._tool_ui_directive(
+                    (
+                        ui_directive,
+                        ui_extra_directives,
+                        resolved_key,
+                        resolved_version,
+                    ) = await self._tool_ui_directive(
                         event.payload,
                         projected["payload"],
                         binding=binding,
@@ -363,10 +369,19 @@ class DshTurnRunner:
                         # Remember the late-resolved binding for the rest of the turn.
                         agent_key = resolved_key
                         agent_version = resolved_version
-                    if ui_directive is not None:
+                    if ui_directive is not None or ui_extra_directives:
+                        ui_payload_patch: dict[str, Any] = {}
+                        if ui_directive is not None:
+                            ui_payload_patch["ui"] = ui_directive
+                        if ui_extra_directives:
+                            # Additional block directives (e.g. the four review
+                            # blocks of bid_finish) ride next to the primary
+                            # directive; the raw __movo_ui_extra list is never
+                            # copied into the projected payload.
+                            ui_payload_patch["uiBlocks"] = ui_extra_directives
                         projected = {
                             **projected,
-                            "payload": {**projected["payload"], "ui": ui_directive},
+                            "payload": {**projected["payload"], **ui_payload_patch},
                         }
                 # T-0095 REV-01: every browser-visible tool payload field (at
                 # least result_summary) must be free of pushToken material
@@ -620,6 +635,52 @@ class DshTurnRunner:
         return None, None
 
     @staticmethod
+    def _raw_ui_extras(raw_value: Any) -> list[dict[str, Any]]:
+        """Return the raw ``__movo_ui_extra`` directives of a decoded tool value.
+
+        A tool may carry more than one UI directive: ``__movo_ui`` stays the
+        primary one (artifact / job / interaction) and ``__movo_ui_extra`` is a
+        list of additional directives handled one by one through the same
+        ``handle_tool_ui`` chain. Accepts a dict, a JSON string or a list of
+        either, mirroring ``extract_directive``.
+        """
+        if raw_value is None:
+            return []
+        if isinstance(raw_value, dict):
+            raw = raw_value.get("__movo_ui_extra")
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except (TypeError, ValueError):
+                    return []
+            if not isinstance(raw, (list, tuple)):
+                return []
+            return [dict(item) for item in raw if isinstance(item, dict)]
+        if isinstance(raw_value, (list, tuple)):
+            for item in raw_value:
+                found = DshTurnRunner._raw_ui_extras(item)
+                if found:
+                    return found
+            return []
+        if isinstance(raw_value, str):
+            text = raw_value.strip()
+            if not text:
+                return []
+            try:
+                parsed: Any = json.loads(text)
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, (dict, list, str)):
+                return DshTurnRunner._raw_ui_extras(parsed)
+            start, end = text.find("{"), text.rfind("}")
+            if 0 <= start < end:
+                try:
+                    return DshTurnRunner._raw_ui_extras(json.loads(text[start:end + 1]))
+                except (TypeError, ValueError):
+                    return []
+        return []
+
+    @staticmethod
     async def _tool_ui_directive(
         event_payload: dict[str, Any],
         tool_payload: dict[str, Any],
@@ -630,12 +691,16 @@ class DshTurnRunner:
         agent_key: str | None,
         agent_version: int | None,
         ui_binding_probe: dict[str, Any] | None = None,
-    ) -> tuple[dict[str, Any] | None, str | None, int | None]:
-        """movo.ui v2: normalized public directive for a successful tool item.
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], str | None, int | None]:
+        """movo.ui v2: normalized public directives for a successful tool item.
 
-        Returns ``(directive, agent_key, agent_version)``; when the directive
-        needed a business agent but the turn started without one (RACE-01),
-        the binding is re-resolved here before the handler runs.
+        Returns ``(directive, extra_directives, agent_key, agent_version)``.
+        ``directive`` is the primary ``__movo_ui`` directive; ``extra_directives``
+        are the public views of ``__movo_ui_extra`` (a list of raw directives),
+        each handled independently so one failing directive never suppresses
+        the others. When the directive needed a business agent but the turn
+        started without one (RACE-01), the binding is re-resolved here before
+        the handler runs.
 
         T-0098: an explicit ``__movo_ui`` in the raw tool result always wins.
         Without one, the business agent version's ``uiBindings[]`` may map the
@@ -646,28 +711,47 @@ class DshTurnRunner:
         same ``handle_tool_ui`` path as a plugin-provided directive.
         """
         try:
-            raw_value = raw_tool_value(event_payload)
+            # Large tool results are compacted (heavy html dropped) or cut by
+            # the runtime transport on their way to the kernel, which would
+            # make an artifact directive lose data.html.  The raw directive is
+            # stashed server-side by the tool service under the tool call id;
+            # prefer it over the possibly truncated text in the event.
+            raw_value = None
+            call_id = str(tool_payload.get("callId") or "")
+            if call_id:
+                try:
+                    from app.movo_ui.deferred import load_tool_directives
+
+                    raw_value = await load_tool_directives(call_id)
+                except Exception:  # noqa: BLE001 - fall back to the event text
+                    logger.warning("failed to load stashed movo.ui directives", exc_info=True)
+                    raw_value = None
             if raw_value is None:
-                return None, agent_key, agent_version
-            explicit_present = extract_directive(raw_value) is not None or (
-                isinstance(raw_value, dict) and "__movo_ui" in raw_value
+                raw_value = raw_tool_value(event_payload)
+            if raw_value is None:
+                return None, [], agent_key, agent_version
+            raw_extras = DshTurnRunner._raw_ui_extras(raw_value)
+            explicit_present = (
+                extract_directive(raw_value) is not None
+                or bool(raw_extras)
+                or (isinstance(raw_value, dict) and "__movo_ui" in raw_value)
             )
             binding_ui: dict[str, Any] | None = None
             if not explicit_present:
                 # Declarative uiBindings only apply to a decoded business JSON
                 # object/array; plain-text tool results keep today's behaviour.
                 if not isinstance(raw_value, (dict, list)):
-                    return None, agent_key, agent_version
+                    return None, [], agent_key, agent_version
                 if agent_key is None:
                     probe = ui_binding_probe if ui_binding_probe is not None else {}
                     if probe.get("attempted"):
-                        return None, agent_key, agent_version
+                        return None, [], agent_key, agent_version
                     probe["attempted"] = True
                     agent_key, agent_version = await DshTurnRunner._late_agent_binding(
                         binding, message_id=message_id
                     )
                     if agent_key is None:
-                        return None, agent_key, agent_version
+                        return None, [], agent_key, agent_version
                 main_id = str(binding.get("tenant_id") or "")
                 try:
                     agent = await load_published_agent(main_id, agent_key)
@@ -691,7 +775,7 @@ class DshTurnRunner:
                     agent_key=agent_key or "",
                 )
                 if binding_ui is None:
-                    return None, agent_key, agent_version
+                    return None, [], agent_key, agent_version
             elif agent_key is None:
                 agent_key, agent_version = await DshTurnRunner._late_agent_binding(
                     binding, message_id=message_id
@@ -710,14 +794,31 @@ class DshTurnRunner:
                 # Same chain as an explicit directive: extract -> normalize ->
                 # handler (interaction/job/artifact persistence, page schema,
                 # title/TTL, public token-free view).
-                return await handle_tool_ui(ctx, {"__movo_ui": binding_ui}), agent_key, agent_version
-            return await handle_tool_ui(ctx, raw_value), agent_key, agent_version
+                directive = await handle_tool_ui(ctx, {"__movo_ui": binding_ui})
+                return directive, [], agent_key, agent_version
+            directive = await handle_tool_ui(ctx, raw_value)
+            extras: list[dict[str, Any]] = []
+            for raw_extra in raw_extras:
+                try:
+                    handled = await handle_tool_ui(ctx, {"__movo_ui": raw_extra})
+                except Exception:
+                    logger.exception(
+                        "failed to handle an extra movo.ui directive",
+                        extra={
+                            "event": "movo.ui.turn_extra_directive_failed",
+                            "message_id": message_id,
+                        },
+                    )
+                    handled = None
+                if isinstance(handled, dict):
+                    extras.append(handled)
+            return directive, extras, agent_key, agent_version
         except Exception:
             logger.exception(
                 "failed to derive movo.ui directive from tool result",
                 extra={"event": "movo.ui.turn_directive_failed", "message_id": message_id},
             )
-            return None, agent_key, agent_version
+            return None, [], agent_key, agent_version
 
     async def _attach_cursor(self, binding: dict[str, Any], message_id: str) -> int:
         durable = int(binding.get("event_cursor") or 0)

@@ -51,11 +51,18 @@ function validBlock(overrides: Partial<BlockEnvelope> = {}): BlockEnvelope {
   }
 }
 
-test('specs: 49 types, 6 families, terminal state helper', () => {
-  assert.equal(BLOCK_SPECS.length, 49)
-  assert.equal(new Set(BLOCK_SPECS.map(s => s.type)).size, 49)
+test('specs: 50 types, 6 families, terminal state helper', () => {
+  assert.equal(BLOCK_SPECS.length, 50)
+  assert.equal(new Set(BLOCK_SPECS.map(s => s.type)).size, 50)
   assert.equal(specOf('itinerary-plan')?.family, 'interaction')
   assert.equal(specOf('itinerary-plan')?.name, '行程规划卡')
+  assert.equal(specOf('outline-plan')?.family, 'interaction')
+  assert.equal(specOf('outline-plan')?.name, '大纲规划卡')
+  assert.equal(specOf('outline-plan')?.summary, '标书/长文档大纲确认：章节结构、要点、分值与字数，可确认或提修改意见')
+  assert.deepEqual(specOf('outline-plan')?.states, ['pending', 'running', 'submitted', 'done', 'failed', 'expired', 'cancelled'])
+  // outline-plan is the last interaction-family entry, right after itinerary-plan
+  const specTypes = BLOCK_SPECS.map(s => s.type)
+  assert.equal(specTypes.indexOf('outline-plan'), specTypes.indexOf('itinerary-plan') + 1)
   const families = new Set(BLOCK_SPECS.map(s => s.family))
   assert.deepEqual([...families].sort(), ['action', 'artifact', 'content', 'interaction', 'system', 'task'])
   assert.equal(specOf('task')?.name, '任务卡')

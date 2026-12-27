@@ -43,6 +43,7 @@ LOCAL_CAPABILITIES = frozenset({
     "ui.block@v1",
     "poster.generate@v1",
     "roadbook.generate@v1",
+    "bid.start@v1", "bid.section@v1", "bid.finish@v1", "bid.save@v1",
 })
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections import defaultdict
 from typing import Any
@@ -47,6 +48,8 @@ from .observability import tool_stage, ToolControlPlaneTimeout
 from uuid import uuid4
 from .cancellation import ActiveCapabilityExecutions
 from .errors import ToolPolicyDenied
+
+logger = logging.getLogger(__name__)
 
 
 class EnterpriseToolService:
@@ -491,6 +494,16 @@ class EnterpriseToolService:
                     message_id=message_id,
                     tool_name=tool.name,
                 )
+            # Keep the raw movo.ui directives (artifact html included) on the
+            # server before the result is byte-bounded: compaction drops
+            # "html" keys and the event transport cuts long texts, which would
+            # otherwise make the artifact directive impossible to normalize.
+            try:
+                from app.movo_ui.deferred import stash_tool_directives
+
+                await stash_tool_directives(str(request.actionId), result)
+            except Exception:  # noqa: BLE001 - never fail a tool result on a stash error
+                logger.warning("movo.ui directive stash failed", exc_info=True)
             bounded = self._bounded_result(result)
             governed_rejection = (
                 tool.delivery_mode == "authoritative_markdown"

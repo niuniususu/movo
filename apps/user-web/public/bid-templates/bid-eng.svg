@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-labelledby="engTitle engDesc">
+  <title id="engTitle">工程咨询 · 技术标 模板预览</title>
+  <desc id="engDesc">工程咨询服务投标文件封面示意：深灰蓝主视觉配钢青网格、折线与方块装饰。</desc>
+  <defs>
+    <linearGradient id="engSlate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f2937"/>
+      <stop offset="1" stop-color="#111827"/>
+    </linearGradient>
+    <pattern id="engGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0 H0 V24" fill="none" stroke="#cbd5e1" stroke-width="0.6" opacity="0.55"/>
+    </pattern>
+    <pattern id="engGridDark" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0 H0 V24" fill="none" stroke="#94a3b8" stroke-width="0.6" opacity="0.22"/>
+    </pattern>
+    <linearGradient id="engArea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0ea5e9" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#0ea5e9" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+  <!-- 浅色网格底 -->
+  <rect width="600" height="800" fill="#f1f5f9"/>
+  <rect width="600" height="800" fill="url(#engGrid)"/>
+  <!-- 顶部深灰蓝主视觉 -->
+  <rect x="0" y="0" width="600" height="372" fill="url(#engSlate)"/>
+  <rect x="0" y="0" width="600" height="372" fill="url(#engGridDark)"/>
+  <rect x="0" y="368" width="600" height="4" fill="#0ea5e9"/>
+  <!-- 右上角制图装饰：同心方块 + 十字准星 -->
+  <g transform="translate(500 104)" fill="none" stroke="#0ea5e9">
+    <rect x="-46" y="-46" width="92" height="92" stroke-width="1.4" opacity="0.7"/>
+    <rect x="-32" y="-32" width="64" height="64" stroke-width="1.4" opacity="0.5" transform="rotate(45)"/>
+    <circle r="20" stroke-width="1.4" opacity="0.8"/>
+    <line x1="-58" y1="0" x2="-50" y2="0" stroke-width="1.4"/>
+    <line x1="50" y1="0" x2="58" y2="0" stroke-width="1.4"/>
+    <line x1="0" y1="-58" x2="0" y2="-50" stroke-width="1.4"/>
+    <line x1="0" y1="50" x2="0" y2="58" stroke-width="1.4"/>
+    <circle r="4" fill="#0ea5e9" stroke="none"/>
+  </g>
+  <!-- 左侧刻度线 -->
+  <g stroke="#0ea5e9" stroke-width="1.4" opacity="0.8">
+    <line x1="24" y1="64" x2="24" y2="340"/>
+  </g>
+  <g fill="#0ea5e9" opacity="0.85">
+    <rect x="19" y="80" width="10" height="2"/>
+    <rect x="19" y="120" width="10" height="2"/>
+    <rect x="19" y="160" width="10" height="2"/>
+    <rect x="19" y="200" width="10" height="2"/>
+    <rect x="19" y="240" width="10" height="2"/>
+    <rect x="19" y="280" width="10" height="2"/>
+    <rect x="19" y="320" width="10" height="2"/>
+  </g>
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC','Source Han Sans SC',sans-serif">
+    <!-- 顶部英文小字与标签 -->
+    <text x="56" y="68" font-size="10.5" letter-spacing="2.4" fill="#7dd3fc">ENGINEERING CONSULTING · TECHNICAL PROPOSAL</text>
+    <rect x="56" y="92" width="150" height="30" rx="4" fill="#0ea5e9"/>
+    <text x="131" y="112" text-anchor="middle" font-size="13" font-weight="600" letter-spacing="1" fill="#0b1622">技术标 · 工程咨询</text>
+    <!-- 主标题 -->
+    <text x="56" y="212" font-size="42" font-weight="700" fill="#f8fafc" letter-spacing="1">工程咨询服务投标文件</text>
+    <rect x="56" y="234" width="92" height="4" fill="#0ea5e9"/>
+    <rect x="156" y="234" width="20" height="4" fill="#38bdf8" opacity="0.6"/>
+    <text x="56" y="276" font-size="14" letter-spacing="1.4" fill="#cbd5e1">全过程工程咨询 · 技术方案与实施计划</text>
+    <!-- 项目名称 -->
+    <text x="56" y="326" font-size="12" letter-spacing="3" fill="#7dd3fc">项 目 名 称</text>
+    <text x="56" y="354" font-size="21" font-weight="600" fill="#f1f5f9">某市文化艺术中心建设工程咨询项目</text>
+    <!-- 服务框架标题 -->
+    <rect x="48" y="404" width="8" height="8" fill="#0ea5e9"/>
+    <text x="66" y="414" font-size="13" font-weight="600" letter-spacing="2.4" fill="#1f2937">服务框架 · FRAMEWORK</text>
+    <line x1="48" y1="430" x2="552" y2="430" stroke="#cbd5e1" stroke-width="1.2"/>
+    <!-- 四个章节行 -->
+    <g font-size="15" fill="#1f2937">
+      <rect x="48" y="450" width="10" height="10" fill="#0ea5e9"/>
+      <text x="76" y="461" font-size="12" font-weight="700" fill="#0ea5e9">01</text>
+      <text x="108" y="461" font-weight="600">项目概况与咨询目标</text>
+      <rect x="452" y="455" width="96" height="3" fill="#94a3b8" opacity="0.7"/>
+      <rect x="48" y="488" width="10" height="10" fill="none" stroke="#0ea5e9" stroke-width="1.4"/>
+      <text x="76" y="499" font-size="12" font-weight="700" fill="#0ea5e9">02</text>
+      <text x="108" y="499" font-weight="600">咨询方案与技术路线</text>
+      <rect x="452" y="493" width="72" height="3" fill="#94a3b8" opacity="0.7"/>
+      <rect x="48" y="526" width="10" height="10" fill="#0ea5e9"/>
+      <text x="76" y="537" font-size="12" font-weight="700" fill="#0ea5e9">03</text>
+      <text x="108" y="537" font-weight="600">进度计划与质量保证</text>
+      <rect x="452" y="531" width="84" height="3" fill="#94a3b8" opacity="0.7"/>
+      <rect x="48" y="564" width="10" height="10" fill="none" stroke="#0ea5e9" stroke-width="1.4"/>
+      <text x="76" y="575" font-size="12" font-weight="700" fill="#0ea5e9">04</text>
+      <text x="108" y="575" font-weight="600">团队配置与类似业绩</text>
+      <rect x="452" y="569" width="60" height="3" fill="#94a3b8" opacity="0.7"/>
+    </g>
+    <!-- 折线图卡片 -->
+    <rect x="48" y="600" width="504" height="112" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="68" y="624" font-size="11" letter-spacing="1.6" fill="#64748b">进度计划示意 · SCHEDULE</text>
+    <g stroke="#e2e8f0" stroke-width="1">
+      <line x1="68" y1="642" x2="532" y2="642"/>
+      <line x1="68" y1="660" x2="532" y2="660"/>
+      <line x1="68" y1="678" x2="532" y2="678"/>
+      <line x1="68" y1="696" x2="532" y2="696"/>
+    </g>
+    <path d="M72 692 L140 680 L208 686 L276 662 L344 670 L412 646 L480 654 L528 636 V696 H72 Z" fill="url(#engArea)"/>
+    <polyline points="72,692 140,680 208,686 276,662 344,670 412,646 480,654 528,636" fill="none" stroke="#0ea5e9" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <g fill="#ffffff" stroke="#0ea5e9" stroke-width="2">
+      <circle cx="72" cy="692" r="3.2"/>
+      <circle cx="140" cy="680" r="3.2"/>
+      <circle cx="208" cy="686" r="3.2"/>
+      <circle cx="276" cy="662" r="3.2"/>
+      <circle cx="344" cy="670" r="3.2"/>
+      <circle cx="412" cy="646" r="3.2"/>
+      <circle cx="480" cy="654" r="3.2"/>
+      <circle cx="528" cy="636" r="3.2"/>
+    </g>
+    <g fill="#0ea5e9">
+      <rect x="488" y="612" width="6" height="6"/>
+      <rect x="500" y="612" width="6" height="6" opacity="0.6"/>
+      <rect x="512" y="612" width="6" height="6" opacity="0.3"/>
+    </g>
+    <!-- 页脚 -->
+    <line x1="48" y1="740" x2="552" y2="740" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="48" y="766" font-size="12" letter-spacing="1.2" fill="#475569">投标人：浙江远行工程咨询有限公司</text>
+    <text x="552" y="766" text-anchor="end" font-size="12" letter-spacing="2" fill="#0ea5e9">— 01 —</text>
+  </g>
+</svg>

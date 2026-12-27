@@ -458,6 +458,9 @@ _TOOL_PAYLOAD_KEYS = frozenset(
         # movo.ui v2: public UI directive extracted from the raw tool result
         # (see app/movo_ui/service.py::handle_tool_ui); never carries data/pushToken.
         "ui",
+        # Additional public block directives from __movo_ui_extra (same shape
+        # as "ui" for type=block); projected by turn_runner._tool_ui_directive.
+        "uiBlocks",
     }
 )
 

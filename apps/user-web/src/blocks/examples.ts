@@ -470,6 +470,78 @@ const INTERACTION_BASES: Record<string, ExampleBase> = {
       revisePrompt: '我提交了行程规划的修改意见，请按意见调整后重新给出行程规划。',
     },
   },
+  'outline-plan': {
+    meta: { title: '2027 年度会务服务采购项目 · 标书大纲', subtitle: '8 章 · 合计 100 分 · 约 17,600 字｜先确认大纲，再开始编写标书', icon: '📑', tone: 'info' },
+    payload: {
+      title: '投标文件（技术标）编写大纲',
+      subtitle: '按招标文件评分办法逐项对应，确认后按此大纲逐章编写',
+      templateName: '政务会务',
+      templateId: 'bid-gov',
+      doc: {
+        projectName: '2027 年度会务服务采购项目',
+        purchaser: '杭州市西湖风景名胜区管理委员会',
+        bidType: '技术标',
+        bidDeadline: '2027-01-15',
+        budget: '120 万元',
+        bidder: '浙江远行文旅有限公司',
+      },
+      sections: [
+        {
+          id: 'ch1', title: '项目理解与总体方案',
+          summary: '梳理采购需求与项目背景，提出「会务全流程管家」的总体服务思路。',
+          points: ['逐条解读招标需求与评分办法，明确响应重点', '提炼西湖景区会务场景的特点与难点', '给出总体服务目标与实施路径'],
+          score: 10, words: 2600, required: true,
+        },
+        {
+          id: 'ch2', title: '会务服务流程与实施方案',
+          summary: '覆盖会前筹备、会中执行、会后收尾的全流程服务方案。',
+          points: ['会前：需求确认、方案报审、场地与供应商落实', '会中：签到接待、会场调度、设备与茶歇保障', '会后：资料归档、费用结算与复盘报告'],
+          score: 15, words: 3400, required: true,
+        },
+        {
+          id: 'ch3', title: '智慧会务与数字化管理',
+          summary: '用数字化工具提升报名、签到、调度与数据统计效率。',
+          points: ['线上报名与电子签到，实时统计到场情况', '会场大屏与议程提醒，统一调度各工作组', '会后自动生成数据看板与执行报告'],
+          score: 12, words: 1800,
+        },
+        {
+          id: 'ch4', title: '服务团队与人员配置',
+          summary: '明确项目组织架构、关键岗位与人员保障机制。',
+          points: ['项目经理负责制，设统筹、接待、技术、安保四个小组', '关键岗位资历与同类项目经验一览', '人员备份与高峰期增援机制'],
+          score: 12, words: 2200,
+        },
+        {
+          id: 'ch5', title: '类似业绩与履约能力',
+          summary: '以同类会务项目业绩证明履约能力与服务经验。',
+          points: ['近三年政府类会务项目业绩清单', '典型项目案例：规模、内容与客户评价', '资质证书、信用记录与履约保障'],
+          score: 15, words: 2400, required: true,
+        },
+        {
+          id: 'ch6', title: '质量保障与应急预案',
+          summary: '建立全流程质量控制点，并针对突发情况给出预案。',
+          points: ['三级质量检查与关键节点验收', '恶劣天气、设备故障、人员缺勤等应急预案', '投诉响应与整改闭环机制'],
+          score: 10, words: 2100,
+        },
+        {
+          id: 'ch7', title: '报价响应',
+          summary: '按招标文件报价要求说明费用构成与合理性。',
+          points: ['分项报价与总价一览', '费用构成与测算依据说明', '报价优惠与服务承诺的对应关系'],
+          score: 15, words: 1600, required: true,
+        },
+        {
+          id: 'ch8', title: '服务承诺与增值服务',
+          summary: '给出可量化的服务承诺，并提出差异化增值服务。',
+          points: ['响应时限、到场时限与满意度承诺', '免费增值服务：会务礼仪培训、影像记录', '服务期后的持续支持与回访安排'],
+          score: 11, words: 1500,
+        },
+      ],
+      confirmLabel: '确认大纲，开始编写标书',
+      reviseLabel: '按意见调整大纲',
+      feedbackPlaceholder: '希望增加/删减/调整哪些章节？…',
+      followUpPrompt: '我已确认标书大纲，请开始编写标书。',
+      revisePrompt: '我提交了大纲的修改意见，请按意见调整后重新给出大纲。',
+    },
+  },
 }
 
 // ============================================================================
@@ -1107,6 +1179,48 @@ function adaptConfigDrawer(state: string, draft: ExampleDraft): void {
 /** itinerary-plan 的额外变体：buildBlockExample('itinerary-plan', 'revise' | 'submitted-revise')。 */
 function isItineraryReviseVariant(type: string, state?: string): boolean {
   return type === 'itinerary-plan' && (state === 'revise' || state === 'submitted-revise')
+}
+
+/** outline-plan 的额外变体：buildBlockExample('outline-plan', 'revise' | 'submitted-revise')。 */
+function isOutlineReviseVariant(type: string, state?: string): boolean {
+  return type === 'outline-plan' && (state === 'revise' || state === 'submitted-revise')
+}
+
+function adaptOutlinePlan(state: string, draft: ExampleDraft, variant = ''): void {
+  const p = draft.payload
+  if (variant === 'revise') {
+    // 已提交修改意见：state 仍是 submitted，response.actionKey = 'revise'，并展示 Agent 调整后的 revisionNote。
+    p.revisionNote = '第 2 章补充会前踩点与彩排安排；第 4 章增加一名持证会务礼仪督导；第 8 章删去与评分无关的培训承诺。'
+    draft.response = {
+      actionKey: 'revise',
+      values: { feedback: '第 2 章补充会前踩点和彩排安排，第 4 章加一名会务礼仪督导，第 8 章的培训承诺删掉。' },
+      submittedAt: STAMP,
+    }
+    draft.meta.subtitle = '已提交修改意见 · Agent 正在调整大纲'
+    draft.meta.tone = 'info'
+    return
+  }
+  if (state === 'pending') return
+  if (state === 'expired' || state === 'cancelled') {
+    draft.meta.subtitle = state === 'expired' ? '已过期 · 请让 Agent 重新生成标书大纲' : '已取消 · 大纲尚未确认'
+    draft.meta.tone = state === 'expired' ? 'warning' : 'neutral'
+    return
+  }
+  // submitted / running / done / failed 都是确认后的状态：保留 confirm 回执，显示标书编写进度。
+  draft.response = { actionKey: 'confirm', values: { decision: 'confirm' }, submittedAt: STAMP }
+  if (state === 'submitted') {
+    draft.meta.subtitle = '已确认大纲 · 正在编写标书'
+    draft.meta.tone = 'positive'
+  } else if (state === 'running') {
+    draft.meta.subtitle = 'Agent 正在按大纲编写标书…'
+    draft.meta.tone = 'info'
+  } else if (state === 'done') {
+    draft.meta.subtitle = '标书已生成 · 已完成'
+    draft.meta.tone = 'positive'
+  } else if (state === 'failed') {
+    draft.meta.subtitle = '标书编写失败 · 请稍后重试'
+    draft.meta.tone = 'critical'
+  }
 }
 
 function adaptItineraryPlan(state: string, draft: ExampleDraft, variant = ''): void {
@@ -1769,6 +1883,10 @@ function adaptDraft(type: string, state: string, draft: ExampleDraft, variant = 
     adaptItineraryPlan(state, draft, variant)
     return
   }
+  if (type === 'outline-plan') {
+    adaptOutlinePlan(state, draft, variant)
+    return
+  }
   if (INTERACTION_TYPES.has(type)) {
     adaptInteraction(type, state, draft)
     return
@@ -1838,7 +1956,7 @@ function adaptDraft(type: string, state: string, draft: ExampleDraft, variant = 
 /**
  * 生成某个标准块的完整示例信封（深拷贝，可安全编辑）。
  * - `state` 缺省用该类型 `spec.states[0]`；不在 `spec.states` 内时同样回退到默认状态。
- * - `itinerary-plan` 额外支持伪状态 `'revise'` / `'submitted-revise'`：返回 state='submitted'、
+ * - `itinerary-plan` / `outline-plan` 额外支持伪状态 `'revise'` / `'submitted-revise'`：返回 state='submitted'、
  *   response.actionKey='revise'（已提交修改意见）的示例；其余类型仍严格按 spec.states 回退。
  * - 未知 type 直接抛错（调用方应先查 `specOf` / `BLOCK_SPECS`）。
  */
@@ -1848,7 +1966,7 @@ export function buildBlockExample(type: string, state?: string): BlockEnvelope {
   const base = BASES[type]
   if (!base) throw new Error(`[blocks/examples] 缺少示例：${type}`)
   const allowed = spec.states as string[]
-  const reviseVariant = isItineraryReviseVariant(type, state) ? 'revise' : ''
+  const reviseVariant = isItineraryReviseVariant(type, state) || isOutlineReviseVariant(type, state) ? 'revise' : ''
   const resolvedState = reviseVariant
     ? 'submitted'
     : typeof state === 'string' && allowed.includes(state) ? state : allowed[0] || 'pending'

@@ -28,6 +28,12 @@ from app.enterprise_capabilities.pdf_editing import (
 from app.enterprise_capabilities.blocks.service import ui_block_input_schema
 from app.enterprise_capabilities.poster.service import poster_generate_input_schema
 from app.enterprise_capabilities.roadbook.service import roadbook_generate_input_schema
+from app.enterprise_capabilities.bid.service import (
+    bid_start_input_schema,
+    bid_section_input_schema,
+    bid_finish_input_schema,
+    bid_save_input_schema,
+)
 from .timeouts import (
     CONTENT_PRODUCTION_INACTIVITY_TIMEOUT_MS,
     CONTENT_PRODUCTION_TOTAL_TIMEOUT_MS,
@@ -424,6 +430,53 @@ class InternalCapabilityCatalog:
                 ),
                 input_schema=roadbook_generate_input_schema(),
                 risk_level="write", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="bid.start@v1", tool_name="bid_start", domain="artifact",
+                display_name="开始编写标书",
+                description=(
+                    "Start writing a bid document (标书) after the user has SUBMITTED the bid config-drawer and CONFIRMED the outline-plan block. "
+                    "Call ONLY after the user clicked the outline confirm button: first render outline-plan (type=outline-plan, state=pending, payload.sections=[{id,title,summary,points,score,words,required}]) with ui_block and wait for its [块提交] with actionKey=confirm. "
+                    "Pass drawerBlockId and outlineBlockId (or omit to use the newest blocks). The tool refuses with config_drawer_not_found / config_drawer_not_submitted / outline_block_not_found / outline_not_confirmed / outline_empty and NEVER creates a job before the outline is confirmed; a revise submission on the outline is not a confirmation. "
+                    "On success it creates a bid job (template bid-gov / bid-tourism / bid-eng from the drawer, default bid-gov) and renders a task progress card; it returns jobId, taskBlockId, title, templateId, templateName and the normalised outline (id, title, score, words, summary). "
+                    "Then write each chapter yourself in outline order: call bid_section(jobId, sectionId, html) once per chapter (HTML fragment only), and call bid_finish(jobId) after every chapter is written. Never expose jobId/taskBlockId or HTML to the user."
+                ),
+                input_schema=bid_start_input_schema(),
+                risk_level="write", timeout_ms=60_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="bid.section@v1", tool_name="bid_section", domain="artifact",
+                display_name="写入标书章节",
+                description=(
+                    "Write one chapter body of the bid job started by bid_start. Pass jobId, sectionId and html (an HTML fragment with <h3>/<h4>/<p>/<ul>/<ol>/<li>/<table>/<strong>/<em>/<blockquote>/<small>; 30..30000 chars; no <html>/<body>/<script>/<style>/<iframe>/<img>, no inline styles). "
+                    "The fragment is sanitized server-side (scripts/styles/iframes/forms and event handlers are stripped; only a tag/attribute whitelist survives) and stored once: writing the same section again returns section_already_written (no overwrite). "
+                    "Each call refreshes the same task progress card with done/total, percent and the next running section, and returns done, total, percent, nextSectionId and next. Write chapters in outline order, one call per chapter; after the last one call bid_finish."
+                ),
+                input_schema=bid_section_input_schema(),
+                risk_level="write", timeout_ms=60_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="bid.finish@v1", tool_name="bid_finish", domain="artifact",
+                display_name="完成标书并保存为可编辑文档",
+                description=(
+                    "Finalize the bid started by bid_start: requires every outline section to be written (otherwise returns sections_pending with pending ids). "
+                    "It computes a draft self-assessment from word coverage (covered / partial / gap, score coverage), renders the complete self-contained HTML with the chosen template (cover, TOC, 投标函, qualification checklist, score index, chapters, quote response = budget × quoteRatio, service commitments, disclaimer) and returns an artifact directive so the runtime saves it as an editable HTML artifact (the user can edit text, add comments, view versions and export HTML/Word/PDF). "
+                    "It also updates the task card to done/100% and renders four review blocks: metrics (score coverage), table (score index), risk-list (gaps to improve) and checklist (qualification items to verify manually). Review blocks are warnings only and never fail the call. "
+                    "Returns review (coverage, coveredScore, totalScore, totalWords, targetWords, sections, gaps, qualifications), summary, chars, artifactTitle and next. Afterwards reply in 2-3 sentences: template, chapter count, coverage and the biggest gap; mention the editable artifact card; never paste the HTML and never present the self-assessment as an official evaluation result."
+                ),
+                input_schema=bid_finish_input_schema(),
+                risk_level="write", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="bid.save@v1", tool_name="bid_save", domain="artifact",
+                display_name="保存标书修订版本",
+                description=(
+                    "Save a revised version of an existing bid artifact. Use ONLY after the user submits [路书批注] comments on the generated bid: rewrite the complete HTML yourself (keep the self-contained inline CSS, no scripts, no external resources; change only what the comments ask), then call bid_save with artifactId (the original art_… id), title, html (1..250000 chars) and an optional summary (max 160 chars, default 修订版). "
+                    "The returned artifact directive makes the runtime append a new version to the same artifact (ownership and version append are enforced by the runtime); no database access happens here. "
+                    "Do not use bid_save for the first version — bid_finish saves it automatically."
+                ),
+                input_schema=bid_save_input_schema(),
+                risk_level="write", timeout_ms=30_000, idempotent=False,
             ),
             _definition(
                 capability_ref="report.start@v1", tool_name="report_start", domain="artifact",

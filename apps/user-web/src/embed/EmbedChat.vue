@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import ChatWindow from '../components/ChatWindow.vue'
 import type { PendingRuntimeDocument, useChatRuntimeStore } from '../composables/useChatRuntimeStore'
 import type { ChatMessageAuthor } from '../api/sessions'
@@ -48,6 +48,26 @@ type ChatSendPayload = {
 const pane = computed(() => props.runtime.activeChatPane.value)
 const messages = computed(() => pane.value?.messages || [])
 const sessionId = computed(() => pane.value?.sessionId || undefined)
+// ChatWindow is keyed by the runtime pane key (same as AppChatPanes): a brand-new
+// local pane gets a new key, so the whole window (messages, composer, drawers)
+// remounts cleanly and no stale per-session state survives.
+const paneKey = computed(() => pane.value?.key || 'local')
+
+// A local bump forces a remount even if a runtime implementation reuses a key.
+const remountNonce = ref(0)
+const chatWindowKey = computed(() => `${paneKey.value}#${remountNonce.value}`)
+
+// A running turn (owned or foreign) must not be abandoned by switching panes.
+const newSessionBlocked = computed(() => {
+  const current = pane.value
+  return Boolean(current && (current.running || current.stopping || current.foreignRun))
+})
+
+function handleNewSession(): void {
+  if (newSessionBlocked.value) return
+  remountNonce.value += 1
+  props.runtime.startLocalSession()
+}
 
 async function openConversation(): Promise<void> {
   const requested = props.conversationId.trim()
@@ -120,25 +140,45 @@ function handleSelectSession(id: string): void {
 </script>
 
 <template>
-  <div class="embed-chat h-full min-h-0 w-full overflow-hidden bg-white">
-    <ChatWindow
-      :initial-messages="messages"
-      :session-id="sessionId"
-      :user-id="userId"
-      :main-id="mainId"
-      :auth-token="authToken"
-      :agent-key="agentKey"
-      :active="true"
-      :running="Boolean(pane?.running)"
-      :stopping="Boolean(pane?.stopping)"
-      :busy-notice="pane?.busyNotice ?? null"
-      :quota-notice="pane?.quotaNotice ?? null"
-      :refreshing-session="Boolean(pane?.refreshingSession)"
-      :inline-preview="true"
-      @send="handleSend"
-      @stop="handleStop"
-      @refresh-session="handleRefresh"
-      @select-session="handleSelectSession"
-    />
+  <div class="embed-chat flex h-full min-h-0 w-full flex-col overflow-hidden bg-white">
+    <!-- Embed has no sidebar, so the new-conversation entry lives in its own
+         compact bar above ChatWindow. It must stay outside the window's
+         InteractionDrawerHost / #movo-block-drawer-anchor row. -->
+    <div class="embed-chat__bar flex h-11 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-4">
+      <span class="embed-chat__bar-title min-w-0 truncate text-sm font-medium text-gray-500">{{ locale === 'en' ? 'Chat' : '对话' }}</span>
+      <span class="embed-chat__new-wrap inline-flex shrink-0" :title="newSessionBlocked ? '当前回复生成中，请稍候' : undefined">
+        <button
+          type="button"
+          data-embed-new-session
+          aria-label="新建会话"
+          :disabled="newSessionBlocked"
+          :title="newSessionBlocked ? '当前回复生成中，请稍候' : undefined"
+          class="embed-chat__new inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-gray-200 disabled:hover:bg-white disabled:hover:text-gray-700"
+          @click="handleNewSession"
+        >＋ 新建会话</button>
+      </span>
+    </div>
+    <div class="embed-chat__body relative min-h-0 flex-1">
+      <ChatWindow
+        :key="chatWindowKey"
+        :initial-messages="messages"
+        :session-id="sessionId"
+        :user-id="userId"
+        :main-id="mainId"
+        :auth-token="authToken"
+        :agent-key="agentKey"
+        :active="true"
+        :running="Boolean(pane?.running)"
+        :stopping="Boolean(pane?.stopping)"
+        :busy-notice="pane?.busyNotice ?? null"
+        :quota-notice="pane?.quotaNotice ?? null"
+        :refreshing-session="Boolean(pane?.refreshingSession)"
+        :inline-preview="true"
+        @send="handleSend"
+        @stop="handleStop"
+        @refresh-session="handleRefresh"
+        @select-session="handleSelectSession"
+      />
+    </div>
   </div>
 </template>

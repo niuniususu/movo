@@ -55,7 +55,7 @@ ui_block({block:{id:"roadbook_plan_<后缀>",type:"itinerary-plan",state:"pendin
 
 ### 第 3 步：收到行程规划卡的 [块提交] 且 actionKey=confirm（blockId 以 roadbook_plan 开头）→ 生成可编辑路书
 
-只有用户确认之后才能生成路书。**同一回合内按顺序完成：**
+只有用户确认之后才能生成路书。（用户可能先在行程规划卡里点「编辑行程」手动改了标题/概览/每日安排再点确认——这时 [块提交] 的 values 里会带修改后的 plan；roadbook_generate 会优先使用 response.values.plan，你仍然只需传 drawerBlockId 与 planBlockId，不需要把 plan 再传一遍。）**同一回合内按顺序完成：**
 1. 先渲染（或更新）生成进度卡（running，id 仍用 roadbook_task_<后缀>）：
 ui_block({block:{id:"roadbook_task_<后缀>",type:"task",state:"running",meta:{title:"生成可编辑路书",subtitle:"正在排版路书、绘制路线图与导航信息"},payload:{percent:30,stage:"排版路书与导航",sections:[{id:"collect",title:"读取已确认的行程",status:"done"},{id:"plan",title:"生成路书页面",status:"running"},{id:"render",title:"保存可编辑 HTML",status:"pending"}]}}})
 2. 调用 **roadbook_generate**，参数带 drawerBlockId 与 planBlockId（来自 [块提交] JSON 的 blockId）：

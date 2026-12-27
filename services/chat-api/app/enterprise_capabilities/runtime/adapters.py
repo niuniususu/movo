@@ -44,6 +44,7 @@ from app.enterprise_capabilities.reports import report_start, report_section, re
 from app.enterprise_capabilities.blocks import ui_block
 from app.enterprise_capabilities.poster import poster_generate
 from app.enterprise_capabilities.roadbook import roadbook_generate
+from app.enterprise_capabilities.bid import bid_start, bid_section, bid_finish, bid_save
 from app.enterprise_capabilities.images import generate_images
 from app.enterprise_capabilities.presentation import presentation_create
 from app.enterprise_capabilities.pdf_editing import pdf_retain_pages
@@ -329,6 +330,10 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("ui.block@v1", ui_block)
     registry.register("poster.generate@v1", poster_generate)
     registry.register("roadbook.generate@v1", roadbook_generate)
+    registry.register("bid.start@v1", bid_start)
+    registry.register("bid.section@v1", bid_section)
+    registry.register("bid.finish@v1", bid_finish)
+    registry.register("bid.save@v1", bid_save)
     registry.register("content.produce@v1", content_production)
     registry.register("image.generate@v1", generate_images)
     registry.register("document.transform@v1", document_transform)

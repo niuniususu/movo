@@ -11,7 +11,7 @@
  *
  * No v-html, no naive-ui, no third-party dependencies.
  */
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { BlockAction, BlockEnvelope, BlockSubmit } from '../../blocks/types'
 import { asArray, asRecord, asString, isHttpUrl, isRecord, makeUid } from './blockForm'
 import BlockShell from './BlockShell.vue'
@@ -317,6 +317,281 @@ function onConfirm(): void {
     prompt: followUpPrompt.value,
   })
 }
+
+// ---------------- manual edit mode ----------------
+// The user can hand-edit the plan data (title / trip overview / daily items)
+// while the block is still pending. Saving emits a normal `confirm` submit whose
+// values carry the full edited plan (plus trip) so roadbook_generate uses the
+// user's numbers. Fields the editor does not expose (route / navigation /
+// practical / sources / any extra keys on trip, days or items) are deep-copied
+// from the original payload and preserved verbatim.
+interface PlanDraftItem { time: string; title: string; detail: string; kind: string; origin?: Record<string, any> }
+interface PlanDraftDay { date: string; city: string; theme: string; tip: string; items: PlanDraftItem[]; origin?: Record<string, any> }
+interface PlanDraftTrip { destination: string; dateRange: string; days: string; travelers: string; budget: string; pace: string; transport: string; interests: string }
+interface PlanDraft { hasTitle: boolean; title: string; trip: PlanDraftTrip; days: PlanDraftDay[] }
+
+const ITEM_KIND_OPTIONS = Object.keys(ITEM_KINDS)
+const TRIP_SELECT_OPTIONS: Record<'budget' | 'pace' | 'transport', string[]> = {
+  budget: ['经济', '舒适', '品质', '待定'],
+  pace: ['轻松', '适中', '紧凑', '待定'],
+  transport: ['高铁', '飞机', '自驾', '包车', '公共交通', '待定'],
+}
+
+function isItemKind(value: string): boolean {
+  return Object.prototype.hasOwnProperty.call(ITEM_KINDS, value)
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function normalizeDraftKind(raw: unknown): string {
+  const kind = asString(raw).trim().toLowerCase()
+  return isItemKind(kind) ? kind : 'other'
+}
+
+function newDraftItem(): PlanDraftItem {
+  return { time: '', title: '', detail: '', kind: 'other' }
+}
+
+/** Build a fresh editable draft from the CURRENT payload (re-entering edit never reuses an old draft). */
+function buildDraftFromPayload(): PlanDraft {
+  const planRaw = asRecord(payload.value.plan)
+  const tripRaw = isRecord(payload.value.trip) ? payload.value.trip : asRecord(planRaw.trip)
+  const draftDays: PlanDraftDay[] = asArray(planRaw.days).filter(isRecord).map((rawDay) => {
+    const items: PlanDraftItem[] = []
+    for (const rawItem of asArray(rawDay.items)) {
+      if (!isRecord(rawItem)) continue
+      const time = asString(rawItem.time)
+      const title = asString(rawItem.title)
+      const detail = asString(rawItem.detail)
+      // Mirror the read-only view: completely empty placeholder rows are not shown and not editable.
+      if (!time.trim() && !title.trim() && !detail.trim()) continue
+      items.push({
+        time,
+        title,
+        detail,
+        kind: normalizeDraftKind(rawItem.kind),
+        origin: cloneJson(rawItem),
+      })
+    }
+    return {
+      date: asString(rawDay.date),
+      city: asString(rawDay.city),
+      theme: asString(rawDay.theme),
+      tip: asString(rawDay.tip),
+      items,
+      origin: cloneJson(rawDay),
+    }
+  })
+  const rawDays = tripRaw.days
+  const daysText = typeof rawDays === 'number' && Number.isFinite(rawDays) ? String(rawDays) : asString(rawDays).trim()
+  // 真实路书规划卡把标题放在 payload.plan.title；顶部 payload.title 可能不存在。
+  // 两者任一有值就允许在编辑器里修改标题。
+  const rawTitle = asString(payload.value.title)
+  const planTitle = asString(planRaw.title)
+  const hasTitle = (Object.prototype.hasOwnProperty.call(payload.value, 'title')
+      && payload.value.title !== null
+      && payload.value.title !== undefined)
+    || planTitle.trim() !== ''
+  return {
+    hasTitle,
+    title: rawTitle || planTitle,
+    trip: {
+      destination: asString(tripRaw.destination),
+      dateRange: asString(tripRaw.dateRange),
+      days: daysText || String(draftDays.length || ''),
+      travelers: asString(tripRaw.travelers),
+      budget: asString(tripRaw.budget).trim(),
+      pace: asString(tripRaw.pace).trim(),
+      transport: asString(tripRaw.transport).trim(),
+      interests: textList(tripRaw.interests).join('，'),
+    },
+    days: draftDays,
+  }
+}
+
+/** Base choices for a trip select, plus the original value when it is not in the list (kept selectable). */
+function draftSelectOptions(field: 'budget' | 'pace' | 'transport'): string[] {
+  const out: string[] = ['', ...TRIP_SELECT_OPTIONS[field]]
+  const fromPlan = asRecord(plan.value && plan.value.trip)
+  const original = asString(trip.value[field]).trim() || asString(fromPlan[field]).trim()
+  const current = draft.value ? asString(draft.value.trip[field]).trim() : ''
+  for (const extra of [original, current]) {
+    if (extra && !out.includes(extra)) out.push(extra)
+  }
+  return out
+}
+const budgetOptions = computed(() => draftSelectOptions('budget'))
+const paceOptions = computed(() => draftSelectOptions('pace'))
+const transportOptions = computed(() => draftSelectOptions('transport'))
+function optionLabel(value: string): string {
+  return value === '' ? '未设置' : value
+}
+
+const editing = ref(false)
+const draft = ref<PlanDraft | null>(null)
+const editError = ref('')
+const editErrorId = `${feedbackId}-edit-error`
+const isEditing = computed(() => editing.value && isInteractive.value && draft.value !== null)
+
+function editFieldId(field: string): string { return `${feedbackId}-edit-${field}` }
+function editDayFieldId(dayIndex: number, field: string): string { return `${feedbackId}-edit-day-${dayIndex}-${field}` }
+function editItemFieldId(dayIndex: number, itemIndex: number, field: string): string { return `${feedbackId}-edit-item-${dayIndex}-${itemIndex}-${field}` }
+
+function clearEditState(): void {
+  editing.value = false
+  draft.value = null
+  editError.value = ''
+}
+
+function onEditInput(): void {
+  if (editError.value) editError.value = ''
+}
+
+function startEdit(): void {
+  if (!isInteractive.value) return
+  draft.value = buildDraftFromPayload()
+  editError.value = ''
+  editing.value = true
+}
+
+function cancelEdit(): void {
+  clearEditState()
+}
+
+function addDay(): void {
+  const d = draft.value
+  if (!d) return
+  d.days.push({ date: '', city: '', theme: '', tip: '', items: [newDraftItem()] })
+  d.trip.days = String(d.days.length)
+  onEditInput()
+}
+
+function removeDay(dayIndex: number): void {
+  const d = draft.value
+  if (!d || dayIndex < 0 || dayIndex >= d.days.length) return
+  d.days.splice(dayIndex, 1)
+  d.trip.days = String(d.days.length)
+  onEditInput()
+}
+
+function addItem(dayIndex: number): void {
+  const d = draft.value
+  const day = d && d.days[dayIndex]
+  if (!day) return
+  day.items.push(newDraftItem())
+  onEditInput()
+}
+
+function removeItem(dayIndex: number, itemIndex: number): void {
+  const d = draft.value
+  const day = d && d.days[dayIndex]
+  if (!day || itemIndex < 0 || itemIndex >= day.items.length) return
+  day.items.splice(itemIndex, 1)
+  onEditInput()
+}
+
+/** Validate + rebuild the edited plan, preserving every non-edited field from the original payload. */
+function buildEditedValues(): { plan: Record<string, any>; trip: Record<string, any> } | null {
+  const d = draft.value
+  if (!d) return null
+  if (d.days.length < 1) {
+    editError.value = '请至少保留一天的行程'
+    return null
+  }
+  for (let di = 0; di < d.days.length; di++) {
+    const day = d.days[di]
+    if (day.items.length < 1) {
+      editError.value = `第 ${di + 1} 天至少需要一条行程，请添加或恢复条目`
+      return null
+    }
+    for (let ii = 0; ii < day.items.length; ii++) {
+      const item = day.items[ii]
+      if (!isItemKind(item.kind)) {
+        editError.value = `第 ${di + 1} 天第 ${ii + 1} 条行程的类型无效，请重新选择`
+        return null
+      }
+      if (!item.title.trim()) {
+        editError.value = `第 ${di + 1} 天第 ${ii + 1} 条行程缺少标题`
+        return null
+      }
+    }
+  }
+
+  const planRaw = asRecord(payload.value.plan)
+  const tripRaw = isRecord(payload.value.trip) ? payload.value.trip : asRecord(planRaw.trip)
+
+  const editedDays = d.days.map((day, di) => {
+    const dayBase = isRecord(day.origin) ? cloneJson(day.origin) : {}
+    const items = day.items.map((item) => {
+      const itemBase = isRecord(item.origin) ? cloneJson(item.origin) : {}
+      return {
+        ...itemBase,
+        time: item.time.trim().slice(0, 20),
+        kind: item.kind,
+        title: item.title.trim().slice(0, 100),
+        detail: item.detail.trim().slice(0, 600),
+      }
+    })
+    return {
+      ...dayBase,
+      day: di + 1,
+      date: day.date.trim().slice(0, 40),
+      city: day.city.trim().slice(0, 40),
+      theme: day.theme.trim().slice(0, 80),
+      tip: day.tip.trim().slice(0, 400),
+      items,
+    }
+  })
+
+  const parsedDays = Number(d.trip.days.trim())
+  const tripDays = Number.isFinite(parsedDays) && parsedDays >= 1
+    ? Math.floor(parsedDays)
+    : editedDays.length
+
+  const editedTrip: Record<string, any> = {
+    ...cloneJson(tripRaw),
+    destination: d.trip.destination.trim(),
+    dateRange: d.trip.dateRange.trim(),
+    days: tripDays,
+    travelers: d.trip.travelers.trim(),
+    budget: d.trip.budget.trim(),
+    pace: d.trip.pace.trim(),
+    transport: d.trip.transport.trim(),
+    interests: d.trip.interests.split(/[,，、]/).map((entry) => entry.trim()).filter((entry) => entry !== ''),
+  }
+
+  // Deep copy of the ORIGINAL plan: only the edited keys (title / days, and an
+  // existing plan.trip when the original plan carried one) are overwritten;
+  // route / navigation / practical / sources / any extra keys stay verbatim.
+  const editedPlan: Record<string, any> = {
+    ...cloneJson(planRaw),
+    days: editedDays,
+  }
+  if (isRecord(planRaw.trip)) editedPlan.trip = editedTrip
+  if (d.hasTitle) editedPlan.title = d.title.trim().slice(0, 100)
+
+  return { plan: editedPlan, trip: editedTrip }
+}
+
+function onSaveEdit(): void {
+  if (!editing.value || !isInteractive.value) return
+  const built = buildEditedValues()
+  if (!built) return
+  editError.value = ''
+  clearEditState()
+  emit('submit', {
+    actionKey: 'confirm',
+    values: { decision: 'confirm', plan: built.plan, trip: built.trip },
+    prompt: followUpPrompt.value,
+  })
+}
+
+// A response arriving (or any other transition to read-only) always leaves edit mode.
+watch(isInteractive, (interactive) => {
+  if (!interactive && editing.value) clearEditState()
+})
 </script>
 
 <template>
@@ -347,6 +622,139 @@ function onConfirm(): void {
         <span class="plan-revision-note__text">{{ revisionNote }}</span>
       </div>
 
+      <!-- 手动编辑模式：仅 pending / 空 state 且无 response 时可进入；替换正文为表单 -->
+      <div v-if="isEditing && draft" class="plan-edit" data-plan-editor>
+        <div class="plan-edit__head">
+          <h4 class="plan-edit__title">编辑行程</h4>
+          <p class="plan-edit__hint">直接修改下面的行程内容，保存后将按修改后的行程生成路书；路线、导航、预算与贴士等其它信息保持不变。</p>
+        </div>
+        <p v-if="editError" :id="editErrorId" class="plan-edit__error" data-plan-error role="alert">{{ editError }}</p>
+
+        <section class="plan-edit__section">
+          <h5 class="plan-edit__section-title">基本信息</h5>
+          <div v-if="draft.hasTitle" class="plan-edit__field">
+            <label class="plan-edit__label" :for="editFieldId('title')">标题</label>
+            <input
+              :id="editFieldId('title')"
+              v-model="draft.title"
+              class="plan-edit__input"
+              type="text"
+              maxlength="100"
+              autocomplete="off"
+              name="title"
+              data-plan-edit-field="title"
+              @input="onEditInput"
+            />
+          </div>
+          <div class="plan-edit__grid">
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('destination')">目的地</label>
+              <input :id="editFieldId('destination')" v-model="draft.trip.destination" class="plan-edit__input" type="text" autocomplete="off" name="destination" data-plan-edit-field="destination" @input="onEditInput" />
+            </div>
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('dateRange')">日期</label>
+              <input :id="editFieldId('dateRange')" v-model="draft.trip.dateRange" class="plan-edit__input" type="text" autocomplete="off" name="dateRange" data-plan-edit-field="dateRange" @input="onEditInput" />
+            </div>
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('days')">天数</label>
+              <input :id="editFieldId('days')" v-model="draft.trip.days" class="plan-edit__input" type="number" min="1" step="1" inputmode="numeric" name="days" data-plan-edit-field="days" @input="onEditInput" />
+            </div>
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('travelers')">同行</label>
+              <input :id="editFieldId('travelers')" v-model="draft.trip.travelers" class="plan-edit__input" type="text" autocomplete="off" name="travelers" data-plan-edit-field="travelers" @input="onEditInput" />
+            </div>
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('budget')">预算</label>
+              <select :id="editFieldId('budget')" v-model="draft.trip.budget" class="plan-edit__input plan-edit__select" name="budget" data-plan-edit-field="budget" @change="onEditInput">
+                <option v-for="opt in budgetOptions" :key="opt" :value="opt">{{ optionLabel(opt) }}</option>
+              </select>
+            </div>
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('pace')">节奏</label>
+              <select :id="editFieldId('pace')" v-model="draft.trip.pace" class="plan-edit__input plan-edit__select" name="pace" data-plan-edit-field="pace" @change="onEditInput">
+                <option v-for="opt in paceOptions" :key="opt" :value="opt">{{ optionLabel(opt) }}</option>
+              </select>
+            </div>
+            <div class="plan-edit__field">
+              <label class="plan-edit__label" :for="editFieldId('transport')">交通</label>
+              <select :id="editFieldId('transport')" v-model="draft.trip.transport" class="plan-edit__input plan-edit__select" name="transport" data-plan-edit-field="transport" @change="onEditInput">
+                <option v-for="opt in transportOptions" :key="opt" :value="opt">{{ optionLabel(opt) }}</option>
+              </select>
+            </div>
+            <div class="plan-edit__field plan-edit__field--wide">
+              <label class="plan-edit__label" :for="editFieldId('interests')">兴趣（用逗号分隔）</label>
+              <input :id="editFieldId('interests')" v-model="draft.trip.interests" class="plan-edit__input" type="text" autocomplete="off" placeholder="如：美食，摄影，徒步" name="interests" data-plan-edit-field="interests" @input="onEditInput" />
+            </div>
+          </div>
+          <p class="plan-edit__note">天数会在增删每日行程时自动同步。</p>
+        </section>
+
+        <section class="plan-edit__section">
+          <h5 class="plan-edit__section-title">每日行程</h5>
+          <div class="plan-edit-days">
+            <article v-for="(day, di) in draft.days" :key="di" class="plan-edit-day" :data-plan-edit-day="di">
+              <header class="plan-edit-day__head">
+                <span class="plan-edit-day__num">第 {{ di + 1 }} 天</span>
+                <button type="button" class="plan-btn plan-btn--sm plan-btn--danger" data-plan-edit-remove-day @click="removeDay(di)">删除这一天</button>
+              </header>
+              <div class="plan-edit__grid">
+                <div class="plan-edit__field">
+                  <label class="plan-edit__label" :for="editDayFieldId(di, 'date')">日期</label>
+                  <input :id="editDayFieldId(di, 'date')" v-model="day.date" class="plan-edit__input" type="text" maxlength="40" autocomplete="off" name="date" data-plan-edit-day-field="date" @input="onEditInput" />
+                </div>
+                <div class="plan-edit__field">
+                  <label class="plan-edit__label" :for="editDayFieldId(di, 'city')">城市</label>
+                  <input :id="editDayFieldId(di, 'city')" v-model="day.city" class="plan-edit__input" type="text" maxlength="40" autocomplete="off" name="city" data-plan-edit-day-field="city" @input="onEditInput" />
+                </div>
+                <div class="plan-edit__field plan-edit__field--wide">
+                  <label class="plan-edit__label" :for="editDayFieldId(di, 'theme')">主题</label>
+                  <input :id="editDayFieldId(di, 'theme')" v-model="day.theme" class="plan-edit__input" type="text" maxlength="80" autocomplete="off" name="theme" data-plan-edit-day-field="theme" @input="onEditInput" />
+                </div>
+                <div class="plan-edit__field plan-edit__field--wide">
+                  <label class="plan-edit__label" :for="editDayFieldId(di, 'tip')">当日贴士</label>
+                  <textarea :id="editDayFieldId(di, 'tip')" v-model="day.tip" class="plan-edit__input plan-edit__textarea" rows="2" maxlength="400" name="tip" data-plan-edit-tip @input="onEditInput"></textarea>
+                </div>
+              </div>
+              <div class="plan-edit-items">
+                <div v-for="(item, ii) in day.items" :key="ii" class="plan-edit-item" data-plan-edit-item>
+                  <div class="plan-edit-item__head">
+                    <span class="plan-edit-item__num">第 {{ ii + 1 }} 条</span>
+                    <button type="button" class="plan-btn plan-btn--sm plan-btn--danger" data-plan-edit-remove-item @click="removeItem(di, ii)">删除</button>
+                  </div>
+                  <div class="plan-edit__grid">
+                    <div class="plan-edit__field">
+                      <label class="plan-edit__label" :for="editItemFieldId(di, ii, 'time')">时间</label>
+                      <input :id="editItemFieldId(di, ii, 'time')" v-model="item.time" class="plan-edit__input" type="text" maxlength="20" autocomplete="off" placeholder="如：09:00" name="time" data-plan-edit-item-field="time" @input="onEditInput" />
+                    </div>
+                    <div class="plan-edit__field">
+                      <label class="plan-edit__label" :for="editItemFieldId(di, ii, 'kind')">类型</label>
+                      <select :id="editItemFieldId(di, ii, 'kind')" v-model="item.kind" class="plan-edit__input plan-edit__select" name="kind" data-plan-edit-item-kind @change="onEditInput">
+                        <option v-for="kindKey in ITEM_KIND_OPTIONS" :key="kindKey" :value="kindKey">{{ ITEM_KINDS[kindKey].label }}</option>
+                      </select>
+                    </div>
+                    <div class="plan-edit__field plan-edit__field--wide">
+                      <label class="plan-edit__label" :for="editItemFieldId(di, ii, 'title')">标题</label>
+                      <input :id="editItemFieldId(di, ii, 'title')" v-model="item.title" class="plan-edit__input" type="text" maxlength="100" autocomplete="off" name="title" data-plan-edit-item-field="title" @input="onEditInput" />
+                    </div>
+                    <div class="plan-edit__field plan-edit__field--wide">
+                      <label class="plan-edit__label" :for="editItemFieldId(di, ii, 'detail')">说明</label>
+                      <textarea :id="editItemFieldId(di, ii, 'detail')" v-model="item.detail" class="plan-edit__input plan-edit__textarea" rows="2" maxlength="600" name="detail" data-plan-edit-item-field="detail" @input="onEditInput"></textarea>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <button type="button" class="plan-btn plan-btn--dashed" data-plan-edit-add-item @click="addItem(di)">＋ 添加一条</button>
+            </article>
+          </div>
+          <button type="button" class="plan-btn plan-btn--dashed" data-plan-edit-add-day @click="addDay">＋ 添加一天</button>
+        </section>
+
+        <div class="plan-edit__actions">
+          <button type="button" class="plan-btn" data-plan-edit-cancel @click="cancelEdit">取消</button>
+          <button type="button" class="plan-btn plan-btn--primary" data-plan-edit-save @click="onSaveEdit">保存修改并确认生成路书</button>
+        </div>
+      </div>
+      <template v-else>
       <header v-if="showPayloadTitle || showPayloadSubtitle || templateName" class="plan__intro">
         <h3 v-if="showPayloadTitle" class="plan__title">{{ payloadTitle }}</h3>
         <p v-if="showPayloadSubtitle" class="plan__subtitle">{{ payloadSubtitle }}</p>
@@ -535,10 +943,12 @@ function onConfirm(): void {
           <span class="plan-feedback__count">{{ feedback.length }}/500</span>
         </div>
         <div class="plan-actions">
+          <button type="button" class="plan-btn" data-plan-edit @click="startEdit">编辑行程</button>
           <button type="button" class="plan-btn" data-plan-revise @click="onRevise">{{ reviseLabel }}</button>
           <button type="button" class="plan-btn plan-btn--primary" data-plan-confirm @click="onConfirm">{{ confirmLabel }}</button>
         </div>
       </div>
+      </template>
     </div>
   </BlockShell>
 </template>
@@ -852,4 +1262,107 @@ function onConfirm(): void {
 .plan-btn:focus-visible { outline: 2px solid var(--m-primary, #2563eb); outline-offset: 2px; }
 .plan-btn--primary { border-color: var(--m-primary, #2563eb); background: var(--m-primary, #2563eb); color: #fff; }
 .plan-btn--primary:hover { border-color: #1d4ed8; background: #1d4ed8; color: #fff; }
+.plan-btn--sm { padding: 3px 9px; border-radius: 6px; font-size: 12px; line-height: 1.5; }
+.plan-btn--dashed { align-self: flex-start; border-style: dashed; background: transparent; color: var(--m-muted, #6b7280); }
+.plan-btn--dashed:hover { color: var(--m-primary, #2563eb); border-color: var(--m-primary, #2563eb); }
+.plan-btn--danger { border-color: rgba(220, 38, 38, 0.3); color: var(--m-danger, #dc2626); }
+.plan-btn--danger:hover { border-color: #dc2626; background: rgba(220, 38, 38, 0.06); color: #b91c1c; }
+
+/* ---------- manual edit mode ---------- */
+.plan-edit { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.plan-edit__head { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.plan-edit__title { margin: 0; font-size: 14px; font-weight: 700; line-height: 1.5; color: var(--m-text, #111827); }
+.plan-edit__hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--m-muted, #6b7280); overflow-wrap: anywhere; }
+.plan-edit__error {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.07);
+  color: var(--m-danger, #dc2626);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.plan-edit__section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.plan-edit__section-title {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--m-border, #e5e7eb);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  color: var(--m-muted, #6b7280);
+}
+.plan-edit__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.plan-edit__field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.plan-edit__field--wide { grid-column: 1 / -1; }
+.plan-edit__label { font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--m-muted, #6b7280); }
+.plan-edit__input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--m-border, #d1d5db);
+  border-radius: 8px;
+  background: var(--m-bg, #fff);
+  color: var(--m-text, #111827);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.plan-edit__input::placeholder { color: var(--m-muted, #9ca3af); }
+.plan-edit__input:focus { border-color: var(--m-primary, #2563eb); box-shadow: 0 0 0 2px var(--m-primary-soft, rgba(37, 99, 235, 0.15)); }
+.plan-edit__textarea { resize: vertical; min-height: 52px; }
+.plan-edit__select { appearance: auto; }
+.plan-edit__note { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--m-muted, #6b7280); }
+.plan-edit-days { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.plan-edit-day {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--m-border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--m-bg-soft, #f9fafb);
+}
+.plan-edit-day__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.plan-edit-day__num { font-size: 12.5px; font-weight: 700; color: var(--m-primary, #2563eb); }
+.plan-edit-items { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.plan-edit-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--m-border, #e5e7eb);
+  border-radius: 8px;
+  background: var(--m-bg, #fff);
+}
+.plan-edit-item__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.plan-edit-item__num { font-size: 12px; font-weight: 600; color: var(--m-muted, #6b7280); }
+.plan-edit__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--m-border, #e5e7eb);
+}
+@media (max-width: 560px) {
+  .plan-edit__grid { grid-template-columns: minmax(0, 1fr); }
+  .plan-edit-day { padding: 8px; }
+  .plan-edit-item { padding: 7px 8px; }
+  .plan-edit__actions .plan-btn { flex: 1 1 auto; }
+}
 </style>

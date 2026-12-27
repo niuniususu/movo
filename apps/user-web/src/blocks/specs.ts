@@ -61,6 +61,7 @@ export const BLOCK_SPECS: BlockSpec[] = [
   { type: 'feedback', family: 'interaction', name: '反馈卡', summary: '赞踩与原因', states: ['pending', 'submitted', 'failed'] },
   { type: 'config-drawer', family: 'interaction', name: '配置抽屉', summary: '右上角可随时打开的抽屉：分步模板选择/预览图/参数与动态配置表单，确认后通知 Agent', states: ['pending', 'running', 'submitted', 'done', 'failed', 'expired', 'cancelled'] },
   { type: 'itinerary-plan', family: 'interaction', name: '行程规划卡', summary: '先确认行程再生成：逐日安排、路线与导航、预算与贴士，可确认或提意见修改', states: ['pending', 'running', 'submitted', 'done', 'failed', 'expired', 'cancelled'] },
+  { type: 'outline-plan', family: 'interaction', name: '大纲规划卡', summary: '标书/长文档大纲确认：章节结构、要点、分值与字数，可确认或提修改意见', states: ['pending', 'running', 'submitted', 'done', 'failed', 'expired', 'cancelled'] },
   // ---- C. task & progress -------------------------------------------------
   { type: 'task', family: 'task', name: '任务卡', summary: '总进度、阶段与说明', states: ['queued', 'running', 'done', 'partial', 'failed', 'cancelled'] },
   { type: 'subtasks', family: 'task', name: '子任务清单卡', summary: '分组子任务与逐项状态', states: ['queued', 'running', 'done', 'partial', 'failed', 'cancelled'] },

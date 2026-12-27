@@ -118,6 +118,7 @@ BLOCK_SPECS: tuple[dict[str, Any], ...] = (
     _spec("feedback", "interaction", "反馈卡", "赞踩与原因", ("pending", "submitted", "failed")),
     _spec("config-drawer", "interaction", "配置抽屉", "右上角可随时打开的抽屉：分步模板选择/预览图/参数与动态配置表单，确认后通知 Agent", _DRAWER_STATES),
     _spec("itinerary-plan", "interaction", "行程规划卡", "先确认行程再生成：逐日安排、路线与导航、预算与贴士，可确认或提意见修改", _DRAWER_STATES),
+    _spec("outline-plan", "interaction", "大纲规划卡", "标书/长文档大纲确认：章节结构、要点、分值与字数，可确认或提修改意见", _DRAWER_STATES),
     # ---- C. task & progress (7) -------------------------------------------
     _spec("task", "task", "任务卡", "总进度、阶段与说明", _TASK_STATES),
     _spec("subtasks", "task", "子任务清单卡", "分组子任务与逐项状态", _TASK_STATES),
@@ -164,7 +165,7 @@ DEFAULT_STATES: dict[str, str] = {
     "image": "done", "file": "done", "timeline": "done", "tabs": "done", "collapse": "done",
     # interaction
     "confirm": "pending", "choice": "pending", "clarify": "pending", "form": "pending",
-    "slots": "pending", "auth": "pending", "feedback": "pending", "config-drawer": "pending", "itinerary-plan": "pending",
+    "slots": "pending", "auth": "pending", "feedback": "pending", "config-drawer": "pending", "itinerary-plan": "pending", "outline-plan": "pending",
     # task
     "task": "running", "subtasks": "running", "stages": "running", "live-preview": "running",
     "partial-failure": "partial", "deliverables": "running", "receipt": "done",

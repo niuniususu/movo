@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-labelledby="govTitle govDesc">
+  <title id="govTitle">政务会务 · 技术标 模板预览</title>
+  <desc id="govDesc">投标文件 · 技术标封面示意：2027 年度会务服务采购项目，投标人浙江远行文旅有限公司。</desc>
+  <defs>
+    <linearGradient id="govNavy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14325c"/>
+      <stop offset="1" stop-color="#0c2140"/>
+    </linearGradient>
+    <linearGradient id="govGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c9a227"/>
+      <stop offset="1" stop-color="#e6cd78"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="800" fill="#f6f2e7"/>
+  <!-- 左侧书脊：深蓝 + 金色细线 -->
+  <rect x="0" y="0" width="26" height="800" fill="#14325c"/>
+  <rect x="26" y="0" width="4" height="800" fill="#c9a227"/>
+  <g fill="#c9a227" opacity="0.9">
+    <rect x="8" y="44" width="10" height="10"/>
+    <rect x="8" y="60" width="10" height="10" opacity="0.6"/>
+    <rect x="8" y="76" width="10" height="10" opacity="0.35"/>
+  </g>
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC','Source Han Sans SC',sans-serif">
+    <!-- 顶部小字与编号 -->
+    <text x="66" y="66" font-size="11" letter-spacing="3.2" fill="#c9a227">GOVERNMENT CONFERENCE SERVICES</text>
+    <text x="66" y="90" font-size="11" letter-spacing="2" fill="#8a8468">技术标 · 模板示意</text>
+    <line x1="66" y1="108" x2="150" y2="108" stroke="#c9a227" stroke-width="1.5"/>
+    <!-- 右上角印章式徽记 -->
+    <g transform="translate(520 104)">
+      <circle r="42" fill="none" stroke="#c9a227" stroke-width="2.5"/>
+      <circle r="35" fill="none" stroke="#c9a227" stroke-width="1" opacity="0.65"/>
+      <text x="0" y="11" text-anchor="middle" font-size="32" font-weight="700" fill="#14325c">标</text>
+      <g stroke="#c9a227" stroke-width="1.4" opacity="0.8">
+        <line x1="0" y1="-49" x2="0" y2="-43"/>
+        <line x1="0" y1="43" x2="0" y2="49"/>
+        <line x1="-49" y1="0" x2="-43" y2="0"/>
+        <line x1="43" y1="0" x2="49" y2="0"/>
+      </g>
+    </g>
+    <!-- 主标题 -->
+    <text x="64" y="236" font-size="46" font-weight="700" fill="#14325c" letter-spacing="1">投标文件 · 技术标</text>
+    <rect x="64" y="262" width="104" height="5" fill="url(#govGold)"/>
+    <rect x="176" y="262" width="16" height="5" fill="#c9a227" opacity="0.55"/>
+    <rect x="200" y="262" width="6" height="5" fill="#c9a227" opacity="0.4"/>
+    <!-- 项目名称 -->
+    <text x="64" y="312" font-size="12" letter-spacing="3" fill="#c9a227">项 目 名 称</text>
+    <text x="64" y="348" font-size="25" font-weight="600" fill="#14325c">2027 年度会务服务采购项目</text>
+    <!-- 目录面板 -->
+    <rect x="64" y="390" width="472" height="214" rx="10" fill="url(#govNavy)"/>
+    <rect x="64" y="390" width="472" height="214" rx="10" fill="none" stroke="#c9a227" stroke-width="1" opacity="0.55"/>
+    <text x="90" y="424" font-size="12" letter-spacing="3" fill="#c9a227">目 录 · CONTENTS</text>
+    <line x1="90" y1="438" x2="510" y2="438" stroke="#c9a227" stroke-width="1" opacity="0.35"/>
+    <!-- 章节行 -->
+    <g font-size="15" fill="#f3efe2">
+      <text x="90" y="470" font-size="13" font-weight="700" fill="#e6cd78">01</text>
+      <text x="128" y="470">项目理解与总体方案</text>
+      <rect x="440" y="464" width="70" height="3" fill="#c9a227" opacity="0.55"/>
+      <text x="90" y="506" font-size="13" font-weight="700" fill="#e6cd78">02</text>
+      <text x="128" y="506">会务服务流程与实施方案</text>
+      <rect x="440" y="500" width="56" height="3" fill="#c9a227" opacity="0.55"/>
+      <text x="90" y="542" font-size="13" font-weight="700" fill="#e6cd78">03</text>
+      <text x="128" y="542">服务团队与人员配置</text>
+      <rect x="440" y="536" width="48" height="3" fill="#c9a227" opacity="0.55"/>
+      <text x="90" y="578" font-size="13" font-weight="700" fill="#e6cd78">04</text>
+      <text x="128" y="578">质量保障与应急预案</text>
+      <rect x="440" y="572" width="62" height="3" fill="#c9a227" opacity="0.55"/>
+    </g>
+    <!-- 投标人 -->
+    <text x="64" y="660" font-size="12" letter-spacing="3" fill="#c9a227">投 标 人</text>
+    <text x="64" y="692" font-size="23" font-weight="600" fill="#14325c">浙江远行文旅有限公司</text>
+    <!-- 右下角金色折线装饰 -->
+    <g fill="none" stroke="#c9a227" opacity="0.5">
+      <path d="M392 686 H472 V666 H520 V646 H552" stroke-width="1.4"/>
+      <path d="M392 698 H452 V678 H500 V658 H552" stroke-width="1.4" opacity="0.6"/>
+    </g>
+  </g>
+  <!-- 底部深蓝页脚 -->
+  <rect x="0" y="722" width="600" height="78" fill="#14325c"/>
+  <rect x="0" y="722" width="600" height="4" fill="#c9a227"/>
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif">
+    <text x="64" y="764" font-size="12" letter-spacing="2" fill="#e8dfc4">2027 · 政务会务 · 技术标</text>
+    <text x="64" y="783" font-size="10" letter-spacing="1.6" fill="#9fb0c8">CONFERENCE SERVICE PROPOSAL</text>
+    <text x="552" y="770" text-anchor="end" font-size="14" letter-spacing="2" fill="#c9a227">— 01 —</text>
+  </g>
+</svg>
