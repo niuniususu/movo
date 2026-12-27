@@ -132,6 +132,9 @@ function buildDraftPayload(): BusinessAgentPayload | null {
   }
   // A new agent starts with backend defaults for every section; the rest of the
   // configuration is filled on the dedicated config page right after creation.
+  // Business agents are intent-routing + tool orchestration, so they default to
+  // the lowest reasoning level (thinking off for providers that expose that
+  // switch). It can still be raised per agent on the config page.
   return {
     key,
     name,
@@ -150,7 +153,7 @@ function buildDraftPayload(): BusinessAgentPayload | null {
     subAgents: [],
     cards: [],
     entry: {},
-    reasoningLevel: '',
+    reasoningLevel: 'off',
   };
 }
 

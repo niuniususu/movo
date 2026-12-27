@@ -113,7 +113,10 @@ class BusinessAgentPayload(BaseModel):
     flows: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
     # Declarative UI mapping: [{tool, when?, ui:{...}}] — business JSON -> movo.ui.
     uiBindings: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_UI_BINDINGS)
-    reasoningLevel: str = Field(default="", max_length=16, pattern=r"^[a-z]{0,16}$")
+    # Business agents mainly do intent routing and tool orchestration, so new
+    # agents default to the lowest reasoning level (thinking off). The value is
+    # honored only when the chosen model exposes matching reasoning choices.
+    reasoningLevel: str = Field(default="off", max_length=16, pattern=r"^[a-z]{0,16}$")
 
 
 class BusinessAgentPatch(BaseModel):
