@@ -82,6 +82,12 @@ const versionsPanelOpen = ref(false)
 const selectNonce = ref(0)
 
 let openSeq = 0
+const AUTO_REFRESH_INTERVAL_MS = 3000
+let autoRefreshTimer: number | undefined
+let refreshDetailInFlight = false
+let detailRequestSeq = 0
+let detailEpoch = 0
+let reloadLatestInFlight = 0
 
 const title = computed(() => artifact.value?.title || '')
 const openComments = computed(() => comments.value.filter((item) => item.status === 'open'))
@@ -188,6 +194,7 @@ function applyVersion(content: ArtifactVersionResponse): void {
 
 async function open(id: string): Promise<void> {
   const seq = ++openSeq
+  detailEpoch += 1
   loading.value = true
   loaded.value = false
   loadError.value = ''
@@ -231,6 +238,8 @@ function retryOpen(): void {
 async function reloadLatest(options: { noticeText?: string } = {}): Promise<boolean> {
   const id = props.artifactId
   if (!id) return false
+  detailEpoch += 1
+  reloadLatestInFlight += 1
   try {
     const d = await getArtifactDetail(id, { authToken: props.authToken })
     if (props.artifactId !== id) return false
@@ -248,22 +257,74 @@ async function reloadLatest(options: { noticeText?: string } = {}): Promise<bool
   } catch (error) {
     setNotice(errorText(error), 'error')
     return false
+  } finally {
+    reloadLatestInFlight -= 1
   }
 }
 
 /** Refresh meta/versions/comments without touching the iframe (after comment changes). */
-async function refreshDetailOnly(id: string): Promise<void> {
+async function refreshDetailOnly(id: string, options: { fromAutoRefresh?: boolean; autoState?: string } = {}): Promise<void> {
+  const requestSeq = ++detailRequestSeq
+  const epoch = detailEpoch
+  refreshDetailInFlight = true
   try {
     const d = await getArtifactDetail(id, { authToken: props.authToken })
-    if (props.artifactId !== id) return
+    if (props.artifactId !== id || requestSeq !== detailRequestSeq || epoch !== detailEpoch) return
+    // A poll request can outlive a mode switch or an edit/comment action; re-check
+    // the safe state before applying its result so polling never interrupts input.
+    if (options.fromAutoRefresh && (!canAutoRefresh() || options.autoState !== autoRefreshState())) return
     const incoming = Number(d.artifact?.currentVersion || 0)
     if (incoming > currentVersion.value) {
       // A newer version exists already (e.g. the AI revised while we were refreshing).
-      void reloadLatest({ noticeText: `已更新到 v${incoming}` })
+      await reloadLatest({ noticeText: `已更新到 v${incoming}` })
       return
     }
     applyDetail(d, false)
-  } catch { /* keep the current view; the server remains authoritative on next action */ }
+  } catch { /* keep the current view; the server remains authoritative on next action */ } finally {
+    if (requestSeq === detailRequestSeq) refreshDetailInFlight = false
+  }
+}
+
+/** Local state a poll started from; a response is dropped if anything moved since. */
+function autoRefreshState(): string {
+  return [
+    mode.value,
+    currentVersion.value,
+    viewVersion.value,
+    comments.value.map((item) => `${item.id}:${item.status}`).join(','),
+  ].join('|')
+}
+
+/** Poll only in a quiet read-only state so a background update cannot interrupt input. */
+function canAutoRefresh(): boolean {
+  return props.show
+    && !!props.artifactId
+    && loaded.value
+    && mode.value === 'view'
+    && !loading.value
+    && !saving.value
+    && !busy.value
+    && openComments.value.length === 0
+    && reloadLatestInFlight === 0
+}
+
+function stopAutoRefresh(): void {
+  if (autoRefreshTimer !== undefined) {
+    window.clearInterval(autoRefreshTimer)
+    autoRefreshTimer = undefined
+  }
+}
+
+function startAutoRefresh(): void {
+  stopAutoRefresh()
+  if (!props.show || !props.artifactId) return
+  autoRefreshTimer = window.setInterval(() => {
+    // Re-check on every tick: the user may have switched mode or started an action.
+    if (!canAutoRefresh() || refreshDetailInFlight) return
+    const id = props.artifactId
+    if (!id) return
+    void refreshDetailOnly(id, { fromAutoRefresh: true, autoState: autoRefreshState() })
+  }, AUTO_REFRESH_INTERVAL_MS)
 }
 
 /* ------------------------------------------------------------------ */
@@ -366,6 +427,7 @@ onMounted(() => {
   document.addEventListener('click', onDocumentClick)
 })
 onUnmounted(() => {
+  stopAutoRefresh()
   window.removeEventListener('message', onWindowMessage)
   document.removeEventListener('click', onDocumentClick)
   if (serializeResolver || serializeRejecter) settleSerialize('', new Error('artifact-drawer-unmounted'))
@@ -695,7 +757,11 @@ function loadLatestVersion(): void {
 }
 
 watch(() => [props.show, props.artifactId] as const, ([show, id]) => {
-  if (show && id) void open(String(id))
+  stopAutoRefresh()
+  if (show && id) {
+    void open(String(id))
+    startAutoRefresh()
+  }
 }, { immediate: true })
 
 watch(() => props.incomingVersion, (value) => { handleIncoming(Number(value || 0)) })
@@ -716,7 +782,7 @@ watch(() => props.show, (value) => {
     @update:show="(value: boolean) => emit('update:show', value)"
   >
     <n-drawer-content :native-scrollbar="false" body-content-style="padding: 0; overflow: hidden;">
-      <div class="ad" data-artifact-drawer :data-artifact-id="artifactId || ''" :data-artifact-loaded-version="viewVersion" :data-artifact-current-version="currentVersion">
+      <div class="ad" data-artifact-drawer :data-artifact-id="artifactId || ''" :data-artifact-loaded-version="viewVersion" :data-artifact-current-version="currentVersion" data-artifact-auto-refresh="on">
         <header class="ad__top">
           <div class="ad__row ad__row--title">
             <span class="ad__glyph" aria-hidden="true">

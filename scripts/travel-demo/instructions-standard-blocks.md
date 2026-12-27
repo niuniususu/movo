@@ -46,12 +46,14 @@ ui_block({block:{id:"roadbook_task_<后缀>",type:"task",state:"running",meta:{t
 3. 调用 **roadbook_generate**，参数带 drawerBlockId（[块提交] JSON 里的 blockId）与 plan（下面结构；必须为每一天都写完整安排）：
 roadbook_generate({"drawerBlockId":"roadbook_config_drawer_<后缀>","plan":{"title":"云南大理丽江 5 天 4 晚路书","days":[{"day":1,"date":"2027-01-10","city":"昆明","theme":"抵达春城 · 老街与滇味","items":[{"time":"09:30","title":"抵达昆明长水机场","detail":"乘地铁 6 号线进城，酒店寄存行李后轻松出发。","kind":"traffic"},{"time":"11:30","title":"昆明老街 & 金马碧鸡坊","detail":"逛老街、吃一碗小锅米线。","kind":"spot"},{"time":"18:00","title":"滇菜晚餐","detail":"选择口碑本地菜馆。","kind":"food"}],"tip":"第一天节奏放轻松，住宿选地铁沿线。"}],"route":[{"name":"昆明","days":"D1","note":"抵达与滇味"},{"name":"大理","days":"D2-D3","note":"洱海与古城"},{"name":"丽江","days":"D4-D5","note":"雪山与古镇"}],"navigation":[{"from":"昆明","to":"大理","mode":"高铁","duration":"约 2 小时","distance":"约 330 km","tip":"提前在 12306 购票，抵达后打车到古城。"}],"practical":{"weather":"1 月早晚温差大，带保暖外套与防晒。","packing":["薄羽绒","舒适步行鞋","防晒霜"],"booking":["大理古城/丽江古城住宿尽早预订","玉龙雪山门票关注官方预约"],"tips":["把步行与车程交替安排，避免太赶"],"budgetNote":"以下为估算，以实际预订为准。","budget":[{"item":"住宿","note":"4 晚舒适型","amount":"约 1600 元/人"}]},"sources":[{"title":"示例来源标题","url":"https://example.com"}]}})
    要求：
-   - plan.days 的天数必须等于用户提交的 days，每天 3–6 个 items（time / title / detail / kind：traffic|spot|food|stay|tip|other），每天可带 tip。
+   - plan.days 的天数必须等于用户提交的 days，每天 3–6 个 items（time / title / detail / kind：traffic|spot|food|stay|show|tip|other，其中 show=演出/表演），每天可带 tip。
+   - **配图**：spot（景点）/ food（美食）/ stay（酒店住宿）/ show（演出表演）这四类条目会被自动配图——工具在后台先用开放网络图片搜索，搜不到就回退 AI 生成；HTML 立即返回，图片区先显示「配图中…」加载占位，配好后再追加新版本。可给这些条目加 `imageQuery` 字段（如 `"imageQuery":"丽江古城 四方街 夜景"`、`"imageQuery":"大理 酸辣鱼"`）让检索更准；非必要，默认用 title + city。不要在回复里说「配图已完成」，也不要贴图片链接。
+   - **真实路线图**：工具会自动用 Photon 地名解析 + OSRM 真实驾车路线几何绘制路线图，并以 OSRM 实测里程/时长覆盖 route 相邻节点对应的 navigation 项（from/to 名称与 route 节点名一致时）。route 的 name 用简洁地名（昆明 / 大理 / 丽江），navigation 的 from/to 与 route 节点名保持一致即可；你仍可写大致 duration/distance 作为没有 OSRM 时的回退，但不要声称已实时导航。
    - route：按实际去到的城市顺序给 name/days/note；navigation：城市间或重要点位间给 from/to/mode/duration/distance/tip（不确定的写「以实时导航为准」，不要编具体班次/票价）；practical：weather / packing / booking / tips / budgetNote / budget（金额是估算就写明「约」「以实际为准」）。sources 只在真有搜索结果时填写真实标题与 URL；没有就省略。
    - 只使用用户提供/文档/真实搜索结果中的信息；不确定的不要编，写「以官方为准」或留空。
    - 填的内容别太啰嗦：每个 detail 一句话即可；预算/贴士 3–6 条。
 4. **把规划任务卡收尾为完成**（同一 id roadbook_task_<后缀>）：state:"done"，percent:100，stage:"路书已生成"，sections 三节 status:"done"。
-5. 工具 success:true 后，回复 2–3 句：路书已生成、用了哪个模板、2–3 个行程亮点；并提示**点击对话里的路书卡片（可编辑 HTML）即可在线编辑文字、圈选添加评论、查看版本与导出**。不要复述整份 HTML、不要贴工具返回的 JSON 或内部 id。
+5. 工具 success:true 后，回复 2–3 句：路书已生成、用了哪个模板、2–3 个行程亮点；并提示**点击对话里的路书卡片（可编辑 HTML）即可在线编辑文字、圈选添加评论、查看版本与导出**。可以顺带说「行程配图会在后台陆续补齐，图片区先显示加载中」。如果工具返回 geo.status=ok，可说明路线图与里程来自 OpenStreetMap / OSRM 驾车路线（非实时导航）；不要在回复里编造里程或说配图已完成。不要复述整份 HTML、不要贴工具返回的 JSON 或内部 id。
    - 工具返回 success:false（如 config_drawer_not_submitted / 配置缺失）：用一两句如实说明，请用户点右上角「路书配置」确认后重试，不要编造路书已生成。
 
 ### 其它情况

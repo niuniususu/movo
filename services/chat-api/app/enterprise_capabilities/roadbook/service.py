@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -207,9 +208,10 @@ def _normalize_plan(plan: Any, fields: dict[str, Any], title: str) -> dict[str, 
             if not item_title:
                 continue
             kind = _text(item.get("kind") or item.get("type"), 20).lower()
-            if kind not in ("traffic", "spot", "food", "stay", "tip", "other"):
+            if kind not in ("traffic", "spot", "food", "stay", "show", "tip", "other"):
                 kind = "other"
-            items.append({"time": _text(item.get("time"), 24), "title": item_title, "detail": item_detail, "kind": kind})
+            items.append({"time": _text(item.get("time"), 24), "title": item_title, "detail": item_detail, "kind": kind,
+                          "imageQuery": _text(item.get("imageQuery") or item.get("image_query"), 80)})
         if not items:
             for key, label in (("morning", "上午"), ("afternoon", "下午"), ("evening", "晚上")):
                 part = _text(entry.get(key), 400)
@@ -445,6 +447,29 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
     data = _normalize_plan(plan, fields, title)
     data["templateName"] = str(template.get("name") or "")
     data["templateId"] = str(template.get("id") or "")
+
+    # Real driving geometry: Photon geocoding + OSRM route (best effort; falls back to the sketch map).
+    route_stops = [str(item.get("name") or "") for item in data.get("route") or [] if isinstance(item, dict)]
+    geo: dict[str, Any] = {"status": "unavailable", "reason": "disabled"}
+    if os.environ.get("MOVO_ROADBOOK_GEO", "1").strip().lower() not in ("0", "false", "off", "no"):
+        try:
+            from . import geo as roadbook_geo
+            geo = await roadbook_geo.build_route_geo(route_stops, str(fields.get("destination") or ""))
+        except Exception as exc:  # noqa: BLE001 - geo is best effort and must never block the roadbook
+            logger.warning("roadbook geo lookup failed: %s", str(exc)[:200])
+            geo = {"status": "unavailable", "reason": "error"}
+    data["geo"] = geo
+
+    # Decide which itinerary items get an illustration BEFORE the first render, so that only
+    # those image areas show the loading placeholder (the rest stay text-only).
+    media_limit = max(0, min(12, _int(args.get("mediaLimit"), 6)))
+    try:
+        from . import media as roadbook_media_selector
+        data["imageSlots"] = [str(s.get("slot") or "") for s in roadbook_media_selector.select_image_slots(data, media_limit)
+                              if isinstance(s, dict) and s.get("slot")]
+    except Exception as exc:  # noqa: BLE001 - slot selection is optional
+        logger.warning("roadbook media slot selection failed: %s", str(exc)[:200])
+        data["imageSlots"] = []
     try:
         html_text = roadbook_templates.render_roadbook(str(template.get("id") or ""), data)
     except Exception as exc:  # noqa: BLE001 - renderer must never crash the turn
@@ -464,13 +489,37 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
         "v": 2, "type": "artifact", "title": title, "kind": "html",
         "data": {"html": html_text, "summary": summary},
     }
+    # Async image fill: open-web image search first, AI generation as fallback. Never blocks the roadbook.
+    media_scheduled = False
+    try:
+        from . import media as roadbook_media
+        media_task = roadbook_media.start_fill(
+            main_id=str(context.tenant_id or ""),
+            user_id=str(context.user_id or ""),
+            session_id=str(context.conversation_id or ""),
+            title=title,
+            template_id=str(template.get("id") or ""),
+            data=data,
+            base_version=1,
+            message_id=str(context.message_id or ""),
+            tool_call_id=str(context.action_id or ""),
+            limit=media_limit,
+        )
+        media_scheduled = media_task is not None
+    except Exception as exc:  # noqa: BLE001 - image fill is optional
+        logger.warning("roadbook media scheduling failed: %s", str(exc)[:200])
+
+    geo_ok = isinstance(geo, dict) and geo.get("status") == "ok"
     return {
         "success": True, "ok": True, "title": title, "chars": len(html_text),
         "templateId": template.get("id"), "templateName": template.get("name"),
         "days": data["days"], "route": route_names, "templateNote": template_note,
         "summary": summary,
+        "geo": ({"status": "ok", "source": geo.get("attribution") or "", "legs": geo.get("legs") or [], "total": geo.get("total") or {}}
+                if geo_ok else {"status": "unavailable", "reason": str((geo or {}).get("reason") or "")}),
+        "media": {"scheduled": media_scheduled, "note": "配图在后台异步补齐：先开放网络图片搜索，失败回退 AI 生成；初始 HTML 的图片区显示加载占位，不阻塞路书。"},
         "disclaimer": DISCLAIMER,
-        "next": "路书已渲染并保存为可编辑 HTML 产出物（artifact 卡片）。用 2–3 句话告诉用户亮点、模板，以及点击路书卡片可在线编辑文字、圈选评论、查看版本与导出。不要复述整份 HTML。",
+        "next": "路书已渲染并保存为可编辑 HTML 产出物（artifact 卡片），真实路线图与里程已尽力接入 OSRM。配图将在后台补齐，图片区先显示加载占位，不要等待配图、不要向用户说图片已经完成；用 2–3 句话告诉用户亮点、模板，以及点击路书卡片可在线编辑文字、圈选评论、查看版本与导出。不要复述整份 HTML。",
         "__movo_ui": directive,
     }
 
@@ -486,6 +535,7 @@ def roadbook_generate_input_schema() -> dict[str, Any]:
             "templateId": {"type": "string", "description": "Optional template id override (rb-journal / rb-route / rb-film). Normally omit: read from the submitted drawer."},
             "title": {"type": "string", "maxLength": 120, "description": "Optional roadbook title; default is '<destination> <days> 天路书'."},
             "summary": {"type": "string", "maxLength": 160, "description": "Optional version summary."},
+            "mediaLimit": {"type": "integer", "minimum": 0, "maximum": 12, "description": "How many itinerary items get an illustration (default 6; 0 disables). Images are filled asynchronously after the roadbook is shown; the image areas show a loading placeholder first."},
             "plan": {
                 "type": "object",
                 "description": "Structured itinerary written by you from the user's confirmed fields, uploaded document and (optional) search results. The tool renders it into the chosen HTML template. Use real information only; do not invent ticket prices, opening hours or train times (write '以官方为准' when unsure).",
@@ -509,7 +559,8 @@ def roadbook_generate_input_schema() -> dict[str, Any]:
                                             "time": {"type": "string", "description": "e.g. 09:30 / 上午 / 下午"},
                                             "title": {"type": "string"},
                                             "detail": {"type": "string"},
-                                            "kind": {"type": "string", "enum": ["traffic", "spot", "food", "stay", "tip", "other"]},
+                                            "kind": {"type": "string", "enum": ["traffic", "spot", "food", "stay", "show", "tip", "other"], "description": "Item kind. spot=景点, food=美食, stay=酒店/住宿, show=演出/表演 — these four may receive an automatically filled illustration; traffic/tip/other stay text-only (other may still get an image if it is a concrete place)."},
+                                            "imageQuery": {"type": "string", "maxLength": 80, "description": "Optional short image-search query for this item, e.g. \"丽江古城 四方街夜景\" or \"大理酸辣鱼\". Defaults to title + city."},
                                         },
                                         "required": ["title"], "additionalProperties": True,
                                     },
