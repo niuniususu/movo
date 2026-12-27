@@ -22,9 +22,12 @@ import { blockErrorMessage, fetchMovoBlock, submitMovoBlockAction } from '../../
 import { readUiDirective } from '../interaction/movoUi'
 import BlockRenderer from './BlockRenderer.vue'
 import ConfigDrawer from './ConfigDrawer.vue'
+import ItineraryPlanDrawer from './ItineraryPlanDrawer.vue'
+import DrawerTriggerBar from './DrawerTriggerBar.vue'
 import {
   activeDrawerIdForScope,
   clearOpenDrawerRequest,
+  drawerCandidatesForScope,
   openDrawerRequest,
   publishDrawerCandidate,
   requestOpenDrawer,
@@ -32,6 +35,11 @@ import {
   withdrawDrawerCandidate,
   type DrawerCandidate,
 } from '../../blocks/drawerRegistry'
+import {
+  drawerTriggerView,
+  isDrawerBlockType,
+  type DrawerTriggerInfo,
+} from '../../blocks/drawerPresentation'
 
 const POLL_INTERVAL_MS = 1500
 const MAX_FETCH_FAILURES = 3
@@ -240,13 +248,14 @@ const visibleEntries = computed<BlockEntry[]>(() =>
 /** The scope shared with ConfigDrawer and the registry (sessionId || ''). */
 const drawerScope = (): string => props.sessionId || ''
 
-/** Every config-drawer block this ChatBlocks instance owns and has loaded. */
+/** Every drawer-type block (config-drawer / itinerary-plan) this ChatBlocks instance owns and has loaded. */
 const drawerCandidates = computed<DrawerCandidate[]>(() => {
   const scope = drawerScope()
   const out: DrawerCandidate[] = []
   for (const entry of entries.value) {
     const block = entry.block
-    if (!block || block.type !== 'config-drawer') continue
+    if (!block || !isDrawerBlockType(block.type)) continue
+    const view = drawerTriggerView(block)
     const parsed = typeof block.updatedAt === 'string' ? Date.parse(block.updatedAt) : NaN
     const seq = Number(block.seq)
     out.push({
@@ -255,6 +264,10 @@ const drawerCandidates = computed<DrawerCandidate[]>(() => {
       updatedAt: Number.isFinite(parsed) ? parsed : 0,
       seq: Number.isFinite(seq) ? seq : 0,
       state: typeof block.state === 'string' ? block.state : '',
+      blockType: block.type,
+      label: view ? view.label : '',
+      hint: view ? view.hint : '',
+      stateLabel: view ? view.stateLabel : '',
     })
   }
   return out
@@ -304,14 +317,45 @@ const activeDrawerOpenRequest = computed(() => {
   return block ? openDrawerRequest(drawerScope(), block.id) : 0
 })
 
+/**
+ * Every drawer entry of this conversation, taken from the registry so blocks owned
+ * by OTHER ChatBlocks instances (earlier / later assistant messages) are included.
+ * One entry → single trigger pill; several → the "配置" dropdown in DrawerTriggerBar.
+ */
+const drawerTriggerItems = computed<DrawerTriggerInfo[]>(() =>
+  drawerCandidatesForScope(drawerScope()).map((c) => ({
+    blockId: c.blockId,
+    blockType: c.blockType || '',
+    label: c.label || '配置',
+    hint: c.hint || '',
+    state: c.state || '',
+    stateLabel: c.stateLabel || '',
+  })),
+)
+/** Block whose drawer is currently open (aria-expanded on the trigger). */
+const drawerOpenId = ref('')
+/** Bumped after a successful itinerary-plan submit → ItineraryPlanDrawer closes itself. */
+const drawerCloseTick = ref(0)
+
+function onTriggerOpen(blockId: string): void {
+  if (!blockId) return
+  drawerOpenId.value = blockId
+  requestOpenDrawer(drawerScope(), blockId)
+}
+
 function onDrawerClosed(): void {
   const block = activeDrawerBlock.value
   clearOpenDrawerRequest(drawerScope(), block ? block.id : undefined)
+  drawerOpenId.value = ''
 }
 
-function onDrawerSubmit(payload: BlockSubmit): void {
+async function onDrawerSubmit(payload: BlockSubmit): Promise<void> {
   const block = activeDrawerBlock.value
-  if (block) onBlockSubmit(payload, block)
+  if (!block) return
+  const ok = await submitBlock(block.id, payload)
+  // itinerary-plan: once confirm / revise was recorded, get the drawer out of the way
+  // so the follow-up turn (roadbook generation, revised plan reference) is visible.
+  if (ok && block.type === 'itinerary-plan') drawerCloseTick.value += 1
 }
 
 onMounted(() => {
@@ -423,7 +467,7 @@ function registerDefaults(): void {
   // Inline config card → open its own drawer. Only config-drawer blocks are
   // handled here; every other block's open_panel keeps its previous behaviour.
   register('open_panel', (ctx: BlockActionContext): boolean => {
-    if (!ctx.block || ctx.block.type !== 'config-drawer') return false
+    if (!ctx.block || !isDrawerBlockType(ctx.block.type)) return false
     const blockId = typeof ctx.block.id === 'string' ? ctx.block.id.trim() : ''
     if (!blockId) return false
     requestOpenDrawer(drawerScope(), blockId)
@@ -444,14 +488,14 @@ async function onBlockAction(action: BlockAction, block: BlockEnvelope): Promise
 
 // ---------------- submit -----------------------------------------------------
 
-async function submitBlock(id: string, payload: BlockSubmit): Promise<void> {
+async function submitBlock(id: string, payload: BlockSubmit): Promise<boolean> {
   const rt = ensureRuntime(id)
-  if (rt.submitting) return
+  if (rt.submitting) return false
   const actionKey = payload && typeof payload.actionKey === 'string' ? payload.actionKey.trim() : ''
   if (!actionKey) {
     rt.pendingSubmit = payload
     rt.submitError = '提交缺少 actionKey'
-    return
+    return false
   }
   rt.submitting = true
   rt.submitError = ''
@@ -465,7 +509,7 @@ async function submitBlock(id: string, payload: BlockSubmit): Promise<void> {
       },
       props.authToken,
     )
-    if (disposed) return
+    if (disposed) return false
     rt.submitting = false
     rt.pendingSubmit = null
     rt.submitError = ''
@@ -493,11 +537,13 @@ async function submitBlock(id: string, payload: BlockSubmit): Promise<void> {
     }
     if (shouldPoll(latest)) schedulePoll(id)
     else clearTimer(id)
+    return true
   } catch (error) {
-    if (disposed) return
+    if (disposed) return false
     rt.submitting = false
     rt.pendingSubmit = payload
     rt.submitError = blockErrorMessage(error)
+    return false
   }
 }
 
@@ -578,19 +624,41 @@ onBeforeUnmount(() => {
     </div>
   </div>
 
-  <!-- config-drawer: the single active block renders its trigger + drawer via
-       Teleport into ChatWindow's top-right anchor and <body>. -->
+  <!-- Top-right entry for drawer-type blocks (config-drawer + itinerary-plan).
+       Only the instance that owns the active block renders it, so exactly one
+       trigger / dropdown exists per conversation. One entry → pill; several →
+       a "配置" dropdown listing every drawer block of this conversation. -->
   <Teleport v-if="drawerAnchorReady && activeDrawerBlock" to="#movo-block-drawer-anchor">
-    <ConfigDrawer
-      :key="activeDrawerBlock.id"
-      :block="activeDrawerBlock"
-      :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
-      :submit-error="(activeDrawerRt && activeDrawerRt.submitError) || ''"
-      :open-request="activeDrawerOpenRequest"
-      @submit="onDrawerSubmit"
-      @close="onDrawerClosed"
+    <DrawerTriggerBar
+      :candidates="drawerTriggerItems"
+      :active-id="activeDrawerId"
+      :open="drawerOpenId !== '' && drawerOpenId === activeDrawerId"
+      @open="onTriggerOpen"
     />
   </Teleport>
+
+  <!-- Drawer panels (each teleports its own overlay + <aside> into <body>). -->
+  <ConfigDrawer
+    v-if="drawerAnchorReady && activeDrawerBlock && activeDrawerBlock.type === 'config-drawer'"
+    :key="'cfg:' + activeDrawerBlock.id"
+    :block="activeDrawerBlock"
+    :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
+    :submit-error="(activeDrawerRt && activeDrawerRt.submitError) || ''"
+    :open-request="activeDrawerOpenRequest"
+    @submit="onDrawerSubmit"
+    @close="onDrawerClosed"
+  />
+  <ItineraryPlanDrawer
+    v-else-if="drawerAnchorReady && activeDrawerBlock && activeDrawerBlock.type === 'itinerary-plan'"
+    :key="'plan:' + activeDrawerBlock.id"
+    :block="activeDrawerBlock"
+    :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
+    :submit-error="(activeDrawerRt && activeDrawerRt.submitError) || ''"
+    :open-request="activeDrawerOpenRequest"
+    :close-request="drawerCloseTick"
+    @submit="onDrawerSubmit"
+    @close="onDrawerClosed"
+  />
 </template>
 
 <style scoped>

@@ -416,7 +416,7 @@ onBeforeUnmount(() => {
                 <code class="preview-id" :title="current.id">{{ current.id }}</code>
               </div>
               <div class="preview-stage" data-gallery-preview>
-                <BlockRenderer :block="current" @action="onAction" @submit="onSubmit" />
+                <BlockRenderer :block="current" context="gallery" @action="onAction" @submit="onSubmit" />
               </div>
             </section>
 
@@ -518,7 +518,7 @@ onBeforeUnmount(() => {
                   </header>
                   <p class="all-card__summary">{{ spec.summary }}</p>
                   <div class="all-card__preview" aria-hidden="true" inert>
-                    <BlockRenderer :block="exampleOf(spec.type)" />
+                    <BlockRenderer :block="exampleOf(spec.type)" context="gallery" />
                   </div>
                 </article>
               </div>

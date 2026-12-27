@@ -17,6 +17,14 @@ export interface DrawerCandidate {
   updatedAt?: number
   seq?: number
   state?: string
+  /** Block type that owns this drawer (`config-drawer` / `itinerary-plan`). */
+  blockType?: string
+  /** Short entry label shown in the top-right trigger / dropdown. */
+  label?: string
+  /** Optional secondary line (block title) shown in the dropdown. */
+  hint?: string
+  /** Human state label (待配置 / 待确认 / 已提交 …). */
+  stateLabel?: string
 }
 
 export type DrawerScope = string
@@ -61,6 +69,10 @@ function normalize(candidate: DrawerCandidate): DrawerCandidate {
     updatedAt: timeOf(candidate.updatedAt),
     seq: seqOf(candidate.seq),
     state: typeof candidate.state === 'string' ? candidate.state : '',
+    blockType: typeof candidate.blockType === 'string' ? candidate.blockType : '',
+    label: typeof candidate.label === 'string' ? candidate.label : '',
+    hint: typeof candidate.hint === 'string' ? candidate.hint : '',
+    stateLabel: typeof candidate.stateLabel === 'string' ? candidate.stateLabel : '',
   }
 }
 
@@ -156,4 +168,24 @@ export function activeDrawerIdForScope(scope: DrawerScope, candidates?: DrawerCa
 export function clearDrawerCandidates(): void {
   scopes.clear()
   openRequests.clear()
+}
+
+/**
+ * All drawer candidates of a scope, newest first (updatedAt desc, seq desc, then
+ * blockId asc for a stable order). Used by the top-right trigger: one candidate
+ * renders the classic pill, several render a dropdown of every drawer block in
+ * the conversation. Test-only explicit candidates are not supported here.
+ */
+export function drawerCandidatesForScope(scope: DrawerScope): DrawerCandidate[] {
+  const bucket = scopes.get(scopeKey(scope))
+  if (!bucket) return []
+  return Array.from(bucket.values()).slice().sort((a, b) => {
+    const ta = timeOf(a.updatedAt)
+    const tb = timeOf(b.updatedAt)
+    if (ta !== tb) return tb - ta
+    const sa = seqOf(a.seq)
+    const sb = seqOf(b.seq)
+    if (sa !== sb) return sb - sa
+    return a.blockId < b.blockId ? -1 : a.blockId > b.blockId ? 1 : 0
+  })
 }

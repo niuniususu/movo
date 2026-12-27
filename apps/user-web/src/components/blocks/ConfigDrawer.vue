@@ -2,9 +2,9 @@
 /**
  * ConfigDrawer — standard `config-drawer` block renderer.
  *
- * Renders two Teleports:
- *  - the always-available trigger pill into #movo-block-drawer-anchor (ChatWindow top-right);
- *  - the overlay + right-side drawer panel into <body>.
+ * Renders one Teleport: the overlay + right-side drawer panel into <body>. The
+ * top-right trigger / dropdown that opens it is DrawerTriggerBar (rendered by
+ * ChatBlocks into #movo-block-drawer-anchor for every drawer-type block).
  *
  * Step 1 picks a template (preview grid + recommended badge + optionFields),
  * step 2 renders the dynamic form fields prefilled by the Agent. Submitting
@@ -199,8 +199,6 @@ const optionValues = reactive<Record<string, any>>({})
 const fieldValues = reactive<Record<string, any>>({})
 const showErrors = ref(false)
 const previewFailed = reactive(new Set<string>())
-const anchorReady = ref(false)
-const triggerRef = ref<HTMLButtonElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 
 const stepKey = computed(() => {
@@ -442,10 +440,6 @@ function closeDrawer(): void {
   open.value = false
   unlockBodyScroll()
   emit('close')
-  void nextTick(() => {
-    const el = triggerRef.value
-    if (el && typeof el.focus === 'function') el.focus()
-  })
 }
 
 function onDocumentKeydown(event: KeyboardEvent): void {
@@ -469,15 +463,7 @@ watch(
 )
 
 onMounted(() => {
-  if (typeof document !== 'undefined') {
-    anchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
-    if (!anchorReady.value) {
-      void nextTick(() => {
-        anchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
-      })
-    }
-    document.addEventListener('keydown', onDocumentKeydown)
-  }
+  if (typeof document !== 'undefined') document.addEventListener('keydown', onDocumentKeydown)
   // Freshly mounted because a card asked for this block: honour the request now.
   if (props.openRequest > 0) openDrawer()
 })
@@ -489,24 +475,6 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport v-if="anchorReady" to="#movo-block-drawer-anchor">
-    <button
-      ref="triggerRef"
-      type="button"
-      class="cfg-trigger"
-      :data-drawer-state="effectiveState"
-      data-config-drawer-trigger
-      aria-haspopup="dialog"
-      :aria-expanded="open"
-      :title="entryLabel"
-      @click="openDrawer"
-    >
-      <span class="cfg-trigger__dot" aria-hidden="true" />
-      <span class="cfg-trigger__label">{{ entryLabel }}</span>
-      <span class="cfg-trigger__state">{{ triggerStateText }}</span>
-    </button>
-  </Teleport>
-
   <Teleport to="body">
     <div v-if="open" class="cfg-layer">
       <div class="cfg-overlay" data-drawer-overlay @click="closeDrawer" />
@@ -820,38 +788,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* ------------------------------------------------------------- trigger */
-.cfg-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: min(320px, 60vw);
-  padding: 7px 14px 7px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 999px;
-  background: linear-gradient(135deg, var(--m-primary, #2563eb), #4f46e5);
-  color: #fff;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.28);
-  transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
-}
-.cfg-trigger:hover { filter: brightness(1.06); box-shadow: 0 8px 22px rgba(37, 99, 235, 0.36); }
-.cfg-trigger:active { transform: translateY(1px); }
-.cfg-trigger:focus-visible { outline: 2px solid var(--m-primary, #2563eb); outline-offset: 2px; }
-.cfg-trigger__dot { width: 8px; height: 8px; border-radius: 50%; background: #fde68a; box-shadow: 0 0 0 3px rgba(253, 230, 138, 0.25); flex: none; }
-.cfg-trigger__label { overflow: hidden; text-overflow: ellipsis; }
-.cfg-trigger__state { padding-left: 8px; border-left: 1px solid rgba(255, 255, 255, 0.3); font-size: 11px; font-weight: 500; opacity: 0.9; }
-.cfg-trigger[data-drawer-state="submitted"] { background: linear-gradient(135deg, #2563eb, #0ea5e9); }
-.cfg-trigger[data-drawer-state="running"] { background: linear-gradient(135deg, #d97706, #f59e0b); box-shadow: 0 6px 18px rgba(217, 119, 6, 0.28); }
-.cfg-trigger[data-drawer-state="done"] { background: linear-gradient(135deg, #059669, #10b981); box-shadow: 0 6px 18px rgba(5, 150, 105, 0.28); }
-.cfg-trigger[data-drawer-state="failed"], .cfg-trigger[data-drawer-state="error"] { background: linear-gradient(135deg, #dc2626, #ef4444); box-shadow: 0 6px 18px rgba(220, 38, 38, 0.26); }
-.cfg-trigger[data-drawer-state="expired"], .cfg-trigger[data-drawer-state="cancelled"] { background: linear-gradient(135deg, #64748b, #94a3b8); box-shadow: 0 6px 18px rgba(100, 116, 139, 0.24); }
-
 /* ---------------------------------------------------------------- layer */
 .cfg-layer { position: fixed; inset: 0; z-index: 2400; }
 .cfg-overlay { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.46); backdrop-filter: blur(2px); animation: cfg-fade 0.2s ease-out; }

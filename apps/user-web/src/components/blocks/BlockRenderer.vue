@@ -19,12 +19,18 @@ import DeliverablesBlock from './DeliverablesBlock.vue'
 import InteractionBlocks from './InteractionBlocks.vue'
 import ConfigDrawerBlock from './ConfigDrawerBlock.vue'
 import ItineraryPlanBlock from './ItineraryPlanBlock.vue'
+import ItineraryPlanBody from './ItineraryPlanBody.vue'
 import OutlinePlanBlock from './OutlinePlanBlock.vue'
 import ActionBlocks from './ActionBlocks.vue'
 import SystemBlocks from './SystemBlocks.vue'
 import BlockShell from './BlockShell.vue'
 
-const props = defineProps<{ block: BlockEnvelope }>()
+const props = withDefaults(defineProps<{
+  block: BlockEnvelope
+  /** `chat` = what the conversation shows (itinerary-plan is only a reference card);
+   *  `gallery` = block gallery preview (shows the full itinerary-plan content). */
+  context?: 'chat' | 'gallery'
+}>(), { context: 'chat' })
 
 const emit = defineEmits<{
   (e: 'action', action: BlockAction, block: BlockEnvelope): void
@@ -75,7 +81,13 @@ const safeBlock = computed<BlockEnvelope>(() => {
   } as BlockEnvelope
 })
 
-const component = computed<Component | null>(() => BLOCK_COMPONENTS[safeBlock.value.type] || null)
+const component = computed<Component | null>(() => {
+  const type = safeBlock.value.type
+  // In chat, itinerary-plan renders only its compact reference (the full plan and
+  // its editor live in ItineraryPlanDrawer). The gallery keeps showing the full body.
+  if (type === 'itinerary-plan' && props.context === 'gallery') return ItineraryPlanBody
+  return BLOCK_COMPONENTS[type] || null
+})
 const originalTitle = computed(() => {
   const title = safeBlock.value.meta?.title
   return typeof title === 'string' && title.trim() ? title : ''
