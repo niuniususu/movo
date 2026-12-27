@@ -34,6 +34,7 @@ import {
   buildBidReview, buildBidDocument, bidQuote, chineseUpperAmount, parseFeedback, budgetFromFeedback,
   extractBidRequirement, resolveProposeForm, createBidService, containsMovoUi as mockContainsMovoUi,
 } from './mock-service.mjs'
+import { loadSopSource, renderSop } from './sop-skill.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const startedAt = new Date().toISOString()
@@ -194,6 +195,9 @@ let CFG = null
 const formHtml = read('bid-form.html')
 const reviewHtml = read('bid-review.html')
 const instructionsTemplate = read('instructions.md')
+// T-0112b：SOP 细则已迁进 ordinary Skill（skill/bid-sop/SKILL.md）；instructions 只留身份/路由/硬门禁。
+const sopSource = loadSopSource()
+const sopBody = renderSop(sopSource.template, FAKE_COMPILED)
 await test('B. agent-config: pages / flows / uiBindings / tools / instructions', () => {
   CFG = buildBidAgentConfig({ compiledNames: FAKE_COMPILED, formHtml, reviewHtml, instructionsTemplate })
 
@@ -265,25 +269,31 @@ await test('B. agent-config: pages / flows / uiBindings / tools / instructions',
   check('buildFlows() equals baked CFG.flows', JSON.stringify(buildFlows()) === JSON.stringify(CFG.flows))
 
   const ins = CFG.instructions
+  const all = ins + '\n' + sopBody
   check('instructions: no unresolved {{PLACEHOLDER}}', !/\{\{[A-Z_]+\}\}/.test(ins))
+  check('SOP skill: rendered with compiled tool names, no unresolved {{PLACEHOLDER}}', !/\{\{[A-Z_]+\}\}/.test(sopBody) && Object.values(FAKE_COMPILED).every((n) => sopBody.includes(n)))
+  check('SOP skill: name/description non-empty and description ≤1000 chars', sopSource.name === '标书编制 SOP' && sopSource.description.length > 20 && sopSource.description.length <= 1000, { name: sopSource.name, descLen: sopSource.description.length })
   check('instructions template has all 4 {{..._TOOL}} placeholders', ['{{OPEN_FORM_TOOL}}', '{{PROPOSE_TOOL}}', '{{REVIEW_TOOL}}', '{{ASSEMBLE_TOOL}}'].every((k) => instructionsTemplate.includes(k)))
   check('instructions: mentions all 4 compiled tool names', Object.values(FAKE_COMPILED).every((n) => ins.includes(n)))
   check('instructions: main flow [交互页提交] → propose → [组件操作] → assemble, bid-form/bid-review, confirm/revise/instruction',
-    ins.includes('[交互页提交]') && ins.includes('[组件操作]') && ins.includes('bid-form') && ins.includes('bid-review')
-    && ins.includes('"action":"confirm"') && ins.includes('"action":"revise"') && ins.includes('instruction') && ins.includes('投标审校看板'))
+    all.includes('[交互页提交]') && all.includes('[组件操作]') && all.includes('bid-form') && all.includes('bid-review')
+    && all.includes('"action":"confirm"') && all.includes('"action":"revise"') && all.includes('instruction') && all.includes('投标审校看板'))
   check('instructions: waits via bid_review waitSeconds 25 after propose; pending retry ≤2 else 用户说继续',
-    ins.includes('waitSeconds') && /waitSeconds.{0,4}25|25.{0,4}waitSeconds/.test(ins) && ins.includes('标书编制中，请稍候') && ins.includes('继续') && ins.includes('最多再试 2 次'))
+    all.includes('waitSeconds') && /waitSeconds.{0,4}25|25.{0,4}waitSeconds/.test(all) && all.includes('标书编制中，请稍候') && all.includes('继续') && all.includes('最多再试 2 次'))
   check('instructions: feedback branch: previousTicketId/form/feedback, 智慧会务 keyword, budget feedback, cumulative inheritance, feedbackEcho',
-    ins.includes('previousTicketId') && ins.includes('feedback') && ins.includes('智慧会务') && ins.includes('预算改成 150 万')
-    && ins.includes('继承上一版已生效的修改') && ins.includes('feedbackEcho') && ins.includes('94%'))
+    all.includes('previousTicketId') && all.includes('feedback') && all.includes('智慧会务') && all.includes('预算改成 150 万')
+    && all.includes('继承上一版已生效的修改') && all.includes('feedbackEcho') && all.includes('94%'))
   check('instructions: Q&A without tools, no confirmation gate bypass, unknown ticket recovery, no form gate',
-    ins.includes('### B. 问答（不要调工具重生成）') && ins.includes('用户没确认审校之前不要调用「生成标书」')
-    && ins.includes('过期/未知') && ins.includes('先调用「开表单」') && ins.includes('取审校'))
+    all.includes('分支 B：问答（不要调工具重生成）') && ins.includes('用户没确认审校之前不要调用「生成标书」')
+    && all.includes('过期 / 未知') && all.includes('先调用「开表单」') && all.includes('取审校'))
   check('instructions: forbids __movo_ui / JSON directive / fabricated qualifications & prices', ins.includes('__movo_ui')
     && /禁止.{0,40}JSON/.test(ins) && /绝不编造/.test(ins) && ins.includes('不构成真实投标') && ins.includes('法务复核'))
   check('instructions: asks to guide user to the review board in 1–2 sentences, not paste JSON/scoring table',
     ins.includes('1–2 句') && ins.includes('不要') && ins.includes('整段贴出来') && ins.includes('评分表'))
   check('instructions length reasonable (1500 < len < 30000)', ins.length > 1500 && ins.length < 30000, ins.length)
+  check('T-0112b split: instructions slimmer than SOP, points to Skill《标书编制 SOP》', ins.includes('Skill《标书编制 SOP》') && ins.length < sopBody.length, { instructions: ins.length, sop: sopBody.length })
+  check('T-0112b split: hard gates stay in instructions (no fabrication / no assemble before confirm / no __movo_ui)',
+    ins.includes('用户没确认审校之前不要调用「生成标书」') && ins.includes('绝不编造') && ins.includes('__movo_ui') && ins.includes('[交互页提交]'))
 
   // pure helpers: compiledToolName matches sha256("http:{id}:{label}")[:10]
   const digest = crypto.createHash('sha256').update('http:tool-open-form:bid_open_form').digest('hex').slice(0, 10)
@@ -336,9 +346,10 @@ await test('C. pages actions metadata constraints', () => {
   check('revise action: label 需要修改, fields.instruction=修改要求', actions.some((a) => a.name === 'revise' && a.label === '需要修改' && a.fields && a.fields.instruction === '修改要求'))
   check('confirm is first, revise is second', actions[0].name === 'confirm' && actions[1].name === 'revise')
   const ins = CFG.instructions
+  const insPlusSop = ins + '\n' + sopBody
   const rs = inlineScript(reviewHtml)
   check('actions match emitted names in bid-review.html and instructions', rs.includes("emit('confirm'") && rs.includes("emit('revise'")
-    && ins.includes('"action":"confirm"') && ins.includes('"action":"revise"'))
+    && insPlusSop.includes('"action":"confirm"') && insPlusSop.includes('"action":"revise"'))
   check('buildPages actions is a copy (mutating result does not change constant)', (() => {
     const p = buildPages('<html></html>', '<html></html>')
     p[1].actions[0].label = 'MUTATED'

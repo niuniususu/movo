@@ -260,3 +260,38 @@ $poc  = 'D:\movo-poc\poc\t103-selftest'
 - 宿主机 mock：`http://127.0.0.1:17895` 运行中（交付时 PID **29636**，`GET /health` → 200 `{"ok":true,"service":"bid-demo-mock","port":17895,...}`；启动日志 `D:\movo-poc\poc\t103-selftest\mock-17895.log`，err 日志为空；后台进程保留给 lead 做 setup/E2E）。宿主机 17890 / 17892 / 17893 / 17894 的既有 mock 未动。
 - `e2e-smoke.mjs` 对 17895 运行中 mock：**27/27 PASS**（`E2E SMOKE OK — 27/27 checks`，exit 0；日志 `D:\movo-poc\poc\t103-selftest\e2e-smoke.log`）。
 - 浏览器 + 模型真实 E2E、live setup（需 tokens + gateway + mock 17895）**尚未**由本实现者执行（按派单由 lead 统一进行）；执行命令与预期检查见 §2 / §6。setup 成功时应打印 `SETUP OK (no degradation) agent=bid-desk (标书编制助手) tools=4 checks=<n>` 并生成 `scripts/bid-demo/dist/setup.json`。
+
+## 11. T-0112b 试点：SOP 迁进 ordinary Skill《标书编制 SOP》
+
+背景：职责划分（T-0112）——instructions 只留身份、路由、每轮硬门禁；一类任务的完整做法（字段细则、修改分支、问答口径、失败处理）放 Skill 按需读；顺序与权限仍由 flows / tools 强制。文档见 DSH 文档仓 `docs/business-agent-guide.md` §1.1。
+
+新增文件：
+
+| 文件 | 作用 |
+|---|---|
+| `skill/bid-sop/SKILL.md` | SOP 唯一事实源：frontmatter `name`（标书编制 SOP）/ `description`（路由键：何时使用）；正文含工具对照、主流程字段细则、分支 A（预算/深化关键词/继承）、分支 B 问答口径、边界与失败；工具名用 `{{OPEN_FORM_TOOL}}` 等占位符，由编译名渲染 |
+| `sop-skill.mjs` | 解析 frontmatter / 渲染占位符；`ensureSopSkill` 幂等 ensure（按 name+type=ordinary 查找 → POST/PUT → 有变更才 publish → 未启用才 enabled），供 `apply-sop.mjs` 与 `setup.mjs` 复用 |
+| `apply-sop.mjs` | 对**运行中的 bid-desk** 做增量合并：只 PATCH `instructions` + `skillIds`，保留现有 `toolAllowlist`（含 external_search 与 doc-suite 的 file_export/file_read/notify_send）、`<!-- L2-PACK:… -->` 片段、flows / pages / uiBindings / pluginIds；默认 dry-run，`--apply` 才写；无变化 no-op 不发布 |
+
+用法（默认 dry-run）：
+
+```powershell
+$node = 'D:\develop\dsh\resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
+& $node D:\movo-poc\movo\scripts\bid-demo\apply-sop.mjs --tokens D:/movo-poc/poc/tokens.json `
+  --out D:/movo-poc/poc/t112-evidence/sop-apply-summary.json --apply
+```
+
+结果（2026-12-27，live）：
+
+- Skill《标书编制 SOP》：ordinary，`enabled: true`，`publishedVersion: 1.0.0`，id `d7239b49865845e89f86b4cfa070c1a6`；description 86 字、正文 5017 字。
+- `bid-desk` **pv4 → pv5**（active）：`instructions` 6551 → **3406 字**（保留 doc-suite 片段与 marker），`skillIds` `[]` → `[d7239b49865845e89f86b4cfa070c1a6]`，`defaultSkillId` 仍空；`toolAllowlist` 8 个、flows/pages/uiBindings/pluginIds 与改前逐字段相等；再次 `--apply` → `APPLY OK (no-op)` 不发布。
+- 自检：`selftest.mjs` **221 passed, 0 failed**（新增 SOP 渲染/描述/拆分检查；原细则断言改为在 instructions + SOP 合并文本上检查）。证据：`D:\movo-poc\poc\t112-evidence\`（`selftest.log`、`sop-apply-summary.json`、`sop-apply-dryrun.json`、`sop-apply-idempotent.json`、`live-bid-desk-pv5.json`、`live-sop-skill.json`、真实 E2E 的 `result.json` / 截图）。
+- **真实 E2E 回归**（`D:\movo-poc\overlay-verify\t112-bid-sop-e2e.mjs`，`t103-bid-compose-e2e.mjs` 副本、OUT_DIR 改 `t112-evidence`、断言适配 pv5；真实 embed `/?embed=1&agentKey=bid-desk` + 真实模型 + headless Chrome）：**81/81 ALL PASS**，89s，会话 `6b308c65a202ea860e0e1b26`。主链路：开表单（预填 8 字段）→ 提交 → 进度卡 → 审校看板 → 确认审校 → 标书 artifact → 人工编辑 → 刷新保持 → 「需要修改」分支（第 3 章智慧会务深化：覆盖率 73%→85%，报价仍 ¥1,128,000）→ 问答（85% / 仍缺 1 项类似业绩，**0 工具调用**）；flow `bid` 一条 run 四步全 done。证据 `result.json`、`e2e-summary.json`、`run.log`、截图 `t112-*.png`。
+- **SOP Skill 被自动选中**（`sop-selection-probe.json`，读会话 execution_events）：`item.completed` / `item_kind: activity` / `payload.category: "skill"`，`skill_name: "标书编制 SOP"`，`source_id: "org_skill:d7239b49865845e89f86b4cfa070c1a6"`，`selection_mode: "automatic"`，`source_scope: "organization"`。会话里没有 `skill` 工具调用（自动注入，不是模型显式调用工具）；7 次工具调用全是 4 个 `askai_http_bid_*`。
+
+注意 / 限制：
+
+- `setup.mjs` 已改为 fresh-install 时也 ensure SOP Skill 并写进 `skillIds`；但重跑 `setup.mjs` 会把 Agent 重置为 bid-demo 的基础配置（仅 4 个 `bid_*` 工具），**不会**保留后来由 `capability-packs`（doc-suite）与其它票追加的 `external_search` / `file_export` / `file_read` / `notify_send` 与 instructions 片段——所以对现有 live pv4 用 `apply-sop.mjs` 增量合并。`dist/setup.json` 仍是 T-0103 的历史快照（pv1），不代表 pv5。
+- 一个 Agent 挂多个依赖 `references/` 的 Skill 时 `skill_resource_read` 只认最近调用的 Skill（T-0110b 已知缺陷）；SOP 没有 `references/` 目录，本轮只有一个 Skill。
+- 旧测试 Agent `t111-bid-travel`（pv2）的发布快照仍是旧的长 instructions，不随 `bid-desk` 更新；需要时重新用 `scripts/conversation-plugin/compose.mjs` 合成。
+- 这是「SOP 迁 Skill」的最薄试点：Skill 是否被模型自动选中、工具调用/流程命中是否回归，以 `D:\movo-poc\poc\t112-evidence\result.json` 为准（`t112-bid-sop-e2e.mjs` 是 `t103-bid-compose-e2e.mjs` 的副本，仅输出目录与断言适配 pv5）。

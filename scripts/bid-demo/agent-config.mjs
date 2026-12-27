@@ -266,7 +266,7 @@ export function buildUiBindings(compiledNames) {
   ]
 }
 
-export function buildBidAgentConfig({ compiledNames, formHtml, reviewHtml, instructionsTemplate }) {
+export function buildBidAgentConfig({ compiledNames, formHtml, reviewHtml, instructionsTemplate, skillIds = [] }) {
   const names = [compiledNames.open_form, compiledNames.propose, compiledNames.review, compiledNames.assemble]
   return {
     key: AGENT_KEY,
@@ -275,7 +275,7 @@ export function buildBidAgentConfig({ compiledNames, formHtml, reviewHtml, instr
     instructions: renderInstructions(instructionsTemplate, compiledNames),
     themeId: '',
     icon: '',
-    skillIds: [],
+    skillIds: [...skillIds],
     defaultSkillId: '',
     knowledgeBaseIds: [],
     knowledgeQaEnabled: false,

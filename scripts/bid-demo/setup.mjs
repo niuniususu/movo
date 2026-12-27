@@ -42,6 +42,7 @@ import {
   TOOL_NAMES, BID_TYPES, BIDDERS, COMPONENT_ACTIONS, compiledToolName, toolDefinitions, buildBidAgentConfig,
   evaluateBindings, containsMovoUi,
 } from './agent-config.mjs'
+import { ensureSopSkill } from './sop-skill.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASE = (process.env.MOVO_BASE_URL || 'http://localhost:3000').replace(/\/+$/, '')
@@ -245,7 +246,11 @@ async function upsertAgent(at, ut) {
   const instructionsTemplate = fs.readFileSync(path.join(HERE, 'instructions.md'), 'utf8')
   const compiledNames = out.compiledNames
   for (const key of ['open_form', 'propose', 'review', 'assemble']) assert(compiledNames[key], 'missing compiled name for ' + key)
-  const cfg = buildBidAgentConfig({ compiledNames, formHtml, reviewHtml, instructionsTemplate })
+  // T-0112b：标书编制 SOP 是 ordinary Skill（源文件 scripts/bid-demo/skill/bid-sop/SKILL.md），
+  // instructions 只留身份/路由/硬门禁；这里幂等 ensure Skill 并写进 Agent 的 skillIds。
+  const sop = await ensureSopSkill((method, p, body) => api(method, p, body, at), compiledNames, { log })
+  out.sopSkill = { skillId: sop.skillId, action: sop.action, name: sop.name, bodyChars: sop.bodyChars, publishedVersion: sop.publishedVersion, enabled: sop.enabled }
+  const cfg = buildBidAgentConfig({ compiledNames, formHtml, reviewHtml, instructionsTemplate, skillIds: [sop.skillId] })
   assert(!/\{\{[A-Z_]+\}\}/.test(cfg.instructions), 'instructions still contains an unresolved {{PLACEHOLDER}}')
   for (const name of Object.values(compiledNames)) assert(cfg.instructions.includes(name), 'instructions does not mention tool ' + name)
 
@@ -307,6 +312,7 @@ async function upsertAgent(at, ut) {
 
   pushCheck('agentActive', gd.status === 'active' && Number(gd.publishedVersion) >= 1, { status: gd.status, publishedVersion: gd.publishedVersion })
   pushCheck('agentNoPlugin', Array.isArray(gd.pluginIds) && gd.pluginIds.length === 0, gd.pluginIds)
+  pushCheck('sopSkillBound', Array.isArray(gd.skillIds) && gd.skillIds.includes(sop.skillId), gd.skillIds)
   const expectedAllow = ['open_form', 'propose', 'review', 'assemble'].map((k) => compiledNames[k])
   pushCheck('toolAllowlistCompiled', JSON.stringify(gd.toolAllowlist || []) === JSON.stringify(expectedAllow), gd.toolAllowlist)
 
