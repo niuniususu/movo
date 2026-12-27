@@ -1,0 +1,553 @@
+"""roadbook_generate: render an editable HTML roadbook from a confirmed config drawer + a structured plan.
+
+Flow (standard MOVO blocks):
+  optional task (parse progress) -> config-drawer (template previews + dynamic trip form)
+  -> [block submission] -> task (planning) -> roadbook_generate -> artifact (editable HTML roadbook).
+
+The tool reads the submitted config-drawer response ({templateId, fields}), normalises an optional
+model-authored plan (days / route / navigation / practical info / sources) and renders one of the
+three preset Xiaohongshu-style HTML templates. The returned __movo_ui artifact directive makes the
+existing artifact pipeline persist it as an editable HTML document (artefact drawer: edit, comment,
+versions, export).
+"""
+from __future__ import annotations
+
+import html
+import logging
+import re
+from datetime import date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any
+
+from app.movo_ui import blocks as block_hub
+from . import templates as roadbook_templates
+
+if TYPE_CHECKING:
+    from app.enterprise_capabilities.runtime.contracts import CapabilityExecutionContext
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_DRAWER_BLOCK_ID = "roadbook_config_drawer"
+MAX_PLAN_DAYS = 30
+MAX_DAYS_ITEMS = 12
+MAX_SOURCE_ITEMS = 12
+MAX_ROUTE_STOPS = 8
+MAX_NAV_ITEMS = 12
+TZ_CN = timezone(timedelta(hours=8))
+
+DISCLAIMER = "行程为规划建议，票价、开放时间、班次与天气以官方最新公告为准；页面插画为示意，非实景照片。"
+WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
+def _text(value: Any, limit: int = 400) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = "、".join(_text(item, limit) for item in value if _text(item, limit))
+    elif isinstance(value, dict):
+        value = "；".join(f"{k}：{_text(v, 80)}" for k, v in list(value.items())[:12])
+    return " ".join(str(value).split()).strip()[:limit]
+
+
+def _lines(value: Any, limit: int = 20, each: int = 200) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw = [line.strip(" -•·*\t") for line in value.splitlines()]
+        raw = [item for item in raw if item]
+    elif isinstance(value, (list, tuple)):
+        raw = list(value)
+    else:
+        raw = [value]
+    out: list[str] = []
+    for item in raw[:limit]:
+        text = _text(item, each)
+        if text:
+            out.append(text)
+    return out
+
+
+def _tags(value: Any, limit: int = 10) -> list[str]:
+    out: list[str] = []
+    for item in _lines(value, limit=limit, each=30):
+        text = item.strip(" #")
+        if text and text not in out:
+            out.append(text[:20])
+    return out[:limit]
+
+
+def _known(value: Any) -> str:
+    text = _text(value, 20)
+    if text in ("待定", "未知", "不确定", "未定", "无", "暂无", "-", "/"):
+        return ""
+    return text
+
+
+def _int(value: Any, default: int = 0) -> int:
+    try:
+        return int(float(str(value).strip().split()[0]))
+    except (TypeError, ValueError, IndexError):
+        return default
+
+
+def _parse_date(value: Any) -> date | None:
+    raw = _text(value, 40)
+    m = re.search(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})", raw)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _fields_from_response(values: dict[str, Any]) -> dict[str, Any]:
+    """Normalise the config-drawer form fields (destination/startDate/days/...)."""
+    raw = values.get("fields") if isinstance(values.get("fields"), dict) else {}
+    if not raw and isinstance(values.get("values"), dict):
+        raw = values["values"]
+    interests = raw.get("interests")
+    if isinstance(interests, str):
+        parts = re.split(r"[,，、;/；\n]+", interests)
+        interest_list = [item.strip() for item in parts if item.strip()]
+    elif isinstance(interests, (list, tuple)):
+        interest_list = [str(item).strip() for item in interests if str(item).strip()]
+    else:
+        interest_list = []
+    days = _int(raw.get("days"), 0)
+    if days <= 0:
+        days = len(raw.get("days")) if isinstance(raw.get("days"), list) else 0
+    return {
+        "title": _text(raw.get("title"), 100),
+        "destination": _text(raw.get("destination"), 80),
+        "startDate": _text(raw.get("startDate") or raw.get("start_date"), 60),
+        "days": max(0, min(MAX_PLAN_DAYS, days)),
+        "travelers": _text(raw.get("travelers"), 20),
+        "budget": _known(raw.get("budget")),
+        "interests": [item for item in interest_list[:10] if item not in ("待定", "无", "暂无")],
+        "pace": _known(raw.get("pace")),
+        "transport": _known(raw.get("transport")),
+        "notes": _text(raw.get("notes"), 1000),
+    }
+
+
+def _template_lookup() -> dict[str, dict[str, Any]]:
+    table: dict[str, dict[str, Any]] = {}
+    for item in roadbook_templates.ROADBOOK_TEMPLATES:
+        table[str(item.get("id") or "").lower()] = item
+        table[str(item.get("name") or "").lower()] = item
+    return table
+
+
+def _day_date(start: date | None, index: int, fallback: str = "") -> tuple[str, str]:
+    """Return (iso date, human label like 1月10日 周日)."""
+    if fallback:
+        parsed = _parse_date(fallback)
+        if parsed:
+            return parsed.isoformat(), f"{parsed.month}月{parsed.day}日 {WEEKDAYS[parsed.weekday()]}"
+        return fallback, _text(fallback, 40)
+    if start is None:
+        return "", ""
+    current = start + timedelta(days=max(0, index))
+    return current.isoformat(), f"{current.month}月{current.day}日 {WEEKDAYS[current.weekday()]}"
+
+
+def _route_from_days(trip_days: list[dict[str, Any]], destination: str) -> list[dict[str, str]]:
+    stops: list[dict[str, Any]] = []
+    for day in trip_days:
+        city = _text(day.get("city"), 40)
+        if not city:
+            continue
+        if stops and stops[-1]["name"] == city:
+            stops[-1]["end"] = day["day"]
+        else:
+            stops.append({"name": city, "start": day["day"], "end": day["day"], "note": _text(day.get("theme"), 60)})
+    out: list[dict[str, str]] = []
+    for stop in stops[:MAX_ROUTE_STOPS]:
+        start_day, end_day = stop["start"], stop["end"]
+        days_label = f"D{start_day}" if start_day == end_day else f"D{start_day}-D{end_day}"
+        out.append({"name": stop["name"], "days": days_label, "note": stop.get("note", "")})
+    if not out and destination:
+        out.append({"name": destination, "days": "全程", "note": "目的地"})
+    return out
+
+
+def _normalize_plan(plan: Any, fields: dict[str, Any], title: str) -> dict[str, Any]:
+    raw = plan if isinstance(plan, dict) else {}
+    destination = fields.get("destination") or _text(raw.get("destination"), 80)
+    start = _parse_date(fields.get("startDate")) or _parse_date(raw.get("startDate") or raw.get("start_date"))
+    days_count = fields.get("days") or 0
+    raw_days = raw.get("days") if isinstance(raw.get("days"), list) else []
+    if raw_days:
+        count = min(MAX_PLAN_DAYS, len(raw_days))
+    else:
+        count = max(1, min(MAX_PLAN_DAYS, days_count or 3))
+
+    trip_days: list[dict[str, Any]] = []
+    for index in range(count):
+        entry = raw_days[index] if index < len(raw_days) and isinstance(raw_days[index], dict) else {}
+        day_no = _int(entry.get("day"), index + 1) or index + 1
+        iso_date, human_date = _day_date(start, index, _text(entry.get("date"), 40))
+        city = _text(entry.get("city"), 40) or destination or "目的地"
+        theme = _text(entry.get("theme") or entry.get("title"), 80)
+        if not theme:
+            theme = {0: "抵达与安顿", count - 1: "慢游与返程"}.get(index, f"{destination or '目的地'} 探索")
+        items: list[dict[str, str]] = []
+        raw_items = entry.get("items") if isinstance(entry.get("items"), list) else []
+        for item in raw_items[:MAX_DAYS_ITEMS]:
+            if isinstance(item, str):
+                if _text(item, 200):
+                    items.append({"time": "", "title": _text(item, 80), "detail": "", "kind": "other"})
+                continue
+            if not isinstance(item, dict):
+                continue
+            item_title = _text(item.get("title") or item.get("name"), 100)
+            item_detail = _text(item.get("detail") or item.get("desc") or item.get("description"), 600)
+            if not item_title and item_detail:
+                item_title, item_detail = item_detail[:40], item_detail
+            if not item_title:
+                continue
+            kind = _text(item.get("kind") or item.get("type"), 20).lower()
+            if kind not in ("traffic", "spot", "food", "stay", "tip", "other"):
+                kind = "other"
+            items.append({"time": _text(item.get("time"), 24), "title": item_title, "detail": item_detail, "kind": kind})
+        if not items:
+            for key, label in (("morning", "上午"), ("afternoon", "下午"), ("evening", "晚上")):
+                part = _text(entry.get(key), 400)
+                if part:
+                    items.append({"time": label, "title": part[:40], "detail": part, "kind": "other"})
+        if not items:
+            if index == 0:
+                items = [
+                    {"time": "上午", "title": f"抵达{city}", "detail": "按你的交通方式抵达后入住，先安顿下来。", "kind": "traffic"},
+                    {"time": "下午", "title": "街区漫步", "detail": "熟悉周边环境，逛一逛老城或特色街区。", "kind": "spot"},
+                    {"time": "晚上", "title": "品尝当地味道", "detail": "选一家口碑本地菜馆，早点休息。", "kind": "food"},
+                ]
+            elif index == count - 1:
+                items = [
+                    {"time": "上午", "title": "收尾打卡", "detail": "把还没去的心愿地点补上，或找一家咖啡馆慢慢告别。", "kind": "spot"},
+                    {"time": "下午", "title": "返程", "detail": "预留充足时间前往车站 / 机场，结束旅程。", "kind": "traffic"},
+                ]
+            else:
+                items = [
+                    {"time": "上午", "title": f"{city} 核心景点", "detail": "从你感兴趣的景点中选择一处深度游览。", "kind": "spot"},
+                    {"time": "下午", "title": "自由探索", "detail": "按节奏安排一段慢游或体验活动。", "kind": "spot"},
+                    {"time": "晚上", "title": "当地晚餐", "detail": "尝试当地特色菜，早点回住处休息。", "kind": "food"},
+                ]
+        tip = _text(entry.get("tip") or entry.get("tips"), 400)
+        trip_days.append({
+            "day": day_no,
+            "date": iso_date,
+            "dateLabel": human_date or iso_date,
+            "city": city,
+            "theme": theme,
+            "items": items,
+            "tip": tip,
+        })
+
+    route: list[dict[str, str]] = []
+    raw_route = raw.get("route") if isinstance(raw.get("route"), list) else []
+    for item in raw_route[:MAX_ROUTE_STOPS]:
+        if isinstance(item, str):
+            name = _text(item, 40)
+            if name:
+                route.append({"name": name, "days": "", "note": ""})
+        elif isinstance(item, dict):
+            name = _text(item.get("name") or item.get("city") or item.get("title"), 40)
+            if name:
+                route.append({"name": name, "days": _text(item.get("days") or item.get("day"), 20), "note": _text(item.get("note"), 60)})
+    if not route:
+        route = _route_from_days(trip_days, destination)
+
+    navigation: list[dict[str, str]] = []
+    raw_nav = raw.get("navigation") if isinstance(raw.get("navigation"), list) else []
+    for item in raw_nav[:MAX_NAV_ITEMS]:
+        if not isinstance(item, dict):
+            continue
+        from_city = _text(item.get("from"), 40)
+        to_city = _text(item.get("to"), 40)
+        if not from_city and not to_city:
+            continue
+        navigation.append({
+            "from": from_city or "上一站",
+            "to": to_city or "下一站",
+            "mode": _text(item.get("mode") or item.get("transport"), 30) or (fields.get("transport") or "城际交通"),
+            "duration": _text(item.get("duration") or item.get("time"), 40),
+            "distance": _text(item.get("distance"), 40),
+            "tip": _text(item.get("tip") or item.get("note"), 300),
+        })
+    if not navigation and len(route) > 1:
+        mode = fields.get("transport") or "城际交通"
+        for idx in range(len(route) - 1):
+            navigation.append({
+                "from": route[idx]["name"], "to": route[idx + 1]["name"], "mode": mode,
+                "duration": "", "distance": "", "tip": "用时与班次以当地实时导航 / 官方购票渠道为准。",
+            })
+
+    practical_raw = raw.get("practical") if isinstance(raw.get("practical"), dict) else {}
+    budget: list[dict[str, str]] = []
+    raw_budget = practical_raw.get("budget") if isinstance(practical_raw.get("budget"), list) else []
+    for item in raw_budget[:20]:
+        if isinstance(item, dict):
+            label = _text(item.get("item") or item.get("label") or item.get("name"), 40)
+            amount = _text(item.get("amount") or item.get("subtotal") or item.get("value"), 40)
+            note = _text(item.get("note") or item.get("detail"), 140)
+            if label or amount:
+                budget.append({"item": label or "项目", "note": note, "amount": amount})
+        elif isinstance(item, str) and _text(item, 120):
+            budget.append({"item": _text(item, 120), "note": "", "amount": ""})
+    practical = {
+        "weather": _text(practical_raw.get("weather"), 600),
+        "packing": _lines(practical_raw.get("packing"), limit=20, each=80),
+        "booking": _lines(practical_raw.get("booking"), limit=12, each=160),
+        "tips": _lines(practical_raw.get("tips"), limit=12, each=160),
+        "budgetNote": _text(practical_raw.get("budgetNote") or practical_raw.get("budget_note"), 300),
+        "budget": budget,
+    }
+
+    sources: list[dict[str, str]] = []
+    raw_sources = raw.get("sources") if isinstance(raw.get("sources"), list) else []
+    for item in raw_sources[:MAX_SOURCE_ITEMS]:
+        if not isinstance(item, dict):
+            continue
+        src_title = _text(item.get("title"), 140)
+        src_url = _text(item.get("url"), 600)
+        if not src_title and not src_url:
+            continue
+        if not re.match(r"^https?://", src_url, re.IGNORECASE):
+            src_url = ""
+        sources.append({"title": src_title or src_url, "url": src_url})
+
+    tags: list[str] = []
+    for candidate in [*_tags(raw.get("tags"), 10), *fields.get("interests", []), fields.get("budget"), fields.get("pace"), fields.get("transport")]:
+        text = _text(candidate, 24).strip(" #")
+        if text and text not in tags:
+            tags.append(text)
+    tags = tags[:8]
+
+    date_range = ""
+    if start is not None:
+        end = start + timedelta(days=max(0, count - 1))
+        date_range = f"{start.isoformat()} — {end.isoformat()}"
+    else:
+        date_range = _text(fields.get("startDate"), 60)
+
+    return {
+        "title": title,
+        "destination": destination,
+        "dateRange": date_range,
+        "days": count,
+        "travelers": fields.get("travelers") or "",
+        "budget": fields.get("budget") or _text(raw.get("budget"), 20),
+        "pace": fields.get("pace") or _text(raw.get("pace"), 20),
+        "transport": fields.get("transport") or _text(raw.get("transport"), 20),
+        "interests": fields.get("interests") or [],
+        "notes": fields.get("notes") or "",
+        "tags": tags,
+        "tripDays": trip_days,
+        "route": route,
+        "navigation": navigation,
+        "practical": practical,
+        "sources": sources,
+        "generatedAt": datetime.now(TZ_CN).strftime("%Y-%m-%d"),
+        "disclaimer": DISCLAIMER,
+        "templateName": "",
+    }
+
+
+async def _read_owned_block(block_id: str, context: "CapabilityExecutionContext") -> dict[str, Any] | None:
+    doc = await block_hub.get_block(block_id)
+    if not isinstance(doc, dict):
+        return None
+    if str(doc.get("main_id") or "") != str(context.tenant_id or ""):
+        return None
+    if str(doc.get("user_id") or "") != str(context.user_id or ""):
+        return None
+    conversation = str(context.conversation_id or "")
+    if conversation and str(doc.get("conversationId") or "") != conversation:
+        return None
+    return doc
+
+
+async def _latest_block_of_type(context: "CapabilityExecutionContext", types: tuple[str, ...]) -> dict[str, Any] | None:
+    try:
+        blocks = await block_hub.list_blocks(
+            context.conversation_id,
+            main_id=context.tenant_id,
+            user_id=context.user_id,
+            limit=200,
+        )
+    except Exception:  # noqa: BLE001 - discovery is best effort
+        return None
+    candidates = [item for item in blocks if isinstance(item, dict) and str(item.get("type") or "") in types]
+    if not candidates:
+        return None
+    submitted = [item for item in candidates if isinstance(item.get("response"), dict)]
+    pool = submitted or candidates
+    return pool[-1]
+
+
+async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecutionContext") -> dict[str, Any]:
+    """Render an editable roadbook HTML artifact from a submitted config drawer and a plan."""
+    args = arguments if isinstance(arguments, dict) else {}
+    drawer_explicit = _text(args.get("drawerBlockId"), 64)
+    if drawer_explicit:
+        drawer_doc = await _read_owned_block(drawer_explicit, context)
+        if drawer_doc is None:
+            return {"success": False, "ok": False, "code": "config_drawer_not_found",
+                    "message": f"未找到路书配置抽屉块 {drawer_explicit}，请让用户通过右上角入口打开配置抽屉并提交。"}
+    else:
+        drawer_doc = await _latest_block_of_type(context, ("config-drawer",))
+    if drawer_doc is None:
+        return {
+            "success": False, "ok": False, "code": "config_drawer_not_found",
+            "message": "本会话还没有路书配置抽屉，不能生成路书。",
+            "next": "先调用 ui_block 渲染 config-drawer（模板 + 行程表单），等用户在右上角抽屉提交后再调用 roadbook_generate。",
+        }
+    response = drawer_doc.get("response")
+    if not isinstance(response, dict) or not isinstance(response.get("values"), dict):
+        return {
+            "success": False, "ok": False, "code": "config_drawer_not_submitted",
+            "blockId": str(drawer_doc.get("id") or ""),
+            "message": "用户尚未在路书配置抽屉中确认并提交，不能生成路书。",
+            "next": "请让用户点击页面右上角的「路书配置」按钮，在抽屉里完成模板与行程需求后点「确认并生成路书」；收到 [块提交] 后再调用。",
+        }
+    values = response["values"] if isinstance(response["values"], dict) else {}
+    fields = _fields_from_response(values)
+    if not fields.get("destination") and not fields.get("days"):
+        return {
+            "success": False, "ok": False, "code": "config_fields_missing",
+            "message": "已提交的路书配置缺少目的地等必要信息，无法生成。",
+            "next": "请让用户在配置抽屉里补全目的地 / 出发日期 / 天数后重新提交（可新建一个配置抽屉块）。",
+        }
+
+    plan = args.get("plan") if isinstance(args.get("plan"), dict) else {}
+    template_raw = _text(args.get("templateId"), 60) or _text(values.get("templateId"), 60)
+    lookup = _template_lookup()
+    template = lookup.get(template_raw.lower()) if template_raw else None
+    if template is None and template_raw:
+        for item in roadbook_templates.ROADBOOK_TEMPLATES:
+            name = str(item.get("name") or "")
+            if name and (template_raw.lower() in name.lower() or name in template_raw):
+                template = item
+                break
+    template_note = ""
+    if template is None:
+        template = next((item for item in roadbook_templates.ROADBOOK_TEMPLATES if item.get("recommended")),
+                        roadbook_templates.ROADBOOK_TEMPLATES[0])
+        if template_raw:
+            template_note = f"未识别的模板 {template_raw}，已回退到推荐模板"
+        else:
+            template_note = "未指定模板，使用推荐模板"
+
+    days = fields.get("days") or (len(plan.get("days")) if isinstance(plan.get("days"), list) else 0) or 3
+    title = (_text(args.get("title"), 120) or _text(plan.get("title"), 120)
+             or fields.get("title") or f"{fields.get('destination') or '我的旅行'} {days} 天路书")
+    data = _normalize_plan(plan, fields, title)
+    data["templateName"] = str(template.get("name") or "")
+    data["templateId"] = str(template.get("id") or "")
+    try:
+        html_text = roadbook_templates.render_roadbook(str(template.get("id") or ""), data)
+    except Exception as exc:  # noqa: BLE001 - renderer must never crash the turn
+        logger.exception("roadbook render failed: %s", str(exc)[:300])
+        return {"success": False, "ok": False, "code": "render_failed", "message": "路书模板渲染失败，请稍后重试。"}
+    if not isinstance(html_text, str) or not html_text.strip():
+        return {"success": False, "ok": False, "code": "render_failed", "message": "路书模板渲染为空。"}
+    if len(html_text) > 250000:
+        return {"success": False, "ok": False, "code": "html_too_large",
+                "message": f"路书 HTML 超过 250000 字符（{len(html_text)}），请精简行程条目或实用信息后重试。"}
+
+    route_names = [item["name"] for item in data["route"] if item.get("name")]
+    summary = _text(args.get("summary"), 160) or " · ".join(
+        part for part in [f"{data['days']} 天", " → ".join(route_names[:4]), str(template.get("name") or "")] if part
+    )
+    directive = {
+        "v": 2, "type": "artifact", "title": title, "kind": "html",
+        "data": {"html": html_text, "summary": summary},
+    }
+    return {
+        "success": True, "ok": True, "title": title, "chars": len(html_text),
+        "templateId": template.get("id"), "templateName": template.get("name"),
+        "days": data["days"], "route": route_names, "templateNote": template_note,
+        "summary": summary,
+        "disclaimer": DISCLAIMER,
+        "next": "路书已渲染并保存为可编辑 HTML 产出物（artifact 卡片）。用 2–3 句话告诉用户亮点、模板，以及点击路书卡片可在线编辑文字、圈选评论、查看版本与导出。不要复述整份 HTML。",
+        "__movo_ui": directive,
+    }
+
+
+def roadbook_generate_input_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "drawerBlockId": {
+                "type": "string",
+                "description": "Block id of the submitted roadbook config-drawer (for example roadbook_config_drawer_ab12). Omit to let the tool find the newest submitted config-drawer in this conversation.",
+            },
+            "templateId": {"type": "string", "description": "Optional template id override (rb-journal / rb-route / rb-film). Normally omit: read from the submitted drawer."},
+            "title": {"type": "string", "maxLength": 120, "description": "Optional roadbook title; default is '<destination> <days> 天路书'."},
+            "summary": {"type": "string", "maxLength": 160, "description": "Optional version summary."},
+            "plan": {
+                "type": "object",
+                "description": "Structured itinerary written by you from the user's confirmed fields, uploaded document and (optional) search results. The tool renders it into the chosen HTML template. Use real information only; do not invent ticket prices, opening hours or train times (write '以官方为准' when unsure).",
+                "properties": {
+                    "title": {"type": "string"},
+                    "days": {
+                        "type": "array", "maxItems": 30,
+                        "description": "One entry per day, in order. 3–6 items per day is ideal.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "day": {"type": "integer"},
+                                "date": {"type": "string"},
+                                "city": {"type": "string"},
+                                "theme": {"type": "string", "description": "Short day theme, e.g. 昆明老街与滇味"},
+                                "items": {
+                                    "type": "array", "maxItems": 12,
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "time": {"type": "string", "description": "e.g. 09:30 / 上午 / 下午"},
+                                            "title": {"type": "string"},
+                                            "detail": {"type": "string"},
+                                            "kind": {"type": "string", "enum": ["traffic", "spot", "food", "stay", "tip", "other"]},
+                                        },
+                                        "required": ["title"], "additionalProperties": True,
+                                    },
+                                },
+                                "tip": {"type": "string"},
+                            },
+                            "required": ["city", "theme", "items"], "additionalProperties": True,
+                        },
+                    },
+                    "route": {
+                        "type": "array", "maxItems": 8,
+                        "description": "Ordered route stops shown on the SVG route map. Omit to derive from each day's city.",
+                        "items": {"type": "object", "properties": {"name": {"type": "string"}, "days": {"type": "string", "description": "e.g. D1-D2"}, "note": {"type": "string"}}, "required": ["name"], "additionalProperties": True},
+                    },
+                    "navigation": {
+                        "type": "array", "maxItems": 12,
+                        "description": "Travel legs between stops with mode / duration / distance / tip. Use '以实时导航为准' when unsure.",
+                        "items": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "mode": {"type": "string"}, "duration": {"type": "string"}, "distance": {"type": "string"}, "tip": {"type": "string"}}, "required": ["from", "to"], "additionalProperties": True},
+                    },
+                    "practical": {
+                        "type": "object",
+                        "properties": {
+                            "weather": {"type": "string"},
+                            "packing": {"type": "array", "items": {"type": "string"}},
+                            "booking": {"type": "array", "items": {"type": "string"}},
+                            "tips": {"type": "array", "items": {"type": "string"}},
+                            "budgetNote": {"type": "string"},
+                            "budget": {"type": "array", "items": {"type": "object", "properties": {"item": {"type": "string"}, "note": {"type": "string"}, "amount": {"type": "string"}}, "additionalProperties": True}},
+                        },
+                        "additionalProperties": True,
+                    },
+                    "sources": {"type": "array", "maxItems": 12, "items": {"type": "object", "properties": {"title": {"type": "string"}, "url": {"type": "string"}}, "additionalProperties": True}},
+                },
+                "additionalProperties": True,
+            },
+        },
+        "additionalProperties": False,
+    }
+
+
+__all__ = ["roadbook_generate", "roadbook_generate_input_schema", "DISCLAIMER"]

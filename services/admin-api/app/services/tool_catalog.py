@@ -241,9 +241,16 @@ BASE_TOOL_META: tuple[dict[str, Any], ...] = (
     _base(
         "poster_generate",
         "生成旅行海报",
-        "按已确认的行程配置与所选模板，调用后台配置的图片生成模型产出海报；进度实时更新在标准图片卡片上，支持查看原图与换一张。",
+        "按右上角配置抽屉确认的模板、比例/分辨率/张数与行程字段，调用后台配置的图片生成模型产出海报（可多张）；进度实时更新在标准图片卡片上，支持查看原图与换一张。",
         "内容与演示",
         icon="🎨",
+    ),
+    _base(
+        "roadbook_generate",
+        "生成可编辑路书",
+        "按配置抽屉选定的路书模板与行程需求，把规划好的每日行程渲染成带配图、路线图、导航信息与实用贴士的可编辑 HTML 路书产出物。",
+        "内容与演示",
+        icon="🗺️",
     ),
     _base(
         "image_extract_facts",
@@ -310,6 +317,7 @@ PLUGIN_TOOL_META: dict[str, dict[str, str]] = {
     "a2ui": {"label": "A2UI 交互界面", "description": "把结构化数据渲染成可交互的 A2UI 界面。", "icon": "🧩"},
     "a2ui_catalog": {"label": "A2UI 组件目录", "description": "查看可用的 A2UI 组件及其数据结构。", "icon": "🗂️"},
     "poster_generate": {"label": "生成海报", "description": "按海报需求生成海报图片产物。", "icon": "🖼️"},
+    "roadbook_generate": {"label": "生成路书", "description": "按路书模板与行程需求生成可编辑 HTML 路书。", "icon": "🗺️"},
     "poster_open_form": {"label": "打开海报表单", "description": "打开海报需求采集表单。", "icon": "📝"},
     "poster_parse": {"label": "解析海报需求", "description": "解析海报需求文本，提取可用的设计要素。", "icon": "🔍"},
     "travel_plan_form": {"label": "打开行程表单", "description": "打开行程/路书需求采集表单。", "icon": "🧳"},

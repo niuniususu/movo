@@ -27,6 +27,7 @@ from app.enterprise_capabilities.pdf_editing import (
 )
 from app.enterprise_capabilities.blocks.service import ui_block_input_schema
 from app.enterprise_capabilities.poster.service import poster_generate_input_schema
+from app.enterprise_capabilities.roadbook.service import roadbook_generate_input_schema
 from .timeouts import (
     CONTENT_PRODUCTION_INACTIVITY_TIMEOUT_MS,
     CONTENT_PRODUCTION_TOTAL_TIMEOUT_MS,
@@ -404,12 +405,25 @@ class InternalCapabilityCatalog:
                 capability_ref="poster.generate@v1", tool_name="poster_generate", domain="artifact",
                 display_name="生成旅行海报",
                 description=(
-                    "Render a real travel poster image from the user-confirmed itinerary config and the chosen template. Call ONLY after the poster_template_choice block was submitted: the tool reads the confirmed values from the poster_config_form block response and the selected template from poster_template_choice, builds a Chinese poster prompt, and streams progress on a standard image block (poster_image_card: running percent/stage -> done with src). "
-                    "Requires an active image_generation model in the admin model center. If the config form is missing/not submitted, returns success=false with a next hint - ask the user to confirm the form first, never invent generation. "
-                    "After success reply with one or two sentences naming the template; do not repeat the prompt or paste the image URL."
+                    "Render real travel poster images from the user-confirmed config-drawer (the top-right poster configuration drawer) and its chosen template. Call ONLY after the [块提交] message for the poster config-drawer arrived; also render the running image block with ui_block first and pass its imageBlockId. "
+                    "The tool reads templateId, options {ratio 3:4|1:1|4:3, resolution 1k|2k, count 1|2|4} and the confirmed fields from the config-drawer response, builds a Chinese poster prompt, maps the options to real pixel sizes and generates count images while streaming progress on that image block (running percent/stage -> done with payload.images). "
+                    "Requires an active image_generation model in the admin model center. If the drawer is missing/not submitted, returns success=false with a next hint - ask the user to open the top-right config button and submit first, never invent generation. "
+                    "After success reply with one or two sentences naming the template and ratio/resolution/count; do not repeat the prompt or paste image URLs."
                 ),
                 input_schema=poster_generate_input_schema(),
-                risk_level="write", timeout_ms=300_000, idempotent=False,
+                risk_level="write", timeout_ms=600_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="roadbook.generate@v1", tool_name="roadbook_generate", domain="artifact",
+                display_name="生成可编辑路书",
+                description=(
+                    "Render an editable HTML travel roadbook (Xiaohongshu-style templates: 手账拼贴 rb-journal / 路线图攻略 rb-route / 胶片杂志 rb-film) from the user-confirmed roadbook config-drawer and a structured plan that you write. "
+                    "Call ONLY after the [块提交] message for the roadbook config-drawer arrived. Pass drawerBlockId and plan {days:[{day,date,city,theme,items:[{time,title,detail,kind}],tip}], navigation:[{from,to,mode,duration,distance,tip}], route:[{name,days,note}], practical:{weather,packing,booking,tips,budgetNote,budget}, sources:[{title,url}]}. "
+                    "The template is chosen in the drawer; the tool builds a route-map SVG illustration, navigation section, day-by-day cards, budget/practical info and persists the result as an editable HTML artifact card. Use real information only; when unsure write '以官方为准'. "
+                    "After success reply with 2-3 highlights, mention the template, and tell the user they can click the roadbook card to edit text, add comments, view versions or export. Never paste the HTML."
+                ),
+                input_schema=roadbook_generate_input_schema(),
+                risk_level="write", timeout_ms=120_000, idempotent=False,
             ),
             _definition(
                 capability_ref="report.start@v1", tool_name="report_start", domain="artifact",

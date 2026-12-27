@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-label="胶片杂志模板预览：云南 5 天 4 晚路书，森林绿封面、衬线标题、胶片齿孔相框与暮色梯田插画">
+  <title>云南 5 天 4 晚路书 · 胶片杂志模板预览</title>
+  <defs>
+    <linearGradient id="f-cover" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#315648"/><stop offset="0.56" stop-color="#203a30"/><stop offset="1" stop-color="#192d25"/></linearGradient>
+    <linearGradient id="f-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9c9ab"/><stop offset="0.55" stop-color="#c8b492"/><stop offset="1" stop-color="#b7a486"/></linearGradient>
+    <pattern id="f-sprocket" width="30" height="22" patternUnits="userSpaceOnUse"><rect width="30" height="22" fill="#18291f"/><rect x="0" y="6" width="11" height="10" rx="2" fill="#e9dfca"/></pattern>
+    <pattern id="f-grain" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.55" fill="#ffffff" opacity="0.12"/><circle cx="3" cy="3" r="0.5" fill="#000000" opacity="0.12"/></pattern>
+    <pattern id="f-paper" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.7" fill="#203a30" opacity="0.06"/></pattern>
+    <clipPath id="f-clip"><rect x="94" y="274" width="412" height="258" rx="2"/></clipPath>
+  </defs>
+
+  <rect width="600" height="800" fill="#d9d2c2"/>
+  <rect x="22" y="22" width="556" height="756" fill="#f2ede2"/>
+  <rect x="22" y="636" width="556" height="142" fill="url(#f-paper)"/>
+
+  <!-- dark forest cover -->
+  <rect x="22" y="22" width="556" height="614" rx="3" fill="url(#f-cover)"/>
+  <rect x="22" y="22" width="556" height="614" rx="3" fill="url(#f-grain)" opacity="0.55"/>
+
+  <g font-family="Georgia,'Songti SC','SimSun',serif">
+    <text x="54" y="62" font-size="12" letter-spacing="3.2" fill="#c6d0bd">TRAVEL JOURNAL</text>
+    <text x="546" y="62" text-anchor="end" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="11" letter-spacing="2" fill="#c6d0bd">慢旅行特辑 · THE SLOW ISSUE</text>
+  </g>
+  <line x1="54" y1="78" x2="546" y2="78" stroke="#f3eee0" stroke-opacity="0.55"/>
+  <line x1="54" y1="84" x2="546" y2="84" stroke="#f3eee0" stroke-opacity="0.55"/>
+  <text x="54" y="110" font-family="Georgia,serif" font-size="11" letter-spacing="3" fill="#b7c3ae">THE SLOW TRAVEL ISSUE</text>
+
+  <text x="54" y="168" font-family="Georgia,'Songti SC','SimSun',serif" font-size="50" font-weight="700" fill="#f6f1e3">云南 5 天 4 晚路书</text>
+  <text x="54" y="198" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12" letter-spacing="2" fill="#b9c4b0">2027-01-10 — 2027-01-14</text>
+
+  <!-- chips -->
+  <g font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12" fill="#ece5d2">
+    <rect x="54" y="212" width="88" height="28" rx="2" fill="none" stroke="#f3eee0" stroke-opacity="0.3"/>
+    <text x="98" y="231" text-anchor="middle"><tspan fill="#aebba8">同行</tspan> 2 人</text>
+    <rect x="150" y="212" width="96" height="28" rx="2" fill="none" stroke="#f3eee0" stroke-opacity="0.3"/>
+    <text x="198" y="231" text-anchor="middle"><tspan fill="#aebba8">预算</tspan> 舒适</text>
+    <rect x="254" y="212" width="96" height="28" rx="2" fill="none" stroke="#f3eee0" stroke-opacity="0.3"/>
+    <text x="302" y="231" text-anchor="middle"><tspan fill="#aebba8">节奏</tspan> 适中</text>
+    <rect x="358" y="212" width="96" height="28" rx="2" fill="none" stroke="#f3eee0" stroke-opacity="0.3"/>
+    <text x="406" y="231" text-anchor="middle"><tspan fill="#aebba8">交通</tspan> 高铁</text>
+  </g>
+
+  <!-- film photo frame -->
+  <rect x="80" y="252" width="440" height="22" fill="url(#f-sprocket)"/>
+  <g clip-path="url(#f-clip)">
+    <g transform="translate(94 274) scale(0.858333)">
+      <rect width="480" height="300" fill="url(#f-sky)"/>
+      <circle cx="338" cy="86" r="64" fill="#efe0bd" opacity="0.4"/>
+      <circle cx="338" cy="86" r="38" fill="#e6d2a6"/>
+      <g fill="#e3d4b8" opacity="0.5">
+        <ellipse cx="110" cy="70" rx="58" ry="8"/><ellipse cx="180" cy="92" rx="40" ry="6"/><ellipse cx="392" cy="128" rx="52" ry="7"/>
+      </g>
+      <path d="M0 152 L66 108 L118 134 L194 88 L268 138 L338 110 L410 144 L480 114 V220 H0Z" fill="#7c8c78" opacity="0.85"/>
+      <path d="M0 192 C80 152 160 178 240 198 C320 218 400 186 480 152 V300 H0Z" fill="#5e7764"/>
+      <path d="M0 214 C80 180 170 202 250 222 C330 242 410 216 480 186 L480 222 C410 248 330 270 250 252 C170 234 80 216 0 242 Z" fill="#6f8770"/>
+      <path d="M0 252 C90 226 170 250 250 268 C330 286 410 264 480 238 L480 272 C410 294 330 314 250 298 C170 282 90 264 0 284 Z" fill="#566f5c"/>
+      <path d="M0 290 C90 270 170 292 250 306 C330 318 410 300 480 280 V300 H0Z" fill="#334f42"/>
+      <g fill="none" stroke="#c8b68c" stroke-linecap="round">
+        <path d="M0 228 C90 198 170 222 250 240 C330 258 410 234 480 206" stroke-width="2.2" opacity="0.45"/>
+        <path d="M0 266 C90 242 170 264 250 282 C330 300 410 278 480 252" stroke-width="2" opacity="0.4"/>
+        <path d="M0 250 C90 224 170 248 250 266 C330 284 410 262 480 236" stroke-width="1.4" opacity="0.3"/>
+      </g>
+      <rect x="84" y="168" width="24" height="16" fill="#2d4438"/>
+      <path d="M80 170 L96 156 L112 170 Z" fill="#3c5646"/>
+      <rect x="94" y="174" width="4" height="5" fill="#d7c39a"/>
+      <rect x="88" y="184" width="4" height="10" fill="#3c5646"/>
+      <g fill="#3c5646"><circle cx="404" cy="184" r="10"/><circle cx="420" cy="190" r="8"/><circle cx="388" cy="192" r="7"/></g>
+      <path d="M250 224 C228 242 300 252 270 272 C252 284 300 294 332 300" stroke="#d6c39a" stroke-width="3" fill="none" stroke-linecap="round" stroke-dasharray="1 8" opacity="0.6"/>
+      <g fill="none" stroke="#4f5f50" stroke-width="1.8" stroke-linecap="round">
+        <path d="M196 66 q6 -6 12 0 q6 -6 12 0"/><path d="M232 52 q4 -4 8 0 q4 -4 8 0"/>
+      </g>
+    </g>
+  </g>
+  <rect x="94" y="274" width="412" height="258" fill="url(#f-grain)" opacity="0.6"/>
+  <rect x="80" y="532" width="440" height="22" fill="url(#f-sprocket)"/>
+  <text x="300" y="578" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="11" letter-spacing="1" fill="#a8b3a4">梯田与远山 · 主视觉插画，非实景照片</text>
+
+  <!-- cover foot: days badge + tags -->
+  <text x="54" y="615" font-family="Georgia,'Songti SC','SimSun',serif" font-size="24" letter-spacing="1.5" fill="#f0e8d6">5 天 4 晚</text>
+  <line x1="54" y1="625" x2="180" y2="625" stroke="#f0e8d6" stroke-opacity="0.35"/>
+  <g font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12" fill="#e6dfcb" text-anchor="middle">
+    <rect x="302" y="596" width="54" height="28" rx="2" fill="#f3eee0" fill-opacity="0.12"/><text x="329" y="614">#云南</text>
+    <rect x="362" y="596" width="54" height="28" rx="2" fill="#f3eee0" fill-opacity="0.12"/><text x="389" y="614">#大理</text>
+    <rect x="422" y="596" width="54" height="28" rx="2" fill="#f3eee0" fill-opacity="0.12"/><text x="449" y="614">#丽江</text>
+    <rect x="482" y="596" width="64" height="28" rx="2" fill="#f3eee0" fill-opacity="0.12"/><text x="514" y="614">#慢旅行</text>
+  </g>
+
+  <!-- mini route on ivory -->
+  <text x="54" y="668" font-family="Georgia,'Songti SC','SimSun',serif" font-size="22" font-weight="700" fill="#203a30">路线图</text>
+  <text x="132" y="667" font-family="Georgia,serif" font-size="10" letter-spacing="2.4" fill="#7e8f7c">THE ROUTE</text>
+  <line x1="54" y1="678" x2="546" y2="678" stroke="#203a30" stroke-opacity="0.2"/>
+
+  <path d="M134 708 L283 696" stroke="#7e8f7c" stroke-width="2.4" stroke-dasharray="1 8" stroke-linecap="round" fill="none"/>
+  <path d="M317 696 L466 710" stroke="#7e8f7c" stroke-width="2.4" stroke-dasharray="1 8" stroke-linecap="round" fill="none"/>
+  <path d="M278 690 L288 696 L278 702 Z" fill="#7e8f7c"/>
+  <path d="M461 704 L471 710 L461 716 Z" fill="#7e8f7c"/>
+
+  <g font-family="Georgia,'Songti SC','SimSun',serif" text-anchor="middle">
+    <circle cx="118" cy="708" r="20" fill="none" stroke="#9fae9b" stroke-width="1.6" stroke-dasharray="2 6"/><circle cx="118" cy="708" r="15" fill="#203a30" stroke="#f2ede2" stroke-width="2.5"/><text x="118" y="713" font-size="15" font-weight="700" fill="#f3eee0">1</text><text x="118" y="742" font-size="21" font-weight="700" fill="#1f2a24">昆明</text>
+    <circle cx="300" cy="696" r="20" fill="none" stroke="#9fae9b" stroke-width="1.6" stroke-dasharray="2 6"/><circle cx="300" cy="696" r="15" fill="#203a30" stroke="#f2ede2" stroke-width="2.5"/><text x="300" y="701" font-size="15" font-weight="700" fill="#f3eee0">2</text><text x="300" y="730" font-size="21" font-weight="700" fill="#1f2a24">大理</text>
+    <circle cx="482" cy="710" r="20" fill="none" stroke="#9fae9b" stroke-width="1.6" stroke-dasharray="2 6"/><circle cx="482" cy="710" r="15" fill="#203a30" stroke="#f2ede2" stroke-width="2.5"/><text x="482" y="715" font-size="15" font-weight="700" fill="#f3eee0">3</text><text x="482" y="744" font-size="21" font-weight="700" fill="#1f2a24">丽江</text>
+  </g>
+
+  <text x="300" y="774" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="11" letter-spacing="2.2" fill="#7b867c">MOVO 路书 · 可编辑 HTML · 胶片杂志</text>
+</svg>

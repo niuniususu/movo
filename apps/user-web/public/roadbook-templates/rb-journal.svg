@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-label="手账拼贴模板预览：云南 5 天 4 晚路书，奶油黄手账、拍立得照片与手绘路线图">
+  <title>云南 5 天 4 晚路书 · 手账拼贴模板预览</title>
+  <defs>
+    <pattern id="j-dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="1.2" cy="1.2" r="1.1" fill="#d9c4a0" opacity="0.55"/></pattern>
+    <pattern id="j-stripe" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="16" fill="#f2b77f"/><rect x="8" width="8" height="16" fill="#ffe4c0"/></pattern>
+    <pattern id="j-stripe-green" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="16" fill="#bfd8c7"/><rect x="8" width="8" height="16" fill="#e4f0e2"/></pattern>
+    <linearGradient id="j-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdeacb"/><stop offset="1" stop-color="#f8cfa2"/></linearGradient>
+    <linearGradient id="j-lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fd3ca"/><stop offset="1" stop-color="#5fa9a4"/></linearGradient>
+    <clipPath id="j-clip-a"><rect x="130" y="280" width="274" height="192"/></clipPath>
+    <clipPath id="j-clip-b"><rect x="392" y="412" width="150" height="119"/></clipPath>
+  </defs>
+
+  <!-- page -->
+  <rect width="600" height="800" fill="#efe3cc"/>
+  <rect x="22" y="22" width="556" height="756" rx="8" fill="#fbf4e6"/>
+  <rect x="22" y="22" width="556" height="756" rx="8" fill="url(#j-dots)"/>
+  <rect x="22" y="22" width="556" height="756" rx="8" fill="none" stroke="#e2d0b2" stroke-width="1.2"/>
+
+  <!-- washi tape -->
+  <g transform="rotate(-4 109 49)"><rect x="34" y="34" width="150" height="30" fill="url(#j-stripe)"/></g>
+  <path d="M476 64 l0 14 M469 71 l14 0" stroke="#d9714f" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="500" cy="92" r="3" fill="#bfd8c7"/>
+
+  <!-- heading -->
+  <text x="300" y="96" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12" font-weight="700" letter-spacing="3.5" fill="#b8553a">TRAVEL JOURNAL · 旅行手账</text>
+  <text x="300" y="154" text-anchor="middle" font-family="'STKaiti','KaiTi','Kaiti SC','Microsoft YaHei',serif" font-size="57" font-weight="700" fill="#2f4036">云南 5 天 4 晚路书</text>
+  <path d="M88 170 Q150 160 216 167 T360 166 T512 160" stroke="#f2b77f" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.9"/>
+  <text x="300" y="202" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="14" fill="#7d6b56" letter-spacing="0.6">2027-01-10 — 2027-01-14 · 昆明 → 大理 → 丽江</text>
+
+  <!-- chips -->
+  <g font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12.5" fill="#5f4d3b">
+    <rect x="99" y="218" width="96" height="28" rx="14" fill="#fff8ea" stroke="#e7d3b2"/>
+    <text x="147" y="237" text-anchor="middle"><tspan fill="#8a7761">👥 同行</tspan> <tspan font-weight="700" fill="#33453a">2 人</tspan></text>
+    <rect x="203" y="218" width="96" height="28" rx="14" fill="#fff8ea" stroke="#e7d3b2"/>
+    <text x="251" y="237" text-anchor="middle"><tspan fill="#8a7761">💰 预算</tspan> <tspan font-weight="700" fill="#33453a">舒适</tspan></text>
+    <rect x="307" y="218" width="96" height="28" rx="14" fill="#fff8ea" stroke="#e7d3b2"/>
+    <text x="355" y="237" text-anchor="middle"><tspan fill="#8a7761">⏱ 节奏</tspan> <tspan font-weight="700" fill="#33453a">适中</tspan></text>
+    <rect x="411" y="218" width="96" height="28" rx="14" fill="#fff8ea" stroke="#e7d3b2"/>
+    <text x="459" y="237" text-anchor="middle"><tspan fill="#8a7761">🚄 交通</tspan> <tspan font-weight="700" fill="#33453a">高铁</tspan></text>
+  </g>
+
+  <!-- big polaroid -->
+  <g transform="rotate(-3 267 392)">
+    <rect x="124" y="276" width="294" height="244" rx="3" fill="#5a3a20" opacity="0.16"/>
+    <rect x="120" y="270" width="294" height="244" rx="3" fill="#fffefb"/>
+    <g clip-path="url(#j-clip-a)">
+      <g transform="translate(130 280) scale(0.685)">
+        <rect width="400" height="280" fill="url(#j-sky)"/>
+        <circle cx="298" cy="76" r="52" fill="#ffe7c4" opacity="0.75"/>
+        <circle cx="298" cy="76" r="33" fill="#ffa066"/>
+        <g fill="#fff8ea" opacity="0.82">
+          <ellipse cx="82" cy="62" rx="36" ry="11"/><ellipse cx="108" cy="50" rx="24" ry="9"/><ellipse cx="60" cy="52" rx="18" ry="7"/>
+          <ellipse cx="206" cy="38" rx="28" ry="8" opacity="0.7"/><ellipse cx="228" cy="30" rx="16" ry="6" opacity="0.7"/>
+        </g>
+        <path d="M0 172 L64 118 L110 148 L170 88 L232 156 L282 124 L334 160 L400 118 L400 200 L0 200 Z" fill="#93ad9b"/>
+        <path d="M170 88 L184 104 L176 102 L170 112 L164 102 L156 104 Z" fill="#fff5e4"/>
+        <path d="M64 118 L74 129 L68 128 L64 135 L60 128 L54 129 Z" fill="#fff5e4"/>
+        <path d="M0 188 L56 150 L116 178 L188 130 L254 182 L318 152 L400 184 L400 212 L0 212 Z" fill="#5e8374"/>
+        <path d="M188 130 L200 144 L193 142 L188 151 L183 142 L176 144 Z" fill="#f4ead6" opacity="0.9"/>
+        <rect y="196" width="400" height="84" fill="url(#j-lake)"/>
+        <path d="M0 196 H400" stroke="#f5fbf3" stroke-width="2" opacity="0.55"/>
+        <g fill="none" stroke="#f4fbf4" stroke-linecap="round" opacity="0.55">
+          <path d="M26 214 q14 -6 28 0 t28 0" stroke-width="2"/><path d="M270 222 q14 -6 28 0 t28 0" stroke-width="2"/>
+          <path d="M64 240 q14 -6 28 0 t28 0" stroke-width="1.8"/><path d="M300 250 q12 -5 24 0 t24 0" stroke-width="1.8"/>
+        </g>
+        <ellipse cx="298" cy="210" rx="30" ry="5" fill="#ffd3a2" opacity="0.75"/>
+        <path d="M298 214 q-8 16 -18 28 M298 214 q6 16 14 26 M298 214 q0 22 2 34" stroke="#ffd3a2" stroke-width="2.4" fill="none" opacity="0.6" stroke-linecap="round"/>
+        <path d="M146 226 Q174 242 214 224 L204 216 L158 216 Z" fill="#c65a40"/>
+        <path d="M156 216 H206 L202 210 H160 Z" fill="#f6e4c4"/>
+        <path d="M186 214 V158" stroke="#6d4632" stroke-width="3" stroke-linecap="round"/>
+        <path d="M188 162 Q218 180 208 204 H188 Z" fill="#fff3dc"/>
+        <path d="M184 170 Q168 184 170 204 H184 Z" fill="#f5d9ad"/>
+        <path d="M160 232 q30 8 62 -4" stroke="#3e6f66" stroke-width="2" fill="none" opacity="0.5"/>
+        <g stroke="#416b57" stroke-linecap="round" fill="none">
+          <path d="M24 280 Q34 250 22 222" stroke-width="3"/><path d="M38 280 Q52 252 46 226" stroke-width="2.4"/>
+          <path d="M52 280 Q62 258 70 240" stroke-width="2.2"/>
+        </g>
+        <ellipse cx="22" cy="218" rx="4" ry="11" fill="#8a5a3c"/><ellipse cx="46" cy="222" rx="3.6" ry="9" fill="#8a5a3c"/>
+        <g fill="none" stroke="#6b5b4c" stroke-width="1.8" stroke-linecap="round">
+          <path d="M76 92 q7 -7 14 0 q7 -7 14 0"/><path d="M112 78 q5 -5 10 0 q5 -5 10 0"/>
+        </g>
+      </g>
+    </g>
+    <text x="267" y="496" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="10.5" fill="#9a8874">图为主视觉插画 · 非实景照片</text>
+  </g>
+  <g transform="rotate(-2 278 269)"><rect x="222" y="256" width="112" height="26" fill="url(#j-stripe)"/></g>
+
+  <!-- days sticker -->
+  <g transform="rotate(-10 154 300)">
+    <circle cx="154" cy="300" r="50" fill="#ffd9a8" stroke="#fff3dd" stroke-width="2" stroke-dasharray="4 4"/>
+    <text x="154" y="296" text-anchor="middle" font-family="'STKaiti','KaiTi','Microsoft YaHei',serif" font-size="21" font-weight="700" fill="#7a4326">5 天</text>
+    <text x="154" y="321" text-anchor="middle" font-family="'STKaiti','KaiTi','Microsoft YaHei',serif" font-size="21" font-weight="700" fill="#7a4326">4 晚</text>
+  </g>
+
+  <!-- small polaroid -->
+  <g transform="rotate(5 467 482)">
+    <rect x="388" y="410" width="166" height="156" rx="3" fill="#5a3a20" opacity="0.16"/>
+    <rect x="384" y="404" width="166" height="156" rx="3" fill="#fffefb"/>
+    <g clip-path="url(#j-clip-b)">
+      <g transform="translate(392 412) scale(0.625)">
+        <rect width="240" height="190" fill="#fbe4c2"/>
+        <circle cx="196" cy="40" r="32" fill="#ffe6bf" opacity="0.6"/>
+        <circle cx="196" cy="40" r="21" fill="#ffd28e"/>
+        <g fill="#fff8ea" opacity="0.85">
+          <ellipse cx="56" cy="38" rx="28" ry="9"/><ellipse cx="78" cy="29" rx="18" ry="7"/><ellipse cx="148" cy="46" rx="20" ry="6" opacity="0.7"/>
+        </g>
+        <path d="M0 92 L36 62 L70 84 L108 52 L150 86 L190 64 L240 88 V124 H0 Z" fill="#b3c4aa"/>
+        <rect x="14" y="116" width="58" height="50" fill="#f4e2c5"/>
+        <path d="M4 120 L43 88 L82 120 Z" fill="#b85a43"/>
+        <path d="M4 120 H82" stroke="#7f3f30" stroke-width="3"/>
+        <rect x="30" y="128" width="20" height="22" fill="#7b5b45"/>
+        <path d="M40 128 V150 M30 139 H50" stroke="#d8b48a" stroke-width="1.4"/>
+        <rect x="88" y="106" width="76" height="60" fill="#f9ecd4"/>
+        <path d="M76 112 L126 72 L176 112 Z" fill="#a94f3c"/>
+        <path d="M76 112 H176" stroke="#743a2c" stroke-width="3.5"/>
+        <rect x="100" y="122" width="18" height="20" fill="#8a6a4d"/>
+        <path d="M109 122 V142 M100 132 H118" stroke="#e6cba6" stroke-width="1.4"/>
+        <rect x="132" y="122" width="18" height="20" fill="#8a6a4d"/>
+        <path d="M141 122 V142 M132 132 H150" stroke="#e6cba6" stroke-width="1.4"/>
+        <rect x="176" y="130" width="54" height="46" fill="#f1dcbd"/>
+        <path d="M166 134 L203 106 L240 134 Z" fill="#c2694d"/>
+        <path d="M166 134 H240" stroke="#8a4a36" stroke-width="3"/>
+        <rect x="194" y="142" width="16" height="18" fill="#8a6a4d"/>
+        <path d="M202 142 V160 M194 151 H210" stroke="#e6cba6" stroke-width="1.4"/>
+        <path d="M82 118 Q130 132 180 114" stroke="#8a6a50" stroke-width="1.5" fill="none"/>
+        <g fill="#ff8a5c"><circle cx="104" cy="124" r="6"/><circle cx="128" cy="128" r="6"/><circle cx="152" cy="124" r="6"/></g>
+        <g stroke="#b8442f" stroke-width="1.4"><path d="M104 130 V136"/><path d="M128 134 V140"/><path d="M152 130 V136"/></g>
+        <rect y="166" width="240" height="24" fill="#d8b88f"/>
+        <path d="M0 172 H240" stroke="#c3a074" stroke-width="1.4" stroke-dasharray="6 6"/>
+      </g>
+    </g>
+    <text x="467" y="549" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="10.5" fill="#9a8874">古城屋檐 · 插画</text>
+  </g>
+
+  <!-- tags -->
+  <g font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12.5" font-weight="700">
+    <rect x="97" y="584" width="88" height="26" rx="6" fill="#eaf1e4"/><text x="141" y="602" text-anchor="middle" fill="#3f6253">#云南旅游</text>
+    <rect x="192" y="584" width="62" height="26" rx="6" fill="#ffe9d2"/><text x="223" y="602" text-anchor="middle" fill="#96512f">#大理</text>
+    <rect x="261" y="584" width="62" height="26" rx="6" fill="#eaf1e4"/><text x="292" y="602" text-anchor="middle" fill="#3f6253">#丽江</text>
+    <rect x="330" y="584" width="76" height="26" rx="6" fill="#ffe9d2"/><text x="368" y="602" text-anchor="middle" fill="#96512f">#慢旅行</text>
+    <rect x="413" y="584" width="90" height="26" rx="6" fill="#eaf1e4"/><text x="458" y="602" text-anchor="middle" fill="#3f6253">#避坑指南</text>
+  </g>
+
+  <!-- mini hand-drawn route -->
+  <rect x="58" y="634" width="126" height="14" rx="2" fill="#ffd9a8" opacity="0.85"/>
+  <text x="62" y="650" font-family="'STKaiti','KaiTi','Microsoft YaHei',serif" font-size="22" font-weight="700" fill="#33453a">手绘路线图</text>
+  <path d="M139 686 L276 674" stroke="#d9714f" stroke-width="3" stroke-dasharray="1 8" stroke-linecap="round" fill="none"/>
+  <path d="M320 674 L458 688" stroke="#d9714f" stroke-width="3" stroke-dasharray="1 8" stroke-linecap="round" fill="none"/>
+  <path d="M270 668 L281 674 L270 680 Z" fill="#d9714f"/>
+  <path d="M452 681 L463 688 L452 694 Z" fill="#d9714f"/>
+
+  <g font-family="'STKaiti','KaiTi','Microsoft YaHei',serif" text-anchor="middle">
+    <g><circle cx="118" cy="688" r="23" fill="none" stroke="#e4c9a3" stroke-width="2" stroke-dasharray="3 5"/><circle cx="118" cy="688" r="17" fill="#fff9ec" stroke="#d9714f" stroke-width="3"/><text x="118" y="696" font-size="20" font-weight="700" fill="#2f5d50">1</text><text x="118" y="722" font-size="22" font-weight="700" fill="#33453a">昆明</text></g>
+    <g><circle cx="300" cy="672" r="23" fill="none" stroke="#e4c9a3" stroke-width="2" stroke-dasharray="3 5"/><circle cx="300" cy="672" r="17" fill="#fff9ec" stroke="#d9714f" stroke-width="3"/><text x="300" y="680" font-size="20" font-weight="700" fill="#2f5d50">2</text><text x="300" y="706" font-size="22" font-weight="700" fill="#33453a">大理</text></g>
+    <g><circle cx="482" cy="690" r="23" fill="none" stroke="#e4c9a3" stroke-width="2" stroke-dasharray="3 5"/><circle cx="482" cy="690" r="17" fill="#fff9ec" stroke="#d9714f" stroke-width="3"/><text x="482" y="698" font-size="20" font-weight="700" fill="#2f5d50">3</text><text x="482" y="724" font-size="22" font-weight="700" fill="#33453a">丽江</text></g>
+  </g>
+  <g font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="12" font-weight="700" fill="#7a4326" text-anchor="middle">
+    <rect x="99" y="730" width="38" height="20" rx="10" fill="#ffd9a8" stroke="#f0be83"/><text x="118" y="745">D1</text>
+    <rect x="268" y="714" width="64" height="20" rx="10" fill="#ffd9a8" stroke="#f0be83"/><text x="300" y="729">D2-D3</text>
+    <rect x="450" y="732" width="64" height="20" rx="10" fill="#ffd9a8" stroke="#f0be83"/><text x="482" y="747">D4-D5</text>
+  </g>
+
+  <text x="300" y="773" text-anchor="middle" font-family="'Microsoft YaHei','PingFang SC',sans-serif" font-size="11.5" fill="#9a8874" letter-spacing="1.8">MOVO 路书 · 可编辑 HTML · 手账拼贴</text>
+</svg>
