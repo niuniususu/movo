@@ -58,3 +58,15 @@ test('does not expose invocations outside the immutable Runtime Profile', () => 
     type: 'user/message', data: { source: { kind: 'skill-invocation', name: 'unknown-skill' } },
   }), undefined)
 })
+
+test('keeps the Session-scoped list of selected Skills across turns', () => {
+  const tracker = new SkillInvocationTracker(profile)
+  assert.deepEqual(tracker.selected('session-a'), [])
+  tracker.observe('session-a', invocation)
+  tracker.observe('session-a', { type: 'turn/end', data: {} })
+  assert.equal(tracker.current('session-a'), undefined)
+  assert.deepEqual(tracker.selected('session-a'), ['generic-capability-a1'])
+  assert.deepEqual(tracker.selected('session-b'), [])
+  tracker.clear('session-a')
+  assert.deepEqual(tracker.selected('session-a'), [])
+})

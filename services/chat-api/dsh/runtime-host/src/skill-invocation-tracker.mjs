@@ -3,6 +3,7 @@ export class SkillInvocationTracker {
   #manualBySession = new Map()
   #observedBySession = new Map()
   #activeBySession = new Map()
+  #selectedBySession = new Map()
 
   constructor(skillProfile) {
     this.#skillsByName = new Map(
@@ -36,6 +37,9 @@ export class SkillInvocationTracker {
     const skill = this.#skillsByName.get(skillName)
     if (skill === undefined) return undefined
     this.#activeBySession.set(sessionId, skillName)
+    const selected = this.#selectedBySession.get(sessionId) ?? new Set()
+    selected.add(skillName)
+    this.#selectedBySession.set(sessionId, selected)
     const observed = this.#observedBySession.get(sessionId) ?? new Set()
     if (observed.has(skillName)) return undefined
     observed.add(skillName)
@@ -47,6 +51,12 @@ export class SkillInvocationTracker {
 
   current(sessionId) {
     return this.#activeBySession.get(sessionId)
+  }
+
+  // Skills invoked anywhere in this Session, including previous turns. DSH keeps
+  // their instructions in the conversation, so their resources stay readable.
+  selected(sessionId) {
+    return [...(this.#selectedBySession.get(sessionId) ?? [])]
   }
 
   #invokedSkillName(event) {
@@ -67,5 +77,6 @@ export class SkillInvocationTracker {
     this.#manualBySession.delete(sessionId)
     this.#observedBySession.delete(sessionId)
     this.#activeBySession.delete(sessionId)
+    this.#selectedBySession.delete(sessionId)
   }
 }

@@ -581,6 +581,7 @@ export class KernelRuntime {
     await handle.dispose()
     this.#liveAssistantStream.remove(sessionId)
     this.#journal.remove(sessionId)
+    this.#skillInvocations.clear(sessionId)
     return { disposed: true }
   }
 

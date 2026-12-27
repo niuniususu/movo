@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, normalize, resolve, sep } from 'node:path'
+import { dirname, join, posix, resolve, sep } from 'node:path'
 import { unzipSync } from 'fflate'
 import { fetchSkillBundle } from './skill-bundle-fetcher.mjs'
 import { readTextFromSkillArchive } from './skill-bundle-text-reader.mjs'
@@ -11,8 +11,9 @@ const MAX_FILE_BYTES = 100 * 1024 * 1024
 
 function safeRelativePath(value) {
   const raw = String(value ?? '').replaceAll('\\', '/')
-  const normalized = normalize(raw)
-  if (!raw || raw.startsWith('/') || normalized === '..' || normalized.startsWith(`..${sep}`)) {
+  // Archive entries use POSIX separators on every platform.
+  const normalized = posix.normalize(raw)
+  if (!raw || raw.startsWith('/') || normalized === '..' || normalized.startsWith('../')) {
     throw new Error(`unsafe Skill bundle path: ${raw}`)
   }
   return normalized

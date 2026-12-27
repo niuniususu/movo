@@ -103,7 +103,10 @@ $ServiceSpecs = [ordered]@{
         SourceDir        = 'services/chat-api/dsh/runtime-host/src'
         LayoutDir        = 'src'
         GuardDir         = 'services/chat-api/dsh/runtime-host'
-        ExcludeFromGuard = @()
+        # tests/ is not part of the runtime image (only src/ is staged into the
+        # overlay); editing or adding a runtime-host unit test must not require
+        # a full image rebuild.
+        ExcludeFromGuard = @('services/chat-api/dsh/runtime-host/tests/')
     }
 }
 
