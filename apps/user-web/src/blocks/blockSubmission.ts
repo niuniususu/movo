@@ -409,6 +409,70 @@ function describeForm(values: Record<string, any>, block: BlockEnvelope | null):
   return mapFieldRows(submitted, defs)
 }
 
+function isItineraryPlanSubmission(values: Record<string, any>, block: BlockEnvelope | null, blockType: string): boolean {
+  if (blockType === 'itinerary-plan') return true
+  // Block fetch failed (block=null): recognise the shape of a hand-edited confirm.
+  if (block) return false
+  return asArray(asRecord(values.plan).days).length > 0 && (hasOwn(values, 'trip') || hasOwn(values, 'decision'))
+}
+
+
+/**
+ * itinerary-plan submission receipt. A hand-edited confirm carries the whole edited
+ * plan + trip in `values`; the generic row formatter would print that as huge JSON
+ * blobs, so show a compact overview (chips + one row per day) instead.
+ */
+function describeItineraryPlan(
+  values: Record<string, any>,
+  block: BlockEnvelope | null,
+): { chips: string[]; rows: BlockSubmissionRow[] } {
+  const payload = asRecord(block?.payload)
+  const savedPlan = asRecord(values.plan)
+  const savedTrip = asRecord(values.trip)
+  const payloadPlan = asRecord(payload.plan)
+  const payloadTrip = asRecord(payload.trip)
+  const plan = Object.keys(savedPlan).length ? savedPlan : payloadPlan
+  const trip = Object.keys(savedTrip).length
+    ? savedTrip
+    : (Object.keys(payloadTrip).length ? payloadTrip : asRecord(payloadPlan.trip))
+  const days = asArray(plan.days).filter(isRecord)
+  const itemCount = days.reduce((total, day) => total + asArray(day.items).filter(isRecord).length, 0)
+
+  const chips: string[] = []
+  if (Object.keys(savedPlan).length > 0 || Object.keys(savedTrip).length > 0) chips.push('已手动编辑行程')
+  const pushChip = (label: string, raw: unknown): void => {
+    const value = textOf(raw).trim()
+    if (value) chips.push(`${label}：${value}`)
+  }
+  pushChip('目的地', trip.destination)
+  if (days.length > 0) chips.push(itemCount > 0 ? `${days.length} 天 · ${itemCount} 项安排` : `${days.length} 天`)
+  pushChip('预算', trip.budget)
+  pushChip('节奏', trip.pace)
+  pushChip('交通', trip.transport)
+  const interests = asArray(trip.interests).map((item) => textOf(item).trim()).filter(Boolean)
+  if (interests.length > 0) chips.push(`兴趣：${interests.slice(0, 6).join('、')}`)
+
+  const rows: BlockSubmissionRow[] = []
+  const title = textOf(plan.title).trim()
+  if (title) rows.push({ label: '行程标题', value: title })
+  const dateRange = textOf(trip.dateRange).trim()
+  if (dateRange) rows.push({ label: '日期', value: dateRange })
+  const feedback = textOf(values.feedback).trim()
+  if (feedback) rows.push({ label: '修改意见', value: feedback })
+  days.forEach((day, index) => {
+    const parts = [textOf(day.date), textOf(day.city), textOf(day.theme)]
+      .map((part) => part.trim())
+      .filter(Boolean)
+    const count = asArray(day.items).filter(isRecord).length
+    if (parts.length === 0 && count === 0) return
+    rows.push({
+      label: `第 ${index + 1} 天`,
+      value: parts.join(' · ') + (count > 0 ? `${parts.length ? ' · ' : ''}${count} 项安排` : ''),
+    })
+  })
+  return { chips: chips.slice(0, MAX_CHIPS), rows: rows.slice(0, MAX_ROWS) }
+}
+
 function describeChoice(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
   if (!hasOwn(values, 'selected')) return describeGeneric(values, block)
   const payload = asRecord(block?.payload)
@@ -579,6 +643,10 @@ export function describeBlockSubmission(
     rows = describeConfirm(values, safeBlock)
   } else if (blockType === 'feedback') {
     rows = describeFeedback(values, safeBlock)
+  } else if (isItineraryPlanSubmission(values, safeBlock, blockType)) {
+    const itinerary = describeItineraryPlan(values, safeBlock)
+    chips = itinerary.chips
+    rows = itinerary.rows
   } else {
     rows = describeGeneric(values, safeBlock)
   }

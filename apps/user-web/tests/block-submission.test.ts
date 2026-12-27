@@ -372,3 +372,75 @@ test('describeBlockSubmission: malformed payload / block never throws', () => {
   const safe = describeBlockSubmission(payloadOf(cyclic), null)
   assert.ok(safe.rows.length > 0)
 })
+
+/* --------------------------------------------------------- itinerary-plan card */
+
+const ITINERARY_BLOCK = {
+  id: 'roadbook_plan_7x3q',
+  type: 'itinerary-plan',
+  state: 'pending',
+  meta: { title: '行程规划 · 先确认再生成路书', subtitle: '核对每日安排' },
+  payload: {
+    title: '云南大理丽江 5 天 4 晚慢游路书',
+    trip: { destination: '云南·大理·丽江', dateRange: '2027-01-10 至 2027-01-14', days: 5, budget: '舒适', pace: '轻松', transport: '飞机', interests: ['户外', '美食'] },
+    plan: {
+      title: '云南大理丽江 5 天 4 晚慢游路书',
+      days: [
+        { day: 1, date: '2027-01-10', city: '杭州 → 大理', theme: '抵达洱海', items: [{ time: '上午', title: '杭州飞往大理', kind: 'traffic' }, { title: '洱海边酒店入住', kind: 'stay' }] },
+        { day: 2, date: '2027-01-11', city: '大理', theme: '环洱海', items: [{ title: '洱海生态廊道骑行', kind: 'spot' }] },
+      ],
+    },
+  },
+} as unknown as BlockEnvelope
+
+const ITINERARY_EDITED_VALUES = {
+  decision: 'confirm',
+  plan: {
+    title: '云南大理丽江 5 天 4 晚慢游路书（手改版）',
+    days: [
+      { day: 1, date: '2027-01-10', city: '杭州 → 大理', theme: '抵达春城 · 手改主题', items: [{ title: '抵达昆明长水机场（手改标题）', kind: 'show' }, { title: '洱海日落摄影点', kind: 'spot' }] },
+      { day: 2, date: '2027-01-11', city: '大理', theme: '环洱海', items: [{ title: '洱海生态廊道骑行', kind: 'spot' }] },
+    ],
+  },
+  trip: { destination: '云南·大理·丽江（手改）', dateRange: '2027-01-10 至 2027-01-14', days: 2, budget: '品质', pace: '轻松', transport: '包车', interests: ['美食', '户外', '摄影'] },
+}
+
+test('describeBlockSubmission: itinerary-plan hand-edited confirm shows chips + day rows, never raw plan JSON', () => {
+  const summary = describeBlockSubmission(payloadOf(ITINERARY_EDITED_VALUES, 'confirm', '我已确认行程规划'), ITINERARY_BLOCK)
+  assert.equal(summary.heading, '行程规划 · 先确认再生成路书 · 已确认')
+  assert.equal(summary.subtitle, '我已确认行程规划')
+  assert.ok(summary.chips.includes('已手动编辑行程'))
+  assert.ok(summary.chips.includes('目的地：云南·大理·丽江（手改）'))
+  assert.ok(summary.chips.includes('2 天 · 3 项安排'))
+  assert.ok(summary.chips.includes('预算：品质'))
+  assert.ok(summary.chips.includes('交通：包车'))
+  assert.ok(summary.chips.includes('兴趣：美食、户外、摄影'))
+  const rows = summary.rows.map((row) => row.label)
+  assert.deepEqual(rows, ['行程标题', '日期', '第 1 天', '第 2 天'])
+  assert.equal(summary.rows[0].value, '云南大理丽江 5 天 4 晚慢游路书（手改版）')
+  assert.equal(summary.rows[2].value, '2027-01-10 · 杭州 → 大理 · 抵达春城 · 手改主题 · 2 项安排')
+  assert.equal(summary.rows[3].value, '2027-01-11 · 大理 · 环洱海 · 2 项安排'.replace('2 项', '1 项'))
+  const all = summary.rows.map((row) => row.value).join(' | ')
+  assert.ok(!all.includes('{'))
+  assert.ok(!all.includes('"day"'))
+  assert.ok(summary.rows.every((row) => row.value.length <= 300))
+})
+
+test('describeBlockSubmission: itinerary-plan revise shows the feedback row and falls back to the payload plan', () => {
+  const summary = describeBlockSubmission(payloadOf({ feedback: '第 2 天太赶，想轻松一点' }, 'revise', '我提交了修改意见'), ITINERARY_BLOCK)
+  assert.equal(summary.subtitle, '我提交了修改意见')
+  assert.ok(!summary.chips.includes('已手动编辑行程'))
+  assert.ok(summary.chips.includes('目的地：云南·大理·丽江'))
+  assert.ok(summary.chips.includes('2 天 · 3 项安排'))
+  assert.ok(summary.chips.includes('预算：舒适'))
+  const byLabel = Object.fromEntries(summary.rows.map((row) => [row.label, row.value]))
+  assert.equal(byLabel['修改意见'], '第 2 天太赶，想轻松一点')
+  assert.equal(byLabel['第 1 天'], '2027-01-10 · 杭州 → 大理 · 抵达洱海 · 2 项安排')
+})
+
+test('describeBlockSubmission: itinerary-plan with block=null still recognises a hand-edited plan shape', () => {
+  const summary = describeBlockSubmission(payloadOf(ITINERARY_EDITED_VALUES, 'confirm', '已确认'), null)
+  assert.ok(summary.chips.includes('已手动编辑行程'))
+  assert.ok(summary.rows.some((row) => row.label === '第 1 天'))
+  assert.ok(!summary.rows.some((row) => row.label === 'plan' || row.label === 'trip'))
+})
