@@ -9,7 +9,7 @@
  * the shared action bus with the default handlers below; `submit` posts the
  * interaction response and, on success, may continue the conversation.
  */
-import { computed, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { BlockAction, BlockActionContext, BlockEnvelope, BlockSubmit } from '../../blocks/types'
 import { createBlockStore } from '../../blocks/store'
 import { isTerminalState } from '../../blocks/specs'
@@ -21,6 +21,13 @@ import {
 import { blockErrorMessage, fetchMovoBlock, submitMovoBlockAction } from '../../api/movoUiBlocks'
 import { readUiDirective } from '../interaction/movoUi'
 import BlockRenderer from './BlockRenderer.vue'
+import ConfigDrawer from './ConfigDrawer.vue'
+import {
+  activeDrawerIdForScope,
+  publishDrawerCandidate,
+  withdrawDrawerCandidate,
+  type DrawerCandidate,
+} from '../../blocks/drawerRegistry'
 
 const POLL_INTERVAL_MS = 1500
 const MAX_FETCH_FAILURES = 3
@@ -203,8 +210,93 @@ const entries = computed<BlockEntry[]>(() =>
 
 /** Dismissed blocks are hidden locally (dismiss action); everything else renders. */
 const visibleEntries = computed<BlockEntry[]>(() =>
-  entries.value.filter(entry => !blockStore.isLocalHidden(entry.id)),
+  entries.value.filter(entry => {
+    if (blockStore.isLocalHidden(entry.id)) return false
+    // config-drawer blocks never render inline in chat: they live in the
+    // top-right trigger + drawer (see drawerCandidates / activeDrawerBlock).
+    if (entry.block && entry.block.type === 'config-drawer') return false
+    return true
+  }),
 )
+
+// ---------------- config-drawer registry -------------------------------------
+
+/** The scope shared with ConfigDrawer and the registry (sessionId || ''). */
+const drawerScope = (): string => props.sessionId || ''
+
+/** Every config-drawer block this ChatBlocks instance owns and has loaded. */
+const drawerCandidates = computed<DrawerCandidate[]>(() => {
+  const scope = drawerScope()
+  const out: DrawerCandidate[] = []
+  for (const entry of entries.value) {
+    const block = entry.block
+    if (!block || block.type !== 'config-drawer') continue
+    const parsed = typeof block.updatedAt === 'string' ? Date.parse(block.updatedAt) : NaN
+    const seq = Number(block.seq)
+    out.push({
+      blockId: block.id,
+      sessionId: scope,
+      updatedAt: Number.isFinite(parsed) ? parsed : 0,
+      seq: Number.isFinite(seq) ? seq : 0,
+      state: typeof block.state === 'string' ? block.state : '',
+    })
+  }
+  return out
+})
+
+let publishedScope = drawerScope()
+let ownedDrawerIds: string[] = []
+
+// Publish on every blockStore change (state/response/updatedAt), withdraw blocks
+// that disappear or when this instance unmounts.
+watch(
+  drawerCandidates,
+  (next) => {
+    const scope = drawerScope()
+    if (scope !== publishedScope) {
+      for (const id of ownedDrawerIds) withdrawDrawerCandidate(publishedScope, id)
+      ownedDrawerIds = []
+      publishedScope = scope
+    }
+    const nextIds = new Set(next.map((c) => c.blockId))
+    for (const id of ownedDrawerIds) {
+      if (!nextIds.has(id)) withdrawDrawerCandidate(scope, id)
+    }
+    for (const candidate of next) publishDrawerCandidate({ ...candidate, sessionId: scope })
+    ownedDrawerIds = next.map((c) => c.blockId)
+  },
+  { immediate: true },
+)
+
+const drawerAnchorReady = ref(false)
+const activeDrawerId = computed(() => activeDrawerIdForScope(drawerScope()))
+/** Only the instance that owns the active block resolves it to an envelope. */
+const activeDrawerBlock = computed<BlockEnvelope | null>(() => {
+  const id = activeDrawerId.value
+  if (!id) return null
+  if (!drawerCandidates.value.some((c) => c.blockId === id)) return null
+  return blockStore.state.blocks.get(id) || null
+})
+const activeDrawerRt = computed<BlockRuntime | undefined>(() => {
+  const block = activeDrawerBlock.value
+  return block ? runtimes[block.id] : undefined
+})
+
+function onDrawerSubmit(payload: BlockSubmit): void {
+  const block = activeDrawerBlock.value
+  if (block) onBlockSubmit(payload, block)
+}
+
+onMounted(() => {
+  if (typeof document === 'undefined') return
+  if (document.getElementById('movo-block-drawer-anchor')) {
+    drawerAnchorReady.value = true
+    return
+  }
+  void nextTick(() => {
+    drawerAnchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
+  })
+})
 
 // ---------------- action bus: default handlers -------------------------------
 
@@ -390,6 +482,9 @@ onBeforeUnmount(() => {
   disposed = true
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
+  // Leave the registry so another instance (or a later mount) can take over.
+  for (const id of ownedDrawerIds) withdrawDrawerCandidate(publishedScope, id)
+  ownedDrawerIds = []
   for (const unregister of unregisterHandlers) {
     try { unregister() } catch { /* ignore */ }
   }
@@ -445,6 +540,18 @@ onBeforeUnmount(() => {
       </template>
     </div>
   </div>
+
+  <!-- config-drawer: the single active block renders its trigger + drawer via
+       Teleport into ChatWindow's top-right anchor and <body>. -->
+  <Teleport v-if="drawerAnchorReady && activeDrawerBlock" to="#movo-block-drawer-anchor">
+    <ConfigDrawer
+      :key="activeDrawerBlock.id"
+      :block="activeDrawerBlock"
+      :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
+      :submit-error="(activeDrawerRt && activeDrawerRt.submitError) || ''"
+      @submit="onDrawerSubmit"
+    />
+  </Teleport>
 </template>
 
 <style scoped>

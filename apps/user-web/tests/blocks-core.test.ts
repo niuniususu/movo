@@ -51,9 +51,9 @@ function validBlock(overrides: Partial<BlockEnvelope> = {}): BlockEnvelope {
   }
 }
 
-test('specs: 47 types, 6 families, terminal state helper', () => {
-  assert.equal(BLOCK_SPECS.length, 47)
-  assert.equal(new Set(BLOCK_SPECS.map(s => s.type)).size, 47)
+test('specs: 48 types, 6 families, terminal state helper', () => {
+  assert.equal(BLOCK_SPECS.length, 48)
+  assert.equal(new Set(BLOCK_SPECS.map(s => s.type)).size, 48)
   const families = new Set(BLOCK_SPECS.map(s => s.family))
   assert.deepEqual([...families].sort(), ['action', 'artifact', 'content', 'interaction', 'system', 'task'])
   assert.equal(specOf('task')?.name, '任务卡')

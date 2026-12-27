@@ -71,7 +71,7 @@ def ui_block_input_schema() -> dict[str, Any]:
             "type": {
                 "type": "string",
                 "enum": [spec["type"] for spec in block_hub.BLOCK_SPECS],
-                "description": "One of the 47 whitelisted block types (metrics, table, chart, task, confirm, form, choice, action-entry, ...).",
+                "description": "One of the 48 whitelisted block types (metrics, table, chart, task, confirm, form, choice, action-entry, ...).",
             },
             "family": {
                 "type": "string",

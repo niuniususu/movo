@@ -1,0 +1,598 @@
+/**
+ * Helpers for the `[块提交] {...}` machine-shaped user messages emitted by
+ * standard MOVO blocks (ChatBlocks appends the submission context to the
+ * follow-up prompt sent to the Agent).
+ *
+ * The message text is the agent-facing contract and is never rewritten here;
+ * these pure helpers only turn it into a readable "submission receipt" card.
+ * No Vue imports — safe to unit-test directly with Node.
+ */
+import type { BlockEnvelope } from './types'
+
+export const BLOCK_SUBMISSION_MARKER = '[块提交]'
+export const MAX_SUMMARY_VALUE_LENGTH = 300
+const MAX_SUBTITLE_LENGTH = 120
+const MAX_OBJECT_LENGTH = 160
+const MAX_ROWS = 60
+const MAX_CHIPS = 24
+
+export interface BlockSubmissionPayload {
+  prefix: string
+  blockId: string
+  actionKey: string
+  values: Record<string, any>
+  /** True when the JSON after the marker was incomplete / unreadable. */
+  truncated?: boolean
+}
+
+export interface BlockSubmissionRow {
+  label: string
+  value: string
+}
+
+export interface BlockSubmissionSummary {
+  heading: string
+  subtitle: string
+  templateName?: string
+  chips: string[]
+  rows: BlockSubmissionRow[]
+}
+
+/* ------------------------------------------------------------------ basics */
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function asRecord(value: unknown): Record<string, any> {
+  return isRecord(value) ? value : {}
+}
+
+function asArray(value: unknown): any[] {
+  return Array.isArray(value) ? value : []
+}
+
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return ''
+}
+
+function hasOwn(record: Record<string, any>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key)
+}
+
+/** Code-point-safe truncation; the result never exceeds `max` characters. */
+function clipText(text: string, max: number): string {
+  const chars = Array.from(text)
+  if (chars.length <= max) return text
+  if (max <= 1) return chars.slice(0, Math.max(0, max)).join('')
+  return chars.slice(0, max - 1).join('') + '…'
+}
+
+function normalizeKey(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
+/* ------------------------------------------------------------------ parsing */
+
+/**
+ * Remove any machine-marker residue from ordinary text (defensive: callers may
+ * pass a prefix that still contains a marker or a raw payload fragment).
+ */
+function cleanPrefixText(raw: unknown): string {
+  let text = typeof raw === 'string' ? raw : ''
+  const markerIndex = text.indexOf(BLOCK_SUBMISSION_MARKER)
+  if (markerIndex >= 0) text = text.slice(0, markerIndex)
+  text = text.replace(/\[\s*块提交\s*\]?[\s\S]*$/, '')
+  text = text.replace(/\{\s*"blockId"\s*:[\s\S]*$/, '')
+  return text.trim()
+}
+
+/** Find the end (exclusive) of the balanced JSON object starting at `start`, or -1. */
+function findJsonObjectEnd(text: string, start: number): number {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return i + 1
+    }
+  }
+  return -1
+}
+
+function parseSubmissionJson(text: string, braceIndex: number): Record<string, any> | null {
+  const rest = text.slice(braceIndex).trim()
+  try {
+    const parsed = JSON.parse(rest)
+    if (isRecord(parsed)) return parsed
+  } catch { /* fall through: maybe trailing prose after a complete object */ }
+  const end = findJsonObjectEnd(text, braceIndex)
+  if (end > braceIndex) {
+    const candidate = text.slice(braceIndex, end)
+    if (candidate.length < rest.length) {
+      try {
+        const parsed = JSON.parse(candidate)
+        if (isRecord(parsed)) return parsed
+      } catch { /* ignore */ }
+    }
+  }
+  return null
+}
+
+/**
+ * Parse a user message that carries a `[块提交]` machine context.
+ * Returns null when the marker is absent (ordinary text).
+ *
+ * When the JSON is truncated/invalid a best-effort object is returned with
+ * `truncated: true` and `values: {}` so the UI can still show a readable
+ * summary instead of dropping back to a raw blue bubble.
+ */
+export function parseBlockSubmission(content: string): BlockSubmissionPayload | null {
+  const text = typeof content === 'string' ? content : String(content ?? '')
+  const markerIndex = text.indexOf(BLOCK_SUBMISSION_MARKER)
+  if (markerIndex < 0) return null
+  const prefix = cleanPrefixText(text.slice(0, markerIndex))
+  const afterMarkerIndex = markerIndex + BLOCK_SUBMISSION_MARKER.length
+  const afterMarker = text.slice(afterMarkerIndex)
+  const braceOffset = afterMarker.indexOf('{')
+  const braceIndex = braceOffset >= 0 ? afterMarkerIndex + braceOffset : -1
+
+  const parsed = braceIndex >= 0 ? parseSubmissionJson(text, braceIndex) : null
+  if (parsed && typeof parsed.blockId === 'string' && typeof parsed.actionKey === 'string') {
+    return {
+      prefix,
+      blockId: parsed.blockId.trim(),
+      actionKey: parsed.actionKey.trim(),
+      values: isRecord(parsed.values) ? parsed.values : {},
+    }
+  }
+
+  // Tolerant path: the payload was cut off or is malformed. Pull the ids we
+  // can still trust (a quoted, complete value) and never expose the raw JSON.
+  const raw = braceIndex >= 0 ? text.slice(braceIndex) : afterMarker
+  const blockMatch = /"blockId"\s*:\s*"([A-Za-z0-9_-]{3,64})"/.exec(raw)
+  const actionMatch = /"actionKey"\s*:\s*"([^"\\\r\n]{1,80})"/.exec(raw)
+  return {
+    prefix,
+    blockId: blockMatch ? blockMatch[1] : '',
+    actionKey: actionMatch ? actionMatch[1] : '',
+    values: {},
+    truncated: true,
+  }
+}
+
+/* --------------------------------------------------------------- formatting */
+
+function formatValueInner(raw: unknown, seen: WeakSet<object>, depth: number): string {
+  if (raw === null || raw === undefined) return '—'
+  if (typeof raw === 'string') {
+    const lines = raw
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+    return lines.join(' / ').trim() || '—'
+  }
+  if (typeof raw === 'number') return Number.isFinite(raw) ? String(raw) : '—'
+  if (typeof raw === 'boolean') return raw ? '是' : '否'
+  if (typeof raw === 'bigint') return String(raw)
+  if (typeof raw === 'function' || typeof raw === 'symbol') return '—'
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return '—'
+    if (seen.has(raw)) return '…'
+    seen.add(raw)
+    const parts = raw.map((item) => formatValueInner(item, seen, depth + 1))
+    seen.delete(raw)
+    return parts.join('、') || '—'
+  }
+  if (typeof raw === 'object') {
+    if (seen.has(raw as object) || depth > 6) return '…'
+    seen.add(raw as object)
+    let text = ''
+    try {
+      text = JSON.stringify(raw, (_key, value) => (typeof value === 'bigint' ? String(value) : value)) || ''
+    } catch {
+      text = ''
+    }
+    seen.delete(raw as object)
+    if (!text) return '—'
+    return clipText(text, MAX_OBJECT_LENGTH)
+  }
+  return '—'
+}
+
+/** Human-readable value text (≤ 300 chars, newlines folded to " / "). */
+export function formatBlockSubmissionValue(raw: unknown): string {
+  return clipText(formatValueInner(raw, new WeakSet<object>(), 0), MAX_SUMMARY_VALUE_LENGTH)
+}
+
+function formatValueForKey(raw: unknown, key?: string): string {
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase()
+    if (key === 'decision') {
+      if (lower === 'confirm' || lower === 'confirmed' || lower === 'approve' || lower === 'approved') return '确认'
+      if (lower === 'cancel' || lower === 'cancelled') return '取消'
+      if (lower === 'authorize') return '授权'
+      if (lower === 'deny' || lower === 'denied' || lower === 'reject' || lower === 'rejected') return '拒绝'
+    }
+    if (key === 'rating') {
+      if (lower === 'up' || lower === 'like' || lower === 'thumbs_up' || lower === 'positive') return '已点赞'
+      if (lower === 'down' || lower === 'dislike' || lower === 'thumbs_down' || lower === 'negative') return '已点踩'
+    }
+  }
+  return formatBlockSubmissionValue(raw)
+}
+
+function hasContent(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return false
+  if (typeof raw === 'string') return raw.trim().length > 0
+  if (Array.isArray(raw)) return raw.length > 0
+  return true
+}
+
+interface NormalizedOption {
+  value: any
+  label: string
+}
+
+function normalizeOptions(raw: unknown): NormalizedOption[] {
+  return asArray(raw)
+    .map((opt) => {
+      if (isRecord(opt)) {
+        const value = opt.value !== undefined && opt.value !== null
+          ? opt.value
+          : (opt.label !== undefined ? opt.label : '')
+        const label = textOf(opt.label).trim() || textOf(opt.value).trim() || textOf(opt.name).trim()
+        return { value, label }
+      }
+      const label = textOf(opt).trim() || String(opt ?? '').trim()
+      return { value: opt, label }
+    })
+    .filter((opt) => opt.label !== '')
+}
+
+function optionLabelFor(raw: unknown, options: NormalizedOption[]): string {
+  if (raw === null || raw === undefined) return '—'
+  const hit = options.find((opt) => String(opt.value) === String(raw))
+  if (hit) return hit.label
+  return formatBlockSubmissionValue(raw)
+}
+
+function formatChoiceSelection(raw: unknown, options: NormalizedOption[]): string {
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return '—'
+    return clipText(raw.map((item) => optionLabelFor(item, options)).join('、'), MAX_SUMMARY_VALUE_LENGTH)
+  }
+  return clipText(optionLabelFor(raw, options), MAX_SUMMARY_VALUE_LENGTH)
+}
+
+/* ------------------------------------------------------------------ heading */
+
+function resolveVerb(payload: BlockSubmissionPayload, block: BlockEnvelope | null): string {
+  const action = normalizeKey(payload.actionKey)
+  const type = normalizeKey(block?.type)
+  const values = asRecord(payload.values)
+  const decision = normalizeKey(values.decision)
+  const rating = normalizeKey(values.rating)
+
+  if (action === 'cancel' || action === 'dismiss' || action === 'close' || decision === 'cancel' || decision === 'cancelled') {
+    return '已取消'
+  }
+  if (action === 'deny' || action === 'reject' || decision === 'deny' || decision === 'denied' || decision === 'reject' || decision === 'rejected') {
+    return '已拒绝'
+  }
+  if (type === 'feedback' || action === 'feedback' || action === 'rate' || action === 'rating') {
+    if (rating === 'up' || rating === 'like' || rating === 'thumbs_up' || rating === 'positive') return '已点赞'
+    if (rating === 'down' || rating === 'dislike' || rating === 'thumbs_down' || rating === 'negative') return '已点踩'
+  }
+  if (action === 'authorize' || decision === 'authorize') return '已授权'
+  if (
+    action === 'confirm' || action === 'approve' ||
+    decision === 'confirm' || decision === 'confirmed' || decision === 'approve' || decision === 'approved'
+  ) {
+    return '已确认'
+  }
+  return '已提交'
+}
+
+function fallbackHeading(verb: string): string {
+  if (verb === '已提交') return '已提交配置'
+  if (verb === '已确认') return '已确认提交'
+  if (verb === '已取消') return '已取消提交'
+  if (verb === '已拒绝') return '已拒绝提交'
+  return verb
+}
+
+/* -------------------------------------------------------------- block kinds */
+
+interface FieldDef {
+  name: string
+  label: string
+  type: string
+  options: NormalizedOption[]
+}
+
+function normalizeFieldDefs(raw: unknown, prefix: string): FieldDef[] {
+  return asArray(raw)
+    .filter(isRecord)
+    .map((field, index) => {
+      const name = textOf(field.name).trim() || `${prefix}_${index + 1}`
+      return {
+        name,
+        label: textOf(field.label).trim() || name,
+        type: textOf(field.type).trim() || 'text',
+        options: normalizeOptions(field.options),
+      }
+    })
+}
+
+function toChecked(raw: unknown): boolean {
+  if (typeof raw === 'boolean') return raw
+  if (typeof raw === 'number') return raw !== 0
+  if (typeof raw === 'string') {
+    const lower = raw.trim().toLowerCase()
+    return lower !== '' && lower !== 'false' && lower !== '0' && lower !== 'off' && lower !== 'no'
+  }
+  if (Array.isArray(raw)) return raw.length > 0
+  return Boolean(raw)
+}
+
+function formatFieldValue(raw: unknown, def: FieldDef | null): string {
+  if (raw === null || raw === undefined) return '—'
+  if (def && def.type === 'checkbox' && typeof raw === 'boolean') return raw ? '是' : '否'
+  if (def && def.options.length > 0 && def.type !== 'file') {
+    if (Array.isArray(raw)) {
+      if (raw.length === 0) return '—'
+      return clipText(raw.map((item) => optionLabelFor(item, def.options)).join('、'), MAX_SUMMARY_VALUE_LENGTH)
+    }
+    if (typeof raw !== 'object') return clipText(optionLabelFor(raw, def.options), MAX_SUMMARY_VALUE_LENGTH)
+  }
+  return formatBlockSubmissionValue(raw)
+}
+
+function mapFieldRows(submitted: Record<string, any>, defs: FieldDef[]): BlockSubmissionRow[] {
+  const rows: BlockSubmissionRow[] = []
+  const seen = new Set<string>()
+  for (const def of defs) {
+    if (!hasOwn(submitted, def.name)) continue
+    seen.add(def.name)
+    rows.push({ label: def.label, value: formatFieldValue(submitted[def.name], def) })
+  }
+  for (const [key, raw] of Object.entries(submitted)) {
+    if (seen.has(key)) continue
+    rows.push({ label: key, value: formatBlockSubmissionValue(raw) })
+  }
+  return rows
+}
+
+function describeGeneric(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  const rows: BlockSubmissionRow[] = []
+  const payload = asRecord(block?.payload)
+  for (const [key, raw] of Object.entries(values)) {
+    if ((key === 'options' || key === 'fields' || key === 'values' || key === 'answers') && isRecord(raw)) {
+      for (const [innerKey, innerRaw] of Object.entries(raw)) {
+        rows.push({ label: innerKey, value: formatValueForKey(innerRaw, innerKey) })
+      }
+      continue
+    }
+    if (key === 'selected') {
+      const options = normalizeOptions(payload.options)
+      if (options.length > 0) {
+        rows.push({ label: key, value: formatChoiceSelection(raw, options) })
+      } else {
+        rows.push({ label: key, value: formatBlockSubmissionValue(raw) })
+      }
+      continue
+    }
+    rows.push({ label: key, value: formatValueForKey(raw, key) })
+  }
+  return rows
+}
+
+function describeForm(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  const submitted = isRecord(values.values) ? values.values : null
+  if (!submitted) return describeGeneric(values, block)
+  const payload = asRecord(block?.payload)
+  const defs = normalizeFieldDefs(payload.fields, 'field')
+  return mapFieldRows(submitted, defs)
+}
+
+function describeChoice(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  if (!hasOwn(values, 'selected')) return describeGeneric(values, block)
+  const payload = asRecord(block?.payload)
+  const options = normalizeOptions(payload.options)
+  const rows: BlockSubmissionRow[] = [
+    { label: '已选择', value: formatChoiceSelection(values.selected, options) },
+  ]
+  for (const [key, raw] of Object.entries(values)) {
+    if (key === 'selected') continue
+    rows.push({ label: key, value: formatValueForKey(raw, key) })
+  }
+  return rows
+}
+
+function describeConfirm(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  if (!hasOwn(values, 'decision') && !hasOwn(values, 'reason')) return describeGeneric(values, block)
+  const rows: BlockSubmissionRow[] = []
+  for (const [key, raw] of Object.entries(values)) {
+    if (key === 'decision') continue
+    if (key === 'reason') {
+      if (hasContent(raw)) rows.push({ label: '原因', value: formatBlockSubmissionValue(raw) })
+      continue
+    }
+    rows.push({ label: key, value: formatValueForKey(raw, key) })
+  }
+  return rows
+}
+
+function describeFeedback(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  if (!hasOwn(values, 'rating')) return describeGeneric(values, block)
+  const rows: BlockSubmissionRow[] = []
+  for (const [key, raw] of Object.entries(values)) {
+    if (key === 'rating') continue
+    if (key === 'reason') {
+      if (hasContent(raw)) rows.push({ label: '原因', value: formatBlockSubmissionValue(raw) })
+      continue
+    }
+    rows.push({ label: key, value: formatValueForKey(raw, key) })
+  }
+  return rows
+}
+
+function looksLikeDrawerValues(values: Record<string, any>): boolean {
+  if (hasOwn(values, 'templateId') && (typeof values.templateId === 'string' || typeof values.templateId === 'number')) return true
+  if (hasOwn(values, 'options') && isRecord(values.options)) return true
+  if (hasOwn(values, 'fields') && isRecord(values.fields)) return true
+  return false
+}
+
+function describeDrawer(
+  values: Record<string, any>,
+  block: BlockEnvelope | null,
+): { templateName?: string; chips: string[]; rows: BlockSubmissionRow[] } {
+  const payload = asRecord(block?.payload)
+  const steps = asArray(payload.steps).filter(isRecord)
+  const templateStep = steps.find((step) => textOf(step.kind).trim() === 'template-gallery') || {}
+  const formStep = steps.find((step) => textOf(step.kind).trim() === 'form') || {}
+
+  const templateItems = asArray(templateStep.items).length > 0 ? asArray(templateStep.items) : asArray(payload.items)
+  const optionFieldsRaw = asArray(templateStep.optionFields).length > 0
+    ? asArray(templateStep.optionFields)
+    : asArray(payload.optionFields)
+  const fieldDefsRaw = asArray(formStep.fields).length > 0 ? asArray(formStep.fields) : asArray(payload.fields)
+
+  const optionDefs = normalizeFieldDefs(optionFieldsRaw, 'option')
+  const fieldDefs = normalizeFieldDefs(fieldDefsRaw, 'field')
+
+  const templateId = textOf(values.templateId).trim()
+  let templateName: string | undefined
+  if (templateId) {
+    const hit = templateItems.filter(isRecord).find((item) => textOf(item.id).trim() === templateId)
+    if (hit) {
+      const name = textOf(hit.name).trim() || textOf(hit.title).trim()
+      if (name) templateName = name
+    }
+  }
+
+  const chips: string[] = []
+  if (templateId) chips.push(`模板：${templateName || templateId}`)
+
+  const options = asRecord(values.options)
+  const seenOptions = new Set<string>()
+  for (const def of optionDefs) {
+    if (!hasOwn(options, def.name)) continue
+    seenOptions.add(def.name)
+    const raw = options[def.name]
+    if (typeof raw === 'boolean') {
+      chips.push(`${def.label}：${raw ? '是' : '否'}`)
+      continue
+    }
+    if (Array.isArray(raw)) {
+      if (raw.length === 0) continue
+      chips.push(clipText(raw.map((item) => optionLabelFor(item, def.options)).join('、'), MAX_SUMMARY_VALUE_LENGTH))
+      continue
+    }
+    const text = formatFieldValue(raw, def)
+    if (!text || text === '—') continue
+    // With field metadata, the option's own label is already self-describing
+    // ("竖版 3:4", "高清 2K", "2 张"); without it, keep the raw key: value.
+    chips.push(def.options.length > 0 ? text : `${def.label}：${text}`)
+  }
+  for (const [key, raw] of Object.entries(options)) {
+    if (seenOptions.has(key)) continue
+    const text = formatBlockSubmissionValue(raw)
+    if (!text || text === '—') continue
+    chips.push(`${key}：${text}`)
+  }
+
+  const fields = asRecord(values.fields)
+  const rows = mapFieldRows(fields, fieldDefs)
+
+  return {
+    ...(templateName !== undefined ? { templateName } : {}),
+    chips: chips.slice(0, MAX_CHIPS),
+    rows,
+  }
+}
+
+/* ---------------------------------------------------------------- main entry */
+
+/**
+ * Build the display summary for a `[块提交]` payload.
+ * All labels / template names come from the block envelope when available;
+ * with no envelope (404 / deleted / no permission) readable key → value rows
+ * are still produced from the payload itself. Never throws, never emits raw
+ * payload JSON as a single blob.
+ */
+export function describeBlockSubmission(
+  payload: BlockSubmissionPayload | null | undefined,
+  block: BlockEnvelope | null | undefined,
+): BlockSubmissionSummary {
+  const safePayload: BlockSubmissionPayload = isRecord(payload)
+    ? {
+        prefix: typeof payload.prefix === 'string' ? payload.prefix : '',
+        blockId: typeof payload.blockId === 'string' ? payload.blockId : '',
+        actionKey: typeof payload.actionKey === 'string' ? payload.actionKey : '',
+        values: asRecord(payload.values),
+        ...(payload.truncated ? { truncated: true } : {}),
+      }
+    : { prefix: '', blockId: '', actionKey: '', values: {} }
+  const safeBlock: BlockEnvelope | null = isRecord(block) ? block : null
+  const values = safePayload.values
+  const blockType = normalizeKey(safeBlock?.type)
+
+  const verb = resolveVerb(safePayload, safeBlock)
+  const title = textOf(safeBlock?.meta?.title).trim()
+  const heading = title ? `${title} · ${verb}` : fallbackHeading(verb)
+
+  const prefix = clipText(cleanPrefixText(safePayload.prefix).replace(/\s+/g, ' ').trim(), MAX_SUBTITLE_LENGTH)
+  const metaSubtitle = clipText(cleanPrefixText(textOf(safeBlock?.meta?.subtitle)).replace(/\s+/g, ' ').trim(), MAX_SUBTITLE_LENGTH)
+  const subtitle = prefix || metaSubtitle
+
+  let templateName: string | undefined
+  let chips: string[] = []
+  let rows: BlockSubmissionRow[] = []
+
+  const drawerValues = looksLikeDrawerValues(values)
+  if (safeBlock && drawerValues) {
+    const drawer = describeDrawer(values, safeBlock)
+    templateName = drawer.templateName
+    chips = drawer.chips
+    rows = drawer.rows
+  } else if (blockType === 'form') {
+    rows = describeForm(values, safeBlock)
+  } else if (blockType === 'choice') {
+    rows = describeChoice(values, safeBlock)
+  } else if (blockType === 'confirm') {
+    rows = describeConfirm(values, safeBlock)
+  } else if (blockType === 'feedback') {
+    rows = describeFeedback(values, safeBlock)
+  } else {
+    rows = describeGeneric(values, safeBlock)
+  }
+
+  rows = rows.slice(0, MAX_ROWS).map((row) => ({
+    label: clipText(String(row.label || '—'), 80),
+    value: clipText(String(row.value || '—'), MAX_SUMMARY_VALUE_LENGTH),
+  }))
+
+  return {
+    heading,
+    subtitle,
+    ...(templateName !== undefined ? { templateName } : {}),
+    chips,
+    rows,
+  }
+}

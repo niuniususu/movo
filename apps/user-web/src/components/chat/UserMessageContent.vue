@@ -8,6 +8,8 @@ import { computed } from 'vue'
 import CollapsibleUserText from './CollapsibleUserText.vue'
 import InteractionSubmission from '../interaction/InteractionSubmission.vue'
 import { parseInteractionSubmission } from '../interaction/interactionSubmission'
+import BlockSubmissionMessage from '../blocks/BlockSubmissionMessage.vue'
+import { parseBlockSubmission } from '../../blocks/blockSubmission'
 import ComponentActionMessage from './structured/ComponentActionMessage.vue'
 import ArtifactCommentsMessage from './structured/ArtifactCommentsMessage.vue'
 import A2uiActionMessage from './structured/A2uiActionMessage.vue'
@@ -53,13 +55,20 @@ const emit = defineEmits<{
 // that the agent must receive verbatim; render it as a readable card instead
 // of a blue chat bubble full of raw JSON.
 const submission = computed(() => (props.message.question_answer ? null : parseInteractionSubmission(props.message.content)))
+// Standard-block submissions (`[块提交] {json}` appended to the follow-up prompt)
+// are also a machine contract the agent must receive verbatim. Render them as a
+// readable receipt card; the original text stays in `message.content`.
+const blockSubmission = computed(() => {
+  if (props.message.question_answer || submission.value) return null
+  return parseBlockSubmission(props.message.content)
+})
 // Display-only cards for the other machine-shaped user messages. The text
 // itself is untouched, so the agent still receives / history still stores the
 // original `[组件操作] {json}` / `[路书批注] {json}` / `[A2UI action] …` contract.
-// Precedence: question_answer > [交互页提交] > [组件操作] > [路书批注] > [A2UI action] > plain text.
+// Precedence: question_answer > [交互页提交] > [块提交] > [组件操作] > [路书批注] > [A2UI action] > plain text.
 // Malformed payloads return null here and keep the original blue bubble.
 const structured = computed(() => {
-  if (props.message.question_answer || submission.value) return null
+  if (props.message.question_answer || submission.value || blockSubmission.value) return null
   return parseStructuredMessage(props.message.content)
 })
 const componentAction = computed(() => (structured.value?.kind === 'component-action' ? structured.value.payload : null))
@@ -89,6 +98,11 @@ function normalizeUserContent(content: string): string {
   />
   <div v-else-if="authorLabel" class="mb-1 px-1 text-xs font-medium text-slate-500">{{ authorLabel }}</div>
   <InteractionSubmission v-if="submission" :payload="submission" />
+  <BlockSubmissionMessage
+    v-else-if="blockSubmission"
+    :content="message.content"
+    :auth-token="authToken"
+  />
   <ComponentActionMessage
     v-else-if="componentAction"
     :payload="componentAction"

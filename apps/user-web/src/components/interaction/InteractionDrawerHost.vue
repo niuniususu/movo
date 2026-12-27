@@ -791,6 +791,8 @@ onUnmounted(() => {
       </svg>
       <span>对话历史</span>
     </button>
+    <!-- Standard block drawer trigger anchor (Teleported by ChatBlocks/ConfigDrawer): stays at the top-right alongside the conversation tools. -->
+    <div id="movo-block-drawer-anchor" class="movo-block-drawer-anchor" data-block-drawer-anchor></div>
   </div>
   <InteractionDrawer
     v-model:show="show"

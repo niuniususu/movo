@@ -9,7 +9,7 @@ payload inside a directive: the directive only carries `{type:'block', blockId}`
 and the full envelope is fetched via `GET /api/movo-ui/blocks/{id}`.
 
 The type whitelist below mirrors `apps/user-web/src/blocks/specs.ts` exactly
-(47 types: the contract doc says 48, which is a doc typo; specs.ts is canonical).
+(48 types / 6 families; specs.ts is canonical).
 """
 from __future__ import annotations
 
@@ -84,6 +84,7 @@ _INTERACTION_STATES = ("pending", "submitted", "expired", "cancelled", "failed")
 _TASK_STATES = ("queued", "running", "done", "partial", "failed", "cancelled")
 _ARTIFACT_STATES = ("draft", "saved", "running", "error")
 _ACTION_STATES = ("pending", "running", "done", "submitted", "cancelled")
+_DRAWER_STATES = ("pending", "running", "submitted", "done", "failed", "expired", "cancelled")
 
 
 def _spec(block_type: str, family: str, name: str, summary: str, states: tuple[str, ...]) -> dict[str, Any]:
@@ -114,6 +115,7 @@ BLOCK_SPECS: tuple[dict[str, Any], ...] = (
     _spec("slots", "interaction", "槽位补齐卡", "补齐缺失参数（日期/人数/预算等）", _INTERACTION_STATES),
     _spec("auth", "interaction", "授权请求卡", "展示授权范围与可撤销说明", _INTERACTION_STATES),
     _spec("feedback", "interaction", "反馈卡", "赞踩与原因", ("pending", "submitted", "failed")),
+    _spec("config-drawer", "interaction", "配置抽屉", "右上角可随时打开的抽屉：分步模板选择/预览图/参数与动态配置表单，确认后通知 Agent", _DRAWER_STATES),
     # ---- C. task & progress (7) -------------------------------------------
     _spec("task", "task", "任务卡", "总进度、阶段与说明", _TASK_STATES),
     _spec("subtasks", "task", "子任务清单卡", "分组子任务与逐项状态", _TASK_STATES),
@@ -160,7 +162,7 @@ DEFAULT_STATES: dict[str, str] = {
     "image": "done", "file": "done", "timeline": "done", "tabs": "done", "collapse": "done",
     # interaction
     "confirm": "pending", "choice": "pending", "clarify": "pending", "form": "pending",
-    "slots": "pending", "auth": "pending", "feedback": "pending",
+    "slots": "pending", "auth": "pending", "feedback": "pending", "config-drawer": "pending",
     # task
     "task": "running", "subtasks": "running", "stages": "running", "live-preview": "running",
     "partial-failure": "partial", "deliverables": "running", "receipt": "done",

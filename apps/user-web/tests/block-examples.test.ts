@@ -18,7 +18,7 @@ function check(cond: unknown, message: string): void {
 }
 
 const types = BLOCK_SPECS.map((s) => s.type)
-check(types.length === 47, 'BLOCK_SPECS should have 47 types, got ' + types.length)
+check(types.length === 48, 'BLOCK_SPECS should have 48 types, got ' + types.length)
 check(new Set(types).size === types.length, 'types are unique')
 check(Object.keys(BLOCK_EXAMPLES).length === types.length, 'BLOCK_EXAMPLES covers every spec')
 for (const t of types) check(BLOCK_EXAMPLES[t] && BLOCK_EXAMPLES[t].type === t, 'BLOCK_EXAMPLES has ' + t)
@@ -163,6 +163,34 @@ for (const type of types) {
   check(b.v === 1 && b.id.startsWith('blk_demo_') && b.version === 3 && b.seq === 6 && typeof b.updatedAt === 'string', `${type} envelope constants`)
   check(!('response' in b), `${type} default example has no response`)
 }
+
+// ---- config-drawer (48th standard block: interaction family, two-step drawer) ----
+const drawerSpec = specOf('config-drawer')
+check(!!drawerSpec && drawerSpec.family === 'interaction', 'config-drawer is an interaction-family spec')
+check(!!drawerSpec && JSON.stringify(drawerSpec.states) === JSON.stringify(['pending', 'running', 'submitted', 'done', 'failed', 'expired', 'cancelled']), 'config-drawer states match protocol')
+const drawerBase = BLOCK_EXAMPLES['config-drawer']
+check(drawerBase.state === 'pending' && drawerBase.family === 'interaction', 'config-drawer default example is pending interaction')
+check(drawerBase.payload.entryLabel === '海报配置', 'config-drawer entryLabel')
+check(Array.isArray(drawerBase.payload.steps) && drawerBase.payload.steps.length === 2, 'config-drawer has two steps')
+check(drawerBase.payload.steps[0].kind === 'template-gallery' && drawerBase.payload.steps[0].items.length >= 2, 'config-drawer template-gallery has items')
+check(drawerBase.payload.steps[0].items.every((it: any) => typeof it.previewUrl === 'string' && it.previewUrl.startsWith('/poster-templates/')), 'config-drawer previews are same-origin /poster-templates paths')
+check(drawerBase.payload.steps[0].items.some((it: any) => it.recommended === true), 'config-drawer has a recommended template')
+check(drawerBase.payload.steps[0].optionFields.map((o: any) => o.name).join(',') === 'ratio,resolution,count', 'config-drawer optionFields ratio/resolution/count')
+check(drawerBase.payload.steps[1].kind === 'form' && drawerBase.payload.steps[1].fields.some((f: any) => f.required === true), 'config-drawer form step has required fields')
+check(typeof drawerBase.payload.followUpPrompt === 'string' && drawerBase.payload.followUpPrompt.length > 0, 'config-drawer followUpPrompt')
+check(!('response' in drawerBase), 'config-drawer pending has no response')
+const drawerSub = buildBlockExample('config-drawer', 'submitted')
+check(drawerSub.state === 'submitted' && drawerSub.response!.actionKey === 'submit', 'config-drawer submitted response actionKey submit')
+check(drawerSub.response!.values!.templateId === 'tpl-aurora', 'config-drawer submitted templateId')
+check(drawerSub.response!.values!.options.ratio === '3:4' && drawerSub.response!.values!.options.resolution === '1k' && drawerSub.response!.values!.options.count === '1', 'config-drawer submitted options')
+check(drawerSub.response!.values!.fields.title === '云南大理丽江 5 天 4 晚慢游之旅', 'config-drawer submitted fields')
+for (const st of ['running', 'done', 'failed']) {
+  const b = buildBlockExample('config-drawer', st)
+  check(b.state === st && !!b.response, `config-drawer/${st} keeps the submitted response`)
+}
+check(buildBlockExample('config-drawer', 'done').meta.subtitle === '海报已生成', 'config-drawer done subtitle')
+check(buildBlockExample('config-drawer', 'running').meta.subtitle.includes('正在生成'), 'config-drawer running subtitle')
+check(!('response' in buildBlockExample('config-drawer', 'expired')) && !('response' in buildBlockExample('config-drawer', 'cancelled')), 'config-drawer expired/cancelled have no response')
 
 console.log(`checked ${checks} assertions across ${types.length} types and ${stateCases} type×state examples`)
 if (failures > 0) {

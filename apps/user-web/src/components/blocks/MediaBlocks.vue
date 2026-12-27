@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, reactive, ref, useId, watch } from 'vue'
 import type { BlockAction, BlockEnvelope, BlockSubmit } from '../../blocks/types'
 import BlockShell from './BlockShell.vue'
 import {
@@ -26,12 +26,13 @@ const blockType = computed(() => asText(props.block && props.block.type))
 // ---------------- image ----------------
 const rawSrc = computed(() => asText(payload.value.src).trim())
 /** 仅允许 http/https 绝对地址或 MOVO 自己的同源文件路径；javascript: / data: / 其它相对路径一律不渲染 img。 */
-const safeSrc = computed(() => {
-  const value = rawSrc.value
-  if (isHttpUrl(value)) return value
-  if (value.startsWith('/askai-api/api/files/') || value.startsWith('/api/files/')) return value
+function safeImageSrc(value: unknown): string {
+  const src = asText(value).trim()
+  if (isHttpUrl(src)) return src
+  if (src.startsWith('/askai-api/api/files/') || src.startsWith('/api/files/')) return src
   return ''
-})
+}
+const safeSrc = computed(() => safeImageSrc(rawSrc.value))
 const imageFailed = ref(false)
 watch(safeSrc, () => {
   imageFailed.value = false
@@ -55,6 +56,49 @@ const imageGenElapsed = computed(() => {
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0
 })
 const imageErrorText = computed(() => asText(payload.value.error).trim())
+
+// Multi-image support: payload.images = [{ src, alt?, caption? }] (also tolerates plain URL strings).
+// When there is more than one image — or a single listed image different from payload.src —
+// the finished state renders a 2-column gallery instead of the single image.
+interface GalleryImage { src: string; alt: string; caption: string }
+const rawImages = computed<any[]>(() => asArray(payload.value.images))
+const galleryImages = computed<GalleryImage[]>(() => {
+  const out: GalleryImage[] = []
+  for (const raw of rawImages.value) {
+    if (typeof raw === 'string') {
+      const src = safeImageSrc(raw)
+      if (src) out.push({ src, alt: imageAlt.value, caption: '' })
+      continue
+    }
+    const rec = asRecord(raw)
+    const src = safeImageSrc(rec.src !== undefined ? rec.src : rec.url !== undefined ? rec.url : rec.href)
+    if (!src) continue
+    out.push({
+      src,
+      alt: asText(rec.alt).trim() || imageAlt.value,
+      caption: asText(rec.caption).trim(),
+    })
+  }
+  return out
+})
+const hasImageList = computed(() => {
+  const list = rawImages.value
+  if (list.length === 0) return false
+  if (list.length > 1) return true
+  const first = list[0]
+  const firstSrc = typeof first === 'string' ? first : asText(asRecord(first).src)
+  return firstSrc.trim() !== rawSrc.value
+})
+const galleryFailed = reactive<Record<number, boolean>>({})
+function markGalleryFailed(index: number): void {
+  galleryFailed[index] = true
+}
+watch(galleryImages, () => {
+  for (const key of Object.keys(galleryFailed)) delete galleryFailed[Number(key)]
+})
+const showOverallCaption = computed(() =>
+  !!imageCaption.value && (!hasImageList.value || !galleryImages.value.some((item) => item.caption)),
+)
 
 // ---------------- file ----------------
 const fileName = computed(() => asText(payload.value.name).trim() || '未命名文件')
@@ -220,6 +264,52 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
         <span>图片生成失败</span>
         <span v-if="imageErrorText" class="blk-image__error-text">{{ imageErrorText }}</span>
       </div>
+      <template v-else-if="hasImageList">
+        <div
+          v-if="galleryImages.length"
+          class="blk-image__gallery"
+          data-image-gallery
+          :data-image-count="galleryImages.length"
+        >
+          <figure
+            v-for="(item, index) in galleryImages"
+            :key="item.src + '#' + index"
+            class="blk-image__gallery-item"
+            data-image-gallery-item
+          >
+            <a
+              v-if="!galleryFailed[index]"
+              class="blk-image__gallery-link"
+              :href="item.src"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="查看原图"
+              :aria-label="'查看原图：' + item.alt"
+            >
+              <img
+                class="blk-image__gallery-img"
+                :src="item.src"
+                :alt="item.alt"
+                loading="lazy"
+                decoding="async"
+                @error="markGalleryFailed(index)"
+              />
+            </a>
+            <div v-else class="blk-image__gallery-placeholder" role="img" aria-label="图片加载失败">
+              <span>图片加载失败</span>
+            </div>
+            <figcaption v-if="item.caption" class="blk-image__gallery-caption">{{ item.caption }}</figcaption>
+          </figure>
+        </div>
+        <div v-else class="blk-image__placeholder" role="img" aria-label="图片不可用">
+          <svg class="blk-image__icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="8.5" cy="9.5" r="1.5" fill="currentColor" />
+            <path d="M4 17l5-4.5 3.2 2.8L16 11l4 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>图片不可用</span>
+        </div>
+      </template>
       <a
         v-else-if="safeSrc && !imageFailed"
         class="blk-image__link"
@@ -251,7 +341,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
         </svg>
         <span>{{ imageFailed ? '图片加载失败' : '图片不可用' }}</span>
       </div>
-      <p v-if="imageCaption" class="blk-image__caption">{{ imageCaption }}</p>
+      <p v-if="showOverallCaption" class="blk-image__caption">{{ imageCaption }}</p>
     </div>
 
     <!-- file -->
@@ -350,6 +440,53 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   border: 1px solid var(--m-border, #e5e7eb);
   background: var(--m-bg-soft, #f9fafb);
   object-fit: contain;
+}
+/* multi-image gallery (poster_generate can return several posters) */
+.blk-image__gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.blk-image__gallery-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.blk-image__gallery-link {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--m-border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--m-bg-soft, #f9fafb);
+  cursor: zoom-in;
+}
+.blk-image__gallery-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 420px;
+  object-fit: contain;
+}
+.blk-image__gallery-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 20px 12px;
+  border: 1px dashed var(--m-border, #e5e7eb);
+  border-radius: 10px;
+  background: var(--m-bg-soft, #f9fafb);
+  color: var(--m-muted, #6b7280);
+  font-size: 13px;
+}
+.blk-image__gallery-caption {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--m-muted, #6b7280);
+  overflow-wrap: anywhere;
 }
 .blk-image__placeholder {
   display: flex;

@@ -315,6 +315,47 @@ const INTERACTION_BASES: Record<string, ExampleBase> = {
       reasons: ['结论清晰', '数据翔实', '图表易读', '仍需补充数据', '排版不够清楚', '其他'],
     },
   },
+  'config-drawer': {
+    meta: { title: '海报配置', subtitle: '选择模板与行程信息，确认后生成海报', icon: 'sliders', tone: 'info' },
+    payload: {
+      entryLabel: '海报配置',
+      followUpPrompt: '我已确认海报配置并点击生成，请按所选模板和参数生成海报。',
+      steps: [
+        {
+          id: 'template',
+          kind: 'template-gallery',
+          title: '选择模板',
+          description: '挑一个喜欢的风格，并设置输出规格',
+          items: [
+            { id: 'tpl-aurora', name: '星云极光', description: '深蓝紫渐变 + 极光光晕，适合科技/高端线路', previewUrl: '/poster-templates/tpl-aurora.svg', recommended: true, badge: '推荐' },
+            { id: 'tpl-editorial', name: '白纸编辑', description: '米白纸感 + 衬线大标题，适合深度慢游与人文线路', previewUrl: '/poster-templates/tpl-editorial.svg' },
+            { id: 'tpl-festival', name: '暖阳市集', description: '橙黄暖色 + 手写感动感笔触，适合亲子、节庆与限时优惠', previewUrl: '/poster-templates/tpl-festival.svg' },
+          ],
+          optionFields: [
+            { name: 'ratio', label: '比例', type: 'select', value: '3:4', options: [{ value: '3:4', label: '竖版 3:4' }, { value: '1:1', label: '方图 1:1' }, { value: '4:3', label: '横版 4:3' }] },
+            { name: 'resolution', label: '分辨率', type: 'select', value: '1k', options: [{ value: '1k', label: '标准 1K' }, { value: '2k', label: '高清 2K' }] },
+            { name: 'count', label: '张数', type: 'select', value: '1', options: [{ value: '1', label: '1 张' }, { value: '2', label: '2 张' }, { value: '4', label: '4 张' }] },
+          ],
+        },
+        {
+          id: 'config',
+          kind: 'form',
+          title: '确认配置信息',
+          description: '来自行程文档的解析结果，可直接修改',
+          fields: [
+            { name: 'title', label: '主标题', type: 'text', required: true, value: '云南大理丽江 5 天 4 晚慢游之旅' },
+            { name: 'destination', label: '目的地', type: 'text', value: '云南·大理·丽江' },
+            { name: 'date', label: '出行日期', type: 'text', value: '2027-03-18' },
+            { name: 'days', label: '行程天数', type: 'number', value: 5 },
+            { name: 'price', label: '参考价格', type: 'text', value: '¥3,680 起 / 人' },
+            { name: 'highlights', label: '行程亮点（每行一条）', type: 'textarea', value: '洱海骑行与日落咖啡\n玉龙雪山冰川公园\n丽江古城纳西风情' },
+            { name: 'audience', label: '适合人群', type: 'text', value: '情侣、朋友与亲子家庭' },
+          ],
+          submitLabel: '确认并生成海报',
+        },
+      ],
+    },
+  },
 }
 
 // ============================================================================
@@ -906,6 +947,46 @@ const STATE_SUBTITLES: Record<string, string> = {
   expired: '已过期 · 请重新发起',
   cancelled: '已取消',
   failed: '提交失败 · 请稍后重试',
+}
+
+/** config-drawer 提交后的 response.values（与 ConfigDrawer emit 的形状一致）。 */
+const CONFIG_DRAWER_SUBMITTED_VALUES: Record<string, any> = {
+  templateId: 'tpl-aurora',
+  options: { ratio: '3:4', resolution: '1k', count: '1' },
+  fields: {
+    title: '云南大理丽江 5 天 4 晚慢游之旅',
+    destination: '云南·大理·丽江',
+    date: '2027-03-18',
+    days: 5,
+    price: '¥3,680 起 / 人',
+    highlights: '洱海骑行与日落咖啡\n玉龙雪山冰川公园\n丽江古城纳西风情',
+    audience: '情侣、朋友与亲子家庭',
+  },
+}
+
+function adaptConfigDrawer(state: string, draft: ExampleDraft): void {
+  if (state === 'pending') return
+  if (state === 'expired' || state === 'cancelled') {
+    draft.meta.subtitle = state === 'expired' ? '已过期 · 请重新发起配置' : '已取消 · 配置未提交'
+    draft.meta.tone = state === 'expired' ? 'warning' : 'neutral'
+    return
+  }
+  // submitted / running / done / failed are all post-submit states: keep the recorded response
+  // so the drawer can show the read-only summary (and the generation status on top).
+  draft.response = { actionKey: 'submit', values: clone(CONFIG_DRAWER_SUBMITTED_VALUES), submittedAt: STAMP }
+  if (state === 'submitted') {
+    draft.meta.subtitle = '已提交 · 等待 Agent 生成海报'
+    draft.meta.tone = 'positive'
+  } else if (state === 'running') {
+    draft.meta.subtitle = 'Agent 正在生成海报…'
+    draft.meta.tone = 'info'
+  } else if (state === 'done') {
+    draft.meta.subtitle = '海报已生成'
+    draft.meta.tone = 'positive'
+  } else if (state === 'failed') {
+    draft.meta.subtitle = '生成失败 · 请稍后重试'
+    draft.meta.tone = 'critical'
+  }
 }
 
 function adaptInteraction(type: string, state: string, draft: ExampleDraft): void {
@@ -1508,6 +1589,10 @@ function adaptSystem(type: string, state: string, draft: ExampleDraft): void {
 }
 
 function adaptDraft(type: string, state: string, draft: ExampleDraft): void {
+  if (type === 'config-drawer') {
+    adaptConfigDrawer(state, draft)
+    return
+  }
   if (INTERACTION_TYPES.has(type)) {
     adaptInteraction(type, state, draft)
     return
