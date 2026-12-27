@@ -56,6 +56,13 @@ MAX_IMAGE_URL = 32_000_000
 # Inline images pushed before the job is ``done`` are stored in the job doc;
 # keep them small so the doc never approaches Mongo's 16MB limit.
 MAX_INLINE_IMAGE_CHARS = 1_000_000
+# Progressive report preview (T-0115): an in-progress, HTML-based draft the
+# browser can open as soon as the structured outline exists. The html never
+# travels in SSE snapshots; it is fetched via GET /api/jobs/{jobId}/preview.
+MAX_PREVIEW_HTML_CHARS = 250_000
+MAX_PREVIEW_SECTIONS = 50
+MAX_PREVIEW_SUMMARY_CHARS = 8_000
+PREVIEW_SECTION_STATUSES = {"pending", "running", "done", "failed", "skipped"}
 JOB_STATUSES = {"queued", "running", "rendering", "done", "failed", "cancelled"}
 TERMINAL_STATUSES = {"done", "failed", "cancelled"}
 REDIS_CHANNEL_PREFIX = "movo:job:"
@@ -424,7 +431,62 @@ def validate_progress_payload(payload: Any) -> dict[str, Any]:
         if not (image.startswith("data:image/") or image.startswith("https://") or image.startswith("http://")):
             raise JobError("invalid_imageUrl", 400)
         out["imageUrl"] = image
+    preview = payload.get("preview")
+    if preview is not None:
+        out["preview"] = validate_preview_payload(preview)
     return out
+
+
+def validate_preview_payload(preview: Any) -> dict[str, Any]:
+    """Validate a progressive preview snapshot (html + outline section states).
+
+    The preview is the *draft* document, not the final artifact: sections that
+    are still being generated are listed with status pending/running so the
+    browser can render explicit loading placeholders. ``html`` is optional on
+    later pushes (keeps the previous html), while ``sections`` always replaces
+    the previous list when present.
+    """
+    if not isinstance(preview, dict):
+        raise JobError("invalid_preview", 400)
+    clean: dict[str, Any] = {}
+    if "html" in preview:
+        html = preview.get("html")
+        if not isinstance(html, str):
+            raise JobError("invalid_preview_html", 400)
+        if len(html) > MAX_PREVIEW_HTML_CHARS:
+            raise JobError("preview_html_too_large", 400)
+        clean["html"] = html
+    for name, limit in (("title", 200), ("summary", MAX_PREVIEW_SUMMARY_CHARS)):
+        if name in preview and preview.get(name) is not None:
+            value = preview.get(name)
+            if not isinstance(value, str):
+                raise JobError(f"invalid_preview_{name}", 400)
+            clean[name] = value[:limit]
+    if "sections" in preview:
+        sections = preview.get("sections")
+        if not isinstance(sections, list) or len(sections) > MAX_PREVIEW_SECTIONS:
+            raise JobError("invalid_preview_sections", 400)
+        cleaned_sections: list[dict[str, Any]] = []
+        for item in sections:
+            if not isinstance(item, dict):
+                raise JobError("invalid_preview_sections", 400)
+            section_id = item.get("id")
+            title = item.get("title")
+            status_value = item.get("status")
+            if not isinstance(section_id, str) or not section_id.strip() or len(section_id) > 64:
+                raise JobError("invalid_preview_sections", 400)
+            if not isinstance(title, str):
+                raise JobError("invalid_preview_sections", 400)
+            status_text = str(status_value or "pending")
+            if status_text not in PREVIEW_SECTION_STATUSES:
+                raise JobError("invalid_preview_section_status", 400)
+            entry: dict[str, Any] = {"id": section_id.strip(), "title": title[:200], "status": status_text}
+            note = item.get("note")
+            if isinstance(note, str) and note.strip():
+                entry["note"] = note[:300]
+            cleaned_sections.append(entry)
+        clean["sections"] = cleaned_sections
+    return clean
 
 
 async def apply_job_progress(job_id: str, token: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -501,6 +563,13 @@ async def apply_job_progress(job_id: str, token: str, payload: dict[str, Any]) -
     for key in ("percent", "stage", "title", "detail", "image_url", "artifact_id"):
         if key in update:
             set_fields[key] = update[key]
+    if "preview" in update:
+        existing_preview = doc.get("preview") if isinstance(doc.get("preview"), dict) else {}
+        merged_preview = dict(existing_preview)
+        merged_preview.update(update["preview"])
+        merged_preview["updated_at"] = now
+        set_fields["preview"] = merged_preview
+        set_fields["preview_version"] = int(doc.get("preview_version") or 0) + 1
     if new_status in TERMINAL_STATUSES and not doc.get("finished_at"):
         set_fields["finished_at"] = now
 
@@ -568,6 +637,45 @@ async def job_state_from_doc(doc: dict[str, Any]) -> dict[str, Any]:
         "seq": int(doc.get("seq") or 0),
         "updatedAt": _epoch_ms(doc.get("updated_at")),
         "artifact": artifact,
+        # Preview metadata only (never the html itself): the browser fetches
+        # the draft from GET /api/jobs/{jobId}/preview when ``version`` moves.
+        "preview": preview_meta_from_doc(doc),
+    }
+
+
+def preview_meta_from_doc(doc: dict[str, Any]) -> dict[str, Any] | None:
+    preview = doc.get("preview")
+    if not isinstance(preview, dict):
+        return None
+    if not preview.get("html") and not preview.get("sections"):
+        return None
+    sections = preview.get("sections") if isinstance(preview.get("sections"), list) else []
+    return {
+        "version": int(doc.get("preview_version") or 0),
+        "title": str(preview.get("title") or doc.get("title") or ""),
+        "summary": str(preview.get("summary") or ""),
+        "sections": [item for item in sections if isinstance(item, dict)],
+        "updatedAt": _epoch_ms(preview.get("updated_at") or doc.get("updated_at") or utcnow()),
+    }
+
+
+def job_preview_from_doc(doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The full in-progress draft html (for the preview endpoint only)."""
+    preview = doc.get("preview")
+    if not isinstance(preview, dict) or not preview.get("html"):
+        return None
+    sections = preview.get("sections") if isinstance(preview.get("sections"), list) else []
+    return {
+        "jobId": str(doc.get("_id") or ""),
+        "version": int(doc.get("preview_version") or 0),
+        "title": str(preview.get("title") or doc.get("title") or ""),
+        "summary": str(preview.get("summary") or ""),
+        "sections": [item for item in sections if isinstance(item, dict)],
+        "html": str(preview.get("html") or ""),
+        "status": str(doc.get("status") or "queued"),
+        "percent": doc.get("percent") or 0,
+        "stage": str(doc.get("stage") or ""),
+        "updatedAt": _epoch_ms(preview.get("updated_at") or doc.get("updated_at") or utcnow()),
     }
 
 

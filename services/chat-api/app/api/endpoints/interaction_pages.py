@@ -200,6 +200,26 @@ async def get_job(
     return {"job": await job_hub.job_state_from_doc(doc)}
 
 
+@router.get("/jobs/{job_id}/preview")
+async def get_job_preview(
+    job_id: str,
+    principal: ApiPrincipal = Depends(require_api_principal),
+) -> dict[str, Any]:
+    """The in-progress HTML draft of a progressive job (same visibility as the job).
+
+    Returns 404 ``preview_not_ready`` until the target application has pushed
+    the first structured outline; the job itself is still ``running``.
+    """
+    job_hub = _job_hub()
+    doc = await job_hub.get_job_doc(job_id)
+    if doc is None or not job_hub.job_visible(doc, principal):
+        raise HTTPException(status_code=404, detail={"code": "job_not_found", "message": "job not found"})
+    preview = job_hub.job_preview_from_doc(doc)
+    if preview is None:
+        raise HTTPException(status_code=404, detail={"code": "preview_not_ready", "message": "preview not ready"})
+    return {"preview": preview}
+
+
 @router.get("/jobs/{job_id}/events")
 async def job_events(
     job_id: str,

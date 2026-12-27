@@ -11,8 +11,9 @@
  * that still carry a `pushToken` go through the legacy register path first.
  */
 import { computed, onUnmounted, reactive, watch } from 'vue'
-import { getJob, registerJob, streamJobEvents, type JobArtifactRef, type JobDirective, type JobState } from '../../api/interactionPages'
+import { getJob, getJobPreview, registerJob, streamJobEvents, type JobArtifactRef, type JobDirective, type JobPreviewMeta, type JobState } from '../../api/interactionPages'
 import { notifyJobResultChange } from './jobResults'
+import { requestOpenArtifact } from '../artifact/artifactStore'
 import { noteUnknownUiDirective, normalizeUiRun, readUiDirective } from './movoUi'
 import StepBadge from '../component/StepBadge.vue'
 
@@ -22,7 +23,18 @@ const props = defineProps<{
   sessionId?: string
 }>()
 
-type CardState = JobState & { artifact?: JobArtifactRef | null }
+type CardState = JobState & {
+  artifact?: JobArtifactRef | null
+  /** Preview metadata from JobState.preview; html is fetched separately. */
+  previewMeta?: JobPreviewMeta | null
+  previewHtml?: string
+  previewHtmlVersion?: number
+  previewLoading?: boolean
+  previewError?: string
+  previewCollapsed?: boolean
+}
+
+const previewLoadingKeys = new Set<string>()
 
 const jobs = computed<JobDirective[]>(() => {
   const out: JobDirective[] = []
@@ -61,6 +73,7 @@ function applyState(jobId: string, state: JobState, fallbackTitle?: string): voi
     ? state.artifact
     : previous.artifact || null
   const imageUrl = (artifact && artifact.url) || state.imageUrl || previous.imageUrl || null
+  const previewMeta = state.preview && typeof state.preview === 'object' ? state.preview : previous.previewMeta || null
   const merged: CardState = {
     ...previous,
     ...state,
@@ -68,9 +81,76 @@ function applyState(jobId: string, state: JobState, fallbackTitle?: string): voi
     imageUrl,
     artifact,
     title: state.title || previous.title || fallbackTitle,
+    previewMeta,
   }
   states[jobId] = merged
   if (state.status === 'done' || artifact) notifyJobResultChange(jobId)
+  // Progressive report: as soon as the structured preview exists (even while the
+  // job is still running) load the draft html; each new version refreshes it.
+  if (previewMeta && Number(previewMeta.version || 0) > Number(merged.previewHtmlVersion || 0)) {
+    void loadPreview(jobId, Number(previewMeta.version || 0))
+  }
+}
+
+async function loadPreview(jobId: string, version: number): Promise<void> {
+  const key = `${jobId}:${version}`
+  if (previewLoadingKeys.has(key)) return
+  previewLoadingKeys.add(key)
+  const current = states[jobId]
+  if (!current) return
+  states[jobId] = { ...current, previewLoading: true, previewError: '' }
+  try {
+    const preview = await getJobPreview(jobId, { authToken: props.authToken })
+    const latest = states[jobId] || current
+    const latestMeta = latest.previewMeta
+    if (Number(preview.version || 0) < Number(latestMeta?.version || 0)) return
+    states[jobId] = {
+      ...latest,
+      previewHtml: preview.html,
+      previewHtmlVersion: Number(preview.version || 0),
+      previewMeta: {
+        ...(latestMeta || { version: 0 }),
+        version: Number(preview.version || 0),
+        title: preview.title || latestMeta?.title,
+        sections: preview.sections || latestMeta?.sections,
+      },
+      previewLoading: false,
+      previewError: '',
+    }
+  } catch {
+    const latest = states[jobId] || current
+    states[jobId] = { ...latest, previewLoading: false, previewError: '预览暂时无法加载，任务继续生成中…' }
+    // The SSE stream only carries metadata; retry the html fetch shortly.
+    window.setTimeout(() => {
+      const again = states[jobId]
+      if (again && Number(again.previewHtmlVersion || 0) < version) void loadPreview(jobId, version)
+    }, 1500)
+  } finally {
+    previewLoadingKeys.delete(key)
+  }
+}
+
+function previewSectionsOf(jobId: string) {
+  const sections = states[jobId]?.previewMeta?.sections
+  return Array.isArray(sections) ? sections : []
+}
+function previewStatusLabel(status: string | undefined): string {
+  switch (status) {
+    case 'done': return '已完成'
+    case 'running': return '正在生成'
+    case 'failed': return '生成失败'
+    case 'skipped': return '已跳过'
+    default: return '等待生成'
+  }
+}
+function togglePreview(jobId: string): void {
+  const current = states[jobId]
+  if (!current) return
+  states[jobId] = { ...current, previewCollapsed: !current.previewCollapsed }
+}
+function openArtifactOf(jobId: string): void {
+  const artifactId = states[jobId]?.detail?.artifactId
+  if (artifactId) requestOpenArtifact(String(artifactId))
 }
 
 async function start(job: JobDirective): Promise<void> {
@@ -205,6 +285,79 @@ function stageText(jobId: string): string {
         <span class="movo-job-card__id">{{ job.jobId }}</span>
       </div>
 
+      <!-- Progressive report preview: visible as soon as the structured outline exists,
+           while the job is still "running"; regions not yet rendered show loading placeholders. -->
+      <div
+        v-if="states[job.jobId]?.previewMeta || states[job.jobId]?.previewHtml"
+        class="movo-job-card__preview"
+        :class="{ 'is-running': !isTerminal(states[job.jobId]?.status) }"
+        :data-job-preview="job.jobId"
+        :data-job-preview-version="states[job.jobId]?.previewHtmlVersion || 0"
+        :data-job-preview-state="isTerminal(states[job.jobId]?.status) ? 'done' : 'running'"
+      >
+        <div class="movo-job-card__preview-head">
+          <span class="movo-job-card__preview-name">实时预览 · {{ jobTitle(job) }}</span>
+          <span v-if="!isTerminal(states[job.jobId]?.status)" class="movo-job-card__live" data-job-preview-live>
+            <span class="movo-job-card__live-dot" aria-hidden="true"></span>任务进行中 · {{ percentOf(job.jobId) }}%
+          </span>
+          <span v-else class="movo-job-card__live is-done" data-job-preview-done>已完成 · 可在线编辑与导出</span>
+          <span class="movo-job-card__spacer"></span>
+          <button type="button" class="movo-job-card__link" data-job-preview-toggle @click="togglePreview(job.jobId)">
+            {{ states[job.jobId]?.previewCollapsed ? '展开预览' : '收起预览' }}
+          </button>
+        </div>
+
+        <ol v-if="previewSectionsOf(job.jobId).length" class="movo-job-card__outline" data-job-preview-outline>
+          <li
+            v-for="section in previewSectionsOf(job.jobId)"
+            :key="section.id"
+            class="movo-job-card__outline-item"
+            :class="'is-' + section.status"
+            :data-job-section="section.id"
+            :data-job-section-status="section.status"
+          >
+            <span class="movo-job-card__outline-dot" aria-hidden="true"></span>
+            <span class="movo-job-card__outline-title">{{ section.title }}</span>
+            <span class="movo-job-card__outline-status">{{ previewStatusLabel(section.status) }}</span>
+          </li>
+        </ol>
+
+        <div v-if="states[job.jobId]?.previewCollapsed" class="movo-job-card__preview-folded">
+          预览已收起，任务仍在后台继续。
+        </div>
+        <template v-else>
+          <div
+            v-if="states[job.jobId]?.previewError"
+            class="movo-job-card__preview-message"
+            data-job-preview-error
+          >{{ states[job.jobId]?.previewError }}</div>
+          <div
+            v-if="states[job.jobId]?.previewLoading && !states[job.jobId]?.previewHtml"
+            class="movo-job-card__preview-message is-loading"
+            data-job-preview-loading
+          >
+            <span class="movo-job-card__live-dot" aria-hidden="true"></span>正在加载结构化速览…
+          </div>
+          <iframe
+            v-if="states[job.jobId]?.previewHtml"
+            class="movo-job-card__frame"
+            :srcdoc="states[job.jobId]?.previewHtml"
+            sandbox=""
+            loading="lazy"
+            title="报告实时预览"
+            data-job-preview-frame
+          ></iframe>
+          <div v-if="!isTerminal(states[job.jobId]?.status)" class="movo-job-card__preview-note">
+            速览已可查看；尚未生成的章节显示「等待生成 / 正在生成」占位，随进度自动补全，完成前任务保持“进行中”。
+          </div>
+          <div v-if="states[job.jobId]?.detail?.artifactId" class="movo-job-card__preview-actions">
+            <button type="button" class="movo-job-card__open" data-job-open-artifact @click="openArtifactOf(job.jobId)">
+              打开文档 · 在线编辑 / 导出
+            </button>
+          </div>
+        </template>
+      </div>
+
       <div v-if="states[job.jobId]?.status === 'done' && imageUrlOf(job.jobId)" class="movo-job-card__result">
         <img :src="imageUrlOf(job.jobId)" :alt="jobTitle(job)" data-job-image />
         <div class="movo-job-card__caption">
@@ -248,4 +401,33 @@ function stageText(jobId: string): string {
 .movo-job-card__result img { display: block; width: 100%; max-width: 460px; height: auto; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; }
 .movo-job-card__caption { display: flex; justify-content: space-between; gap: 10px; max-width: 460px; margin-top: 8px; font-size: 12px; color: #64748b; }
 .movo-job-card__error { margin-top: 10px; font-size: 13px; color: #b91c1c; }
+.movo-job-card__preview { margin-top: 12px; border: 1px solid #dbeafe; border-radius: 12px; background: #f8fbff; padding: 10px 12px 12px; }
+.movo-job-card__preview.is-running { border-color: #93c5fd; box-shadow: 0 0 0 3px rgba(59, 130, 246, .06); }
+.movo-job-card__preview-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
+.movo-job-card__preview-name { font-weight: 700; color: #1e293b; }
+.movo-job-card__spacer { flex: 1; }
+.movo-job-card__live { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-weight: 700; font-size: 12px; }
+.movo-job-card__live.is-done { background: #d1fae5; color: #065f46; }
+.movo-job-card__live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #2563eb; animation: movo-job-pulse 1.2s ease-in-out infinite; }
+@keyframes movo-job-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+.movo-job-card__link { border: 0; background: transparent; color: #2563eb; font-size: 12px; cursor: pointer; padding: 2px 4px; }
+.movo-job-card__outline { list-style: none; margin: 10px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.movo-job-card__outline-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #334155; }
+.movo-job-card__outline-dot { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; flex: none; }
+.movo-job-card__outline-item.is-running .movo-job-card__outline-dot { background: #2563eb; animation: movo-job-pulse 1s ease-in-out infinite; }
+.movo-job-card__outline-item.is-done .movo-job-card__outline-dot { background: #059669; }
+.movo-job-card__outline-item.is-failed .movo-job-card__outline-dot { background: #dc2626; }
+.movo-job-card__outline-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.movo-job-card__outline-status { margin-left: auto; flex: none; font-size: 11.5px; color: #64748b; }
+.movo-job-card__outline-item.is-running .movo-job-card__outline-status { color: #1d4ed8; font-weight: 700; }
+.movo-job-card__outline-item.is-done .movo-job-card__outline-status { color: #047857; }
+.movo-job-card__outline-item.is-failed .movo-job-card__outline-status { color: #b91c1c; }
+.movo-job-card__frame { display: block; width: 100%; height: 460px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; margin-top: 8px; }
+.movo-job-card__preview-message { margin-top: 8px; font-size: 12.5px; color: #64748b; }
+.movo-job-card__preview-message.is-loading { display: flex; align-items: center; gap: 8px; color: #1d4ed8; }
+.movo-job-card__preview-note { margin-top: 8px; font-size: 12px; color: #64748b; line-height: 1.6; }
+.movo-job-card__preview-folded { margin-top: 8px; font-size: 12px; color: #64748b; }
+.movo-job-card__preview-actions { margin-top: 10px; display: flex; gap: 8px; }
+.movo-job-card__open { border: 1px solid #2563eb; background: #2563eb; color: #fff; border-radius: 8px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.movo-job-card__open:hover { background: #1d4ed8; }
 </style>

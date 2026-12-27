@@ -91,6 +91,19 @@
                   </n-radio-group>
                   <span class="field-hint">Agent 页面以什么方式呈现</span>
                 </div>
+                <div class="form-field">
+                  <span class="field-label">页面有效期 ttlSeconds</span>
+                  <n-input
+                    v-model:value="form.ttlSecondsText"
+                    clearable
+                    placeholder="留空默认 1800（秒）"
+                    :maxlength="5"
+                    :disabled="saving"
+                    :input-props="{ inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', 'aria-label': '页面有效期 ttlSeconds' }"
+                    @update:value="handleTtlUpdate"
+                  />
+                  <span class="field-hint">整数秒，范围 5–86400；留空使用默认 1800 秒（30 分钟）</span>
+                </div>
 
                 <label class="form-field span-2">
                   <span class="field-label">描述 <span class="field-optional">可选</span></span>
@@ -278,10 +291,12 @@
 
             <section class="editor-section">
               <div class="section-heading">
-                <h3>HTML 模板 <span class="field-optional">可选</span></h3>
+                <h3>HTML 源码 <span class="field-optional">form / component / html 均可用</span></h3>
                 <span>iframe srcdoc</span>
               </div>
-              <p class="section-hint">
+              <p class="section-hint html-source-note">
+                <strong>以 HTML 为准，所有类型都可直接编辑 HTML。</strong>
+                form、component、html 三类共用这份源码：填写后实时预览与 Agent 页面都以它为准，留空时才回退到 schema / actions 的内置只读预览。
                 建议使用自包含 HTML（内联样式与脚本），不要引用外链脚本或样式。HTML 为空时可保存并查看内置只读预览，但绑定为 Agent 页面时需要填写 HTML。
               </p>
               <div class="form-field html-field">
@@ -328,6 +343,14 @@
         <div class="editor-footer">
           <span class="editor-footer-hint">保存后可前往业务 Agent 的页面配置中复用</span>
           <n-space :size="10">
+            <n-button
+              :disabled="saving || exporting || !isEditing"
+              :loading="exporting"
+              :title="isEditing ? '导出当前已保存的组件 JSON' : '先保存组件后再导出 JSON'"
+              @click="exportCurrent"
+            >
+              导出 JSON
+            </n-button>
             <n-button :disabled="saving" @click="requestClose">取消</n-button>
             <n-button type="primary" :loading="saving" :disabled="saving" @click="saveComponent">
               {{ isEditing ? '保存修改' : '创建组件' }}
@@ -359,10 +382,12 @@ import {
 import { AddOutline, CloseOutline, LayersOutline, TrashOutline } from '@vicons/ionicons5';
 import {
   createUiComponent,
+  exportUiComponent,
   updateUiComponent,
   type UiComponent,
   type UiComponentAction,
   type UiComponentDisplay,
+  type UiComponentDraft,
   type UiComponentInput,
   type UiComponentKind,
   type UiComponentLayer,
@@ -373,7 +398,8 @@ import { readUiComponentError } from './uiComponentErrors';
 
 const props = defineProps<{
   show: boolean;
-  component: UiComponent | null;
+  /** A saved library component (edit mode) or an unsaved draft such as an AI-generated one (create mode). */
+  component: UiComponent | UiComponentDraft | null;
   /** Existing component keys, used to keep auto-generated / duplicate keys unique. */
   existingKeys?: string[];
 }>();
@@ -416,6 +442,8 @@ interface EditorForm {
   description: string;
   tagsText: string;
   html: string;
+  /** Kept as text so the input can be left blank (backend default 1800s). */
+  ttlSecondsText: string;
   fields: FormFieldRow[];
   actions: ActionRow[];
 }
@@ -450,6 +478,7 @@ function nextUid(): number {
 const editingId = ref('');
 const isEditing = computed(() => Boolean(editingId.value));
 const saving = ref(false);
+const exporting = ref(false);
 const errorMessage = ref('');
 const fieldErrors = reactive({ name: '', key: '' });
 const keyTouched = ref(false);
@@ -469,6 +498,7 @@ const form = reactive<EditorForm>({
   description: '',
   tagsText: '',
   html: '',
+  ttlSecondsText: '',
   fields: [],
   actions: [],
 });
@@ -484,6 +514,7 @@ function emptyForm(): EditorForm {
     description: '',
     tagsText: '',
     html: '',
+    ttlSecondsText: '',
     fields: [],
     actions: [],
   };
@@ -699,6 +730,25 @@ function handleKeyUpdate(value: string): void {
   fieldErrors.key = '';
 }
 
+function handleTtlUpdate(value: string): void {
+  // Only digits are accepted; other characters are dropped as the user types/pastes.
+  const digits = String(value ?? '').replace(/[^0-9]/g, '').slice(0, 5);
+  if (digits !== form.ttlSecondsText) form.ttlSecondsText = digits;
+  if (errorMessage.value) errorMessage.value = '';
+}
+
+/** Blank = use the backend default (1800s). Otherwise must be an integer in [5, 86400]. */
+function parseTtlSeconds(): { value?: number; error?: string } {
+  const raw = form.ttlSecondsText.trim();
+  if (!raw) return {};
+  if (!/^\d+$/.test(raw)) return { error: '页面有效期 ttlSeconds 需为 5–86400 之间的整数秒' };
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 5 || value > 86400) {
+    return { error: '页面有效期 ttlSeconds 需为 5–86400 之间的整数秒' };
+  }
+  return { value };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Live preview                                                               */
 /* -------------------------------------------------------------------------- */
@@ -767,6 +817,39 @@ onBeforeUnmount(clearPreviewTimer);
 /* Drawer lifecycle                                                            */
 /* -------------------------------------------------------------------------- */
 
+/** Fill the editor form from a saved component or from an unsaved draft (e.g. AI generated). */
+function applySourceToForm(source: UiComponent | UiComponentDraft): void {
+  form.name = source.name || source.title || '';
+  form.title = source.title || '';
+  form.key = source.key || '';
+  form.kind = source.kind === 'component' || source.kind === 'html' ? source.kind : 'form';
+  form.display = source.display === 'drawer' ? 'drawer' : 'inline';
+  const layer = (source as UiComponent).layer;
+  form.layer = layer === 'L2' ? 'L2' : 'L3';
+  form.description = source.description || '';
+  form.tagsText = (source.tags || []).join(', ');
+  form.html = source.html || '';
+  form.ttlSecondsText =
+    typeof source.ttlSeconds === 'number' && Number.isFinite(source.ttlSeconds) ? String(source.ttlSeconds) : '';
+
+  const rawSchema =
+    source.schema && typeof source.schema === 'object' && !Array.isArray(source.schema) ? source.schema : null;
+  sourceHadSchema.value = Boolean(rawSchema);
+  if (rawSchema) {
+    const extras: Record<string, any> = { ...(rawSchema as Record<string, any>) };
+    delete extras.fields;
+    schemaExtras.value = extras;
+    const rawFields = Array.isArray((rawSchema as Record<string, any>).fields)
+      ? ((rawSchema as Record<string, any>).fields as any[])
+      : [];
+    form.fields = rawFields.filter((rawField) => rawField && typeof rawField === 'object').map(fieldRowFromSource);
+  } else {
+    schemaExtras.value = {};
+    form.fields = [];
+  }
+  form.actions = actionRowsFromSource(source.actions);
+}
+
 function initialize(): void {
   saving.value = false;
   errorMessage.value = '';
@@ -780,35 +863,18 @@ function initialize(): void {
   );
 
   const source = props.component;
-  if (source && source.id) {
-    editingId.value = source.id;
+  // Only a saved component carries a server id; an unsaved draft (AI output) stays in create mode.
+  const sourceId = source && 'id' in source && typeof source.id === 'string' ? source.id : '';
+  if (source && sourceId) {
+    editingId.value = sourceId;
     keyTouched.value = true;
-    form.name = source.name || source.title || '';
-    form.title = source.title || '';
-    form.key = source.key || '';
-    form.kind = source.kind === 'component' || source.kind === 'html' ? source.kind : 'form';
-    form.display = source.display === 'drawer' ? 'drawer' : 'inline';
-    form.layer = source.layer === 'L2' ? 'L2' : 'L3';
-    form.description = source.description || '';
-    form.tagsText = (source.tags || []).join(', ');
-    form.html = source.html || '';
-
-    const rawSchema =
-      source.schema && typeof source.schema === 'object' && !Array.isArray(source.schema) ? source.schema : null;
-    sourceHadSchema.value = Boolean(rawSchema);
-    if (rawSchema) {
-      const extras: Record<string, any> = { ...(rawSchema as Record<string, any>) };
-      delete extras.fields;
-      schemaExtras.value = extras;
-      const rawFields = Array.isArray((rawSchema as Record<string, any>).fields)
-        ? ((rawSchema as Record<string, any>).fields as any[])
-        : [];
-      form.fields = rawFields.filter((rawField) => rawField && typeof rawField === 'object').map(fieldRowFromSource);
-    } else {
-      schemaExtras.value = {};
-      form.fields = [];
-    }
-    form.actions = actionRowsFromSource(source.actions);
+    applySourceToForm(source);
+  } else if (source) {
+    // Unsaved draft (AI generation etc.): prefill as a NEW component. The server id stays
+    // empty so saving always creates; the generated key is kept unless the user edits it.
+    editingId.value = '';
+    keyTouched.value = Boolean(source.key);
+    applySourceToForm(source);
   } else {
     editingId.value = '';
     schemaExtras.value = {};
@@ -862,6 +928,8 @@ function validateEditor(): string | null {
   const parsedTags = parseTags(form.tagsText);
   if (parsedTags.length > 20) return '标签最多 20 个';
   if (parsedTags.some((tag) => tag.length > 40)) return '单个标签不能超过 40 个字符';
+  const ttl = parseTtlSeconds();
+  if (ttl.error) return ttl.error;
 
   if (form.kind === 'form') {
     const activeFields = form.fields.filter(isActiveFieldRow);
@@ -965,6 +1033,11 @@ function buildEditorPayload(): UiComponentInput {
   // `actions` is only meaningful for component pages; send an empty list for the
   // other kinds so a kind switch can never leave stale actions behind.
   payload.actions = form.kind === 'component' ? form.actions.filter(isActiveActionRow).map(composeAction) : [];
+  const ttl = parseTtlSeconds();
+  if (ttl.value !== undefined) payload.ttlSeconds = ttl.value;
+  // Editing an existing component: an empty field explicitly clears the stored TTL
+  // (the API accepts null for "unset"); on create, omitting it uses the 1800s default.
+  else if (editingId.value) payload.ttlSeconds = null;
   return payload;
 }
 
@@ -1042,6 +1115,31 @@ async function saveComponent(): Promise<void> {
     scrollEditorToTop();
   } finally {
     saving.value = false;
+  }
+}
+
+/** Download the saved component as {format, exportedAt, component}; re-importable via 「粘贴 JSON」. */
+async function exportCurrent(): Promise<void> {
+  if (!isEditing.value || exporting.value) return;
+  exporting.value = true;
+  try {
+    const result = await exportUiComponent(editingId.value);
+    const key = result.component?.key || form.key.trim() || editingId.value || 'ui-component';
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = key + '.ui-component.json';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    message.success('已导出 ' + key + '.ui-component.json');
+  } catch (error) {
+    const info = readUiComponentError(error, '导出组件失败');
+    message.error(info.message, { duration: 6000, keepAliveOnHover: true });
+  } finally {
+    exporting.value = false;
   }
 }
 </script>

@@ -39,6 +39,7 @@ LOCAL_CAPABILITIES = frozenset({
     "research.collect_url@v1", "data.compute_metrics@v1", "artifact.table_generate@v1",
     "artifact.export@v1", "content.produce@v1", "document.transform@v1", "document.fill_form@v1",
     "business_agent.invoke@v1",
+    "report.start@v1", "report.section@v1", "report.finish@v1",
 })
 
 

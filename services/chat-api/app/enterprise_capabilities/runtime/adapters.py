@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import httpx
@@ -40,6 +40,7 @@ from app.enterprise_capabilities.research import (
     public_evidence_bundle,
 )
 from app.enterprise_capabilities.content import content_production
+from app.enterprise_capabilities.reports import report_start, report_section, report_finish
 from app.enterprise_capabilities.images import generate_images
 from app.enterprise_capabilities.presentation import presentation_create
 from app.enterprise_capabilities.pdf_editing import pdf_retain_pages
@@ -319,6 +320,9 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("artifact.table_generate@v1", table_generate)
     registry.register("presentation.create@v1", presentation_create)
     registry.register("artifact.export@v1", artifact_export)
+    registry.register("report.start@v1", report_start)
+    registry.register("report.section@v1", report_section)
+    registry.register("report.finish@v1", report_finish)
     registry.register("content.produce@v1", content_production)
     registry.register("image.generate@v1", generate_images)
     registry.register("document.transform@v1", document_transform)

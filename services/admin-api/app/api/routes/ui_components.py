@@ -14,12 +14,20 @@ import re
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import httpx
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from pymongo.errors import DuplicateKeyError
 
 from app.api.deps import get_current_admin_user
+from app.api.routes.business_agent_ai import (
+    ModelCallError,
+    SuggestionInvalid,
+    _call_chat_completions,
+    _extract_json_object,
+    _resolve_chat_model,
+)
 from app.api.time_utils import utc_iso
 from app.core.db import get_db
 
@@ -42,6 +50,12 @@ MAX_ACTIONS = 20
 MAX_ACTION_FIELDS = 30
 ACTION_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,63}$")
 ACTION_KEYS = frozenset({"name", "label", "fields"})
+MIN_TTL_SECONDS = 5
+MAX_TTL_SECONDS = 86400
+EXPORT_FORMAT = "movo-ui-component@1"
+AI_DRAFT_KEY_FALLBACK = "ai-component"
+AI_MAX_TOKENS = 24000
+AI_TIMEOUT_SECONDS = 240.0
 
 
 def _now() -> _dt.datetime:
@@ -198,9 +212,27 @@ def _validate_tags(value: Any) -> list[str]:
     return tags
 
 
+def _validate_ttl_seconds(value: Any) -> int | None:
+    """Optional page lifetime in seconds: integer in [5, 86400], or None = unset."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _bad("ttlSeconds 必须是整数")
+    if value < MIN_TTL_SECONDS or value > MAX_TTL_SECONDS:
+        raise _bad(f"ttlSeconds 必须在 {MIN_TTL_SECONDS} 到 {MAX_TTL_SECONDS} 之间")
+    return value
+
+
 # --------------------------------------------------------------------------- #
 # serialization / usage
 # --------------------------------------------------------------------------- #
+
+
+def _doc_ttl_seconds(doc: dict[str, Any]) -> int | None:
+    value = doc.get("ttl_seconds")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
 
 def _serialize(
@@ -221,6 +253,7 @@ def _serialize(
         "actions": list(doc.get("actions") or []),
         "html": str(doc.get("html") or ""),
         "tags": [str(item) for item in (doc.get("tags") or [])],
+        "ttlSeconds": _doc_ttl_seconds(doc),
         "layer": str(doc.get("layer") or "L3"),
         "sourceAgent": str(doc.get("source_agent") or ""),
         "version": int(doc.get("version") or 1),
@@ -288,6 +321,7 @@ class UiComponentCreate(BaseModel):
     actions: Any = None
     html: Any = None
     tags: Any = None
+    ttlSeconds: Any = None
     layer: Any = None
     sourceAgent: Any = None
 
@@ -306,12 +340,31 @@ class UiComponentUpdate(BaseModel):
     actions: Any = None
     html: Any = None
     tags: Any = None
+    ttlSeconds: Any = None
     layer: Any = None
     sourceAgent: Any = None
 
 
 class ImportFromAgentPayload(BaseModel):
     agentId: Any
+
+
+class AiGeneratePayload(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    prompt: str = Field(min_length=1, max_length=4000)
+    kind: Any = None
+    display: Any = None
+    agentId: Any = None
+    currentHtml: Any = None
+    # Optional "current component" references so an edit keeps its own key;
+    # only used to exclude that component from the key-conflict check.
+    id: Any = None
+    componentId: Any = None
+    currentId: Any = None
+    currentComponentId: Any = None
+    key: Any = None
+    currentKey: Any = None
 
 
 # --------------------------------------------------------------------------- #
@@ -353,6 +406,7 @@ def _import_item(doc: dict[str, Any], action: str, reason: str = "") -> dict[str
         "description": str(doc.get("description") or ""),
         "kind": str(doc.get("kind") or "form"),
         "display": str(doc.get("display") or "inline"),
+        "ttlSeconds": _doc_ttl_seconds(doc),
         "version": int(doc.get("version") or 1),
         "sourceAgent": str(doc.get("source_agent") or ""),
         "action": action,
@@ -360,6 +414,158 @@ def _import_item(doc: dict[str, Any], action: str, reason: str = "") -> dict[str
     if reason:
         item["reason"] = reason
     return item
+
+
+# --------------------------------------------------------------------------- #
+# AI draft generation (no persistence)
+# --------------------------------------------------------------------------- #
+
+
+class _AiDraftInvalid(RuntimeError):
+    """The model returned JSON that did not satisfy the UI component contract."""
+
+
+_AI_COMPONENT_SYSTEM_PROMPT = """你是 MOVO 后台「UI 组件库」的资深前端工程师。请根据管理员的需求，产出一个可复用的 MOVO UI 组件草稿。
+必须只输出一个 JSON object（不要 Markdown 代码围栏、不要任何额外说明），字段固定为：
+{"key":"英文短名","name":"中文名称","title":"展示标题","description":"用途说明","kind":"form|component|html","display":"inline|drawer","tags":["标签"],"schema":{"fields":[...]},"actions":[{"name":"动作名","label":"按钮文案","fields":{"payload字段":"中文说明"}}],"html":"<!doctype html>..."}
+
+字段约束：
+- key：小写字母开头，只含小写字母、数字、下划线、连字符，2-48 个字符，语义化英文短名（例如 event-checklist）；不要与已有组件 key 重复。
+- name：中文名称，1-120 字符；title：展示标题，≤200 字符（留空则同 name）；description：用途说明，≤2000 字符；tags：≤20 个字符串，每个 ≤40 字符。
+- kind 只能是 form、component、html；display 只能是 inline 或 drawer。
+- schema：必须是 JSON object，可含 fields 数组（≤200 项，每项必须是 object）。表单字段结构如 {"name":"contact","label":"联系人","type":"text","required":true,"placeholder":"…","options":[{"value":"v","label":"显示名"}]}；type 可用 text、textarea、number、date、select、checkbox、file。form 的字段 name 必须与 HTML 提交 values 的键、data-bind 属性一致；select/checkbox 的 options 用 {value,label}。
+- actions：动作元数据数组（≤20 项），每项只能包含 name、label、fields 三个键，不得添加其他键。name 以字母开头，只含字母、数字、下划线、点、冒号、连字符，≤64 字符且不能重复；label 是非空中文按钮文案（≤60 字符）；fields 可省略，省略时不要写 null；若提供，必须是不超过 30 个键的对象，每个值都是非空的中文字段说明（≤120 字符），用来把 payload 字段翻译成可读文案。
+- html：非空、完整、自包含的单文件 HTML 文档，≤250000 字符；以 <!doctype html> 开头，包含 <html lang="zh-CN">、<head>、<meta charset="utf-8">、<meta name="viewport" content="width=device-width, initial-scale=1">、<style>…</style>、<body> 和 <script>…</script>。CSS 与 JS 全部内联，不引用任何外部资源（不要 CDN、远程字体、远程图片、外链 iframe 或外部脚本）；不发起网络请求；不使用 localStorage、sessionStorage、cookie、IndexedDB；不读取宿主 DOM。总长度不得超过 250000 字符。
+
+HTML 运行环境与契约：
+- 运行在 sandbox="allow-scripts allow-forms" 的 opaque-origin iframe 中，与宿主不同源；所有动态文本必须用 textContent / createElement / setAttribute 安全写入 DOM，禁止把数据拼进 innerHTML；不要写死 100vh、不要用 position:fixed 铺满整屏；内容自然排版、宽度自适应，窄屏（≤560px）下按钮换行、图片自适应。
+- 视觉：白底卡片、14-16px 圆角、1px 浅色描边、轻阴影；一个主色 + 中性色；正文 14px/1.6，标题 16px；系统字体栈；不依赖外部字体。
+- kind=form（表单页）：宿主会向 iframe 发送 {type:"movo:form-init", pageId, data}。HTML 就绪时向 window.parent.postMessage({type:"movo:form-ready"}, "*")，并监听 window 的 message 事件，收到 movo:form-init 后保存 msg.pageId 作为提交用的 PAGE_ID、用 msg.data 预填表单（data 可能为空或缺字段，必须优雅兜底），同时在输入时同步必要状态。用户提交时先做必填校验，再调用 window.parent.postMessage({type:"movo:form-submit", pageId: PAGE_ID, action:"提交动作名", values:{…}, labels:{字段名:"中文标签"}}, "*")；PAGE_ID 必须用最近一次 movo:form-init 消息里的 pageId（只有还没收到 init 时才回退为组件 key），不要只写死 key。values 的键与 schema.fields[].name 对齐；action 用小写英文或下划线短名（如 submit；若管理员需求里指定了动作名则用它）；labels 用中文标签。有文件字段时写 <input type="file" data-bind="字段名">，其 values 可以是空数组，宿主在提交前会把已上传的文件引用填进去。提交后禁用按钮防止重复提交；宿主处理失败时保留输入并给出可重试提示。
+- kind=component（自定义组件）：宿主会注入全局 window.MovoComponent（组件脚本顶层即可用，脚本放在 </body> 前），提供 onInit(fn)、getData()、ready()、emit(action, payload)、componentId。用 window.MovoComponent.onInit(function(data){…}) 渲染宿主下发数据（data 可能为空，必须优雅兜底）；不要自己 fetch；用户动作按钮调用 window.MovoComponent.emit("动作名", payload)，动作名必须出现在 actions 中；emit 返回 Promise，形如 {ok:true} 或 {ok:false,error,message}，失败时在组件内显示 res.message 或可读提示。payload 必须可 JSON 序列化（无循环引用、无 BigInt）且尽量小：整条动作消息 ≤8000 字符，只传模板 id、版本号、短文本、选项等小标识，绝不传图片 dataURL、SVG、大段 HTML 或文件内容。不要自己拼接 componentId，由宿主桥处理。高度由宿主自适应，不要自己写死高度。
+- kind=html（静态 HTML 模板）：自包含纯展示或轻量本地交互，不依赖宿主桥，不调用 MovoComponent.emit；数据缺省时展示合理空状态。
+- 若管理员提供了「当前已有 HTML」，请以它为基线按需求修改，并输出修改后的完整 HTML（不要只输出差异）。
+- 只输出一个 JSON object。html 字段里的换行、双引号与反斜杠必须按 JSON 字符串规则正确转义，不要输出 Markdown 代码围栏或解释文字。"""
+
+
+def _sanitize_component_key(value: Any) -> str:
+    """Best-effort cleaning of a model-provided component key to KEY_PATTERN."""
+    raw = value.strip().lower() if isinstance(value, str) else ""
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", raw)
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    cleaned = cleaned.strip("-_")
+    if not cleaned:
+        return ""
+    if not cleaned[0].isalpha():
+        cleaned = f"ui-{cleaned}"
+    cleaned = cleaned[:48].rstrip("-_")
+    if len(cleaned) < 2:
+        cleaned = f"{cleaned}-ui" if cleaned else ""
+    return cleaned if KEY_RE.fullmatch(cleaned) else ""
+
+
+def _unique_component_key(candidate: Any, taken: set[str]) -> str:
+    """Sanitize the model key, then append -2, -3, ... while it conflicts."""
+    key = _sanitize_component_key(candidate) or AI_DRAFT_KEY_FALLBACK
+    if key not in taken:
+        return key
+    index = 2
+    while True:
+        suffix = f"-{index}"
+        stem = key[: 48 - len(suffix)].rstrip("-_") or AI_DRAFT_KEY_FALLBACK[: 48 - len(suffix)]
+        unique = f"{stem}{suffix}"
+        if unique not in taken:
+            return unique
+        index += 1
+
+
+def _normalize_ai_draft(
+    raw: Any,
+    *,
+    taken_keys: set[str],
+    requested_kind: str | None = None,
+    requested_display: str | None = None,
+) -> dict[str, Any]:
+    """Turn a model JSON object into a validated, normalized draft.
+
+    Raises _AiDraftInvalid (not HTTPException) so the route can report a
+    model-side contract failure as 503 instead of blaming the admin's request.
+    """
+    if not isinstance(raw, dict):
+        raise _AiDraftInvalid("模型输出不是 JSON 对象")
+    key = _unique_component_key(raw.get("key"), taken_keys)
+    try:
+        name = _text(raw.get("name"), "name", 120)
+        title = _text(raw.get("title"), "title", 200)
+        description = _text(raw.get("description"), "description", 2000)
+        tags = _validate_tags(raw.get("tags"))
+        schema = _validate_schema(raw.get("schema"))
+        actions = _validate_actions(raw.get("actions"))
+        if requested_kind is not None:
+            kind = _validate_kind(requested_kind)
+        else:
+            raw_kind = raw.get("kind")
+            kind = _validate_kind(raw_kind) if raw_kind not in (None, "") else "html"
+        if requested_display is not None:
+            display = _validate_display(requested_display)
+        else:
+            raw_display = raw.get("display")
+            display = _validate_display(raw_display) if raw_display not in (None, "") else "inline"
+        html = raw.get("html")
+        if not isinstance(html, str) or not html.strip():
+            raise _AiDraftInvalid("html 不能为空")
+        html = _validate_html(html)
+    except HTTPException as exc:
+        raise _AiDraftInvalid(str(exc.detail)) from exc
+    name = name or title or key
+    title = title or name
+    return {
+        "key": key,
+        "name": name,
+        "title": title,
+        "description": description,
+        "kind": kind,
+        "display": display,
+        "schema": schema,
+        "actions": actions,
+        "html": html,
+        "tags": tags,
+    }
+
+
+def _build_ai_component_prompt(
+    *,
+    prompt: str,
+    kind: str | None,
+    display: str | None,
+    existing_keys: list[str],
+    current_key: str | None = None,
+    current_html: str | None = None,
+) -> tuple[str, str]:
+    parts: list[str] = [f"管理员需求：\n{prompt}"]
+    rules: list[str] = []
+    if kind:
+        rules.append(f"- kind 必须为：{kind}。")
+    if display:
+        rules.append(f"- display 必须为：{display}。")
+    if current_key:
+        rules.append(f"- 正在编辑的已有组件 key：{current_key}；请尽量沿用该 key（其他组件 key 见下方清单）。")
+    keys_text = ", ".join(existing_keys[:80]) if existing_keys else "（无）"
+    rules.append(
+        f"- 当前租户已有的其他组件 key（请避免重复；若仍重复，入库时会自动追加 -2、-3 等后缀）：{keys_text}"
+    )
+    parts.append("本次生成约束：\n" + "\n".join(rules))
+    if current_html and current_html.strip():
+        parts.append(
+            "当前已有 HTML（请以它为基线按需求修改，输出修改后的完整 HTML；最终仍只输出 JSON）：\n"
+            + current_html
+        )
+    parts.append("请只输出符合上述契约的 JSON object。")
+    return _AI_COMPONENT_SYSTEM_PROMPT, "\n\n".join(parts)
+
+
+def _ai_unavailable(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
+
 
 
 # --------------------------------------------------------------------------- #
@@ -440,7 +646,7 @@ async def import_ui_components_from_agent(
         for row in await db[COLLECTION].find(
             {"main_id": main_id},
             {"_id": 1, "key": 1, "name": 1, "title": 1, "description": 1, "kind": 1,
-             "display": 1, "version": 1, "source_agent": 1},
+             "display": 1, "ttl_seconds": 1, "version": 1, "source_agent": 1},
         ).to_list(length=5000)
     }
     agent_key = str(agent.get("key") or "")
@@ -476,6 +682,7 @@ async def import_ui_components_from_agent(
             html = _validate_html(page.get("html"))
             tags = _validate_tags(page.get("tags"))
             description = _text(page.get("description"), "description", 2000)
+            ttl_seconds = _validate_ttl_seconds(page.get("ttlSeconds"))
         except HTTPException as exc:
             skipped += 1
             items.append({"key": raw_key, "action": "skipped", "reason": str(exc.detail)})
@@ -494,6 +701,7 @@ async def import_ui_components_from_agent(
             "actions": actions,
             "html": html,
             "tags": tags,
+            "ttl_seconds": ttl_seconds,
             "layer": "L3",
             "source_agent": agent_key,
             "version": 1,
@@ -525,6 +733,264 @@ async def import_ui_components_from_agent(
         "updated": 0,
         "skipped": skipped,
         "items": items,
+    }
+
+
+@router.post("/ai-generate")
+async def ai_generate_ui_component(
+    payload: AiGeneratePayload,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Generate a UI component draft from a natural-language prompt.
+
+    The draft is validated and normalized but never persisted; the admin still
+    has to save it via POST /ui-components. When no chat model is available or
+    the model call/parse/contract check fails, answer 503 with a readable
+    Chinese reason (never a made-up fallback template).
+    """
+    main_id = _main_id(current_user)
+    prompt_text = payload.prompt.strip()
+    if not prompt_text:
+        raise _bad("prompt 不能为空")
+    requested_kind = _validate_kind(payload.kind) if payload.kind not in (None, "") else None
+    requested_display = (
+        _validate_display(payload.display) if payload.display not in (None, "") else None
+    )
+    current_html = payload.currentHtml
+    if current_html is not None:
+        if not isinstance(current_html, str):
+            raise _bad("currentHtml 必须是字符串")
+        if len(current_html) > MAX_HTML_CHARS:
+            raise _bad(f"currentHtml 过长（最多 {MAX_HTML_CHARS} 字符）")
+
+    # Optional references to the component being edited: its own key may be
+    # reused without getting a -2 suffix.
+    current_ids = {
+        str(value).strip()
+        for value in (payload.id, payload.componentId, payload.currentId, payload.currentComponentId)
+        if value is not None and str(value).strip()
+    }
+    current_keys = {
+        str(value).strip()
+        for value in (payload.key, payload.currentKey)
+        if value is not None and str(value).strip()
+    }
+    rows = await get_db()[COLLECTION].find(
+        {"main_id": main_id}, {"_id": 1, "key": 1}
+    ).to_list(length=50000)
+    taken_keys: set[str] = set()
+    current_key = ""
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        row_key = str(row.get("key") or "")
+        if not row_key:
+            continue
+        is_current = row_key in current_keys or str(row.get("_id") or "") in current_ids
+        if is_current:
+            current_key = current_key or row_key
+            continue
+        taken_keys.add(row_key)
+
+    config, unavailable_reason = await _resolve_chat_model(main_id)
+    if config is None:
+        raise _ai_unavailable(
+            f"AI 生成暂不可用：{unavailable_reason or '未找到当前租户可用的对话模型'}。"
+            "请先在模型管理中配置并启用默认对话模型。"
+        )
+    model_info = {
+        "name": config["model_name"],
+        "displayName": config["display_name"],
+        "instanceId": config["instance_id"],
+    }
+    system, user = _build_ai_component_prompt(
+        prompt=prompt_text,
+        kind=requested_kind,
+        display=requested_display,
+        existing_keys=sorted(taken_keys),
+        current_key=current_key or None,
+        current_html=current_html,
+    )
+    try:
+        text = await _call_chat_completions(
+            config, system, user, max_tokens=AI_MAX_TOKENS, timeout_s=AI_TIMEOUT_SECONDS
+        )
+        raw = _extract_json_object(text)
+    except (
+        ModelCallError,
+        SuggestionInvalid,
+        httpx.HTTPError,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ) as exc:
+        reason = str(exc).strip()[:200] or "未知错误"
+        raise _ai_unavailable(
+            f"AI 生成失败：模型调用或解析失败（{reason}），请稍后重试或检查默认对话模型配置。"
+        ) from exc
+    try:
+        draft = _normalize_ai_draft(
+            raw,
+            taken_keys=taken_keys,
+            requested_kind=requested_kind,
+            requested_display=requested_display,
+        )
+    except _AiDraftInvalid as exc:
+        reason = str(exc).strip()[:300] or "未知错误"
+        raise _ai_unavailable(f"AI 生成失败：模型返回的组件不符合契约（{reason}），请重试。") from exc
+    return {"ok": True, "draft": draft, "model": model_info}
+
+
+@router.post("/import")
+async def import_ui_component(
+    payload: dict[str, Any] = Body(...),
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Import one component from an exported bundle or a bare HTML definition.
+
+    Body A: {format: "movo-ui-component@1", component: {...}, overwrite?: bool}
+    Body B: {html, key, name, title?, description?, kind? = "html",
+             display? = "inline", schema?, actions?, tags?, ttlSeconds?,
+             overwrite?: bool}
+    Existing keys are updated (version + 1) only when overwrite is true,
+    otherwise 409 "组件 key 已存在".
+    """
+    main_id = _main_id(current_user)
+    username = _username(current_user)
+    raw_overwrite = payload.get("overwrite")
+    if raw_overwrite is None:
+        overwrite = False
+    elif isinstance(raw_overwrite, bool):
+        overwrite = raw_overwrite
+    else:
+        raise _bad("overwrite 必须是布尔值")
+
+    if "format" in payload or "component" in payload:
+        if payload.get("format") != EXPORT_FORMAT:
+            raise _bad(f"format 只支持 {EXPORT_FORMAT}")
+        source = payload.get("component")
+        if not isinstance(source, dict):
+            raise _bad("component 必须是对象")
+        default_kind: str | None = None
+    else:
+        source = payload
+        default_kind = "html"
+
+    key = _validate_key(source.get("key"))
+    name = _text(source.get("name"), "name", 120, required=True)
+    title = _text(source.get("title"), "title", 200) or name
+    description = _text(source.get("description"), "description", 2000)
+    kind_value = source.get("kind")
+    if kind_value in (None, "") and default_kind is not None:
+        kind_value = default_kind
+    kind = _validate_kind(kind_value)
+    display = _validate_display(source.get("display"))
+    schema = _validate_schema(source.get("schema"))
+    actions = _validate_actions(source.get("actions"))
+    html = _validate_html(source.get("html"))
+    tags = _validate_tags(source.get("tags"))
+    ttl_seconds = _validate_ttl_seconds(source.get("ttlSeconds"))
+
+    db = get_db()
+    await _ensure_indexes()
+    existing = await db[COLLECTION].find_one({"main_id": main_id, "key": key})
+    if existing is not None and not overwrite:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="组件 key 已存在")
+
+    now = _now()
+    fields: dict[str, Any] = {
+        "name": name,
+        "title": title,
+        "description": description,
+        "kind": kind,
+        "display": display,
+        "schema": schema,
+        "actions": actions,
+        "html": html,
+        "tags": tags,
+        "ttl_seconds": ttl_seconds,
+    }
+    imported = 0
+    updated = 0
+
+    async def _overwrite(existing_doc: dict[str, Any]) -> dict[str, Any]:
+        update = {
+            **fields,
+            "version": int(existing_doc.get("version") or 1) + 1,
+            "updated_at": now,
+            "updated_by": username,
+        }
+        result = await db[COLLECTION].update_one(
+            {"_id": existing_doc.get("_id"), "main_id": main_id}, {"$set": update}
+        )
+        fresh = await db[COLLECTION].find_one(
+            {"_id": existing_doc.get("_id"), "main_id": main_id}
+        )
+        if not result.matched_count or fresh is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="组件不存在")
+        return fresh
+
+    if existing is not None:
+        doc = await _overwrite(existing)
+        updated = 1
+    else:
+        doc = {
+            "_id": uuid.uuid4().hex,
+            "main_id": main_id,
+            "key": key,
+            **fields,
+            "layer": "L3",
+            "source_agent": "",
+            "version": 1,
+            "created_at": now,
+            "updated_at": now,
+            "created_by": username,
+            "updated_by": username,
+        }
+        try:
+            await db[COLLECTION].insert_one(doc)
+            imported = 1
+        except DuplicateKeyError:
+            # A concurrent import created the same key between find_one and insert.
+            existing = await db[COLLECTION].find_one({"main_id": main_id, "key": key})
+            if existing is None or not overwrite:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="组件 key 已存在")
+            doc = await _overwrite(existing)
+            updated = 1
+
+    usage = await _page_ids_by_agent(main_id)
+    return {
+        "imported": imported,
+        "updated": updated,
+        "skipped": 0,
+        "items": [_serialize(doc, used_by=usage.get(key, []))],
+    }
+
+
+@router.get("/{component_id}/export")
+async def export_ui_component(
+    component_id: str,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Export one component as a portable bundle (no id / usage / layer)."""
+    main_id = _main_id(current_user)
+    doc = await _require_component(main_id, component_id)
+    return {
+        "format": EXPORT_FORMAT,
+        "exportedAt": utc_iso(_now()),
+        "component": {
+            "key": str(doc.get("key") or ""),
+            "name": str(doc.get("name") or ""),
+            "title": str(doc.get("title") or ""),
+            "description": str(doc.get("description") or ""),
+            "kind": str(doc.get("kind") or "form"),
+            "display": str(doc.get("display") or "inline"),
+            "schema": doc.get("schema") if isinstance(doc.get("schema"), dict) else {},
+            "actions": list(doc.get("actions") or []),
+            "html": str(doc.get("html") or ""),
+            "tags": [str(item) for item in (doc.get("tags") or [])],
+            "ttlSeconds": _doc_ttl_seconds(doc),
+        },
     }
 
 
@@ -565,6 +1031,7 @@ async def create_ui_component(
         "actions": _validate_actions(data.get("actions") if "actions" in data else []),
         "html": _validate_html(data.get("html") if "html" in data else ""),
         "tags": _validate_tags(data.get("tags") if "tags" in data else []),
+        "ttl_seconds": _validate_ttl_seconds(data.get("ttlSeconds") if "ttlSeconds" in data else None),
         "layer": _validate_layer(data.get("layer")),
         "source_agent": _text(data.get("sourceAgent"), "sourceAgent", 64),
         "version": 1,
@@ -621,6 +1088,8 @@ async def update_ui_component(
         update["html"] = _validate_html(data.get("html"))
     if "tags" in data:
         update["tags"] = _validate_tags(data.get("tags"))
+    if "ttlSeconds" in data:
+        update["ttl_seconds"] = _validate_ttl_seconds(data.get("ttlSeconds"))
     if "layer" in data and data.get("layer") not in (None, ""):
         update["layer"] = _validate_layer(data.get("layer"))
     if "sourceAgent" in data:

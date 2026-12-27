@@ -383,6 +383,67 @@ class InternalCapabilityCatalog:
                 timeout_ms=300_000,
                 idempotent=False,
             ),
+            _definition(
+                capability_ref="report.start@v1", tool_name="report_start", domain="artifact",
+                display_name="开始渐进报告",
+                description=(
+                    "Start a long-running market-insight report as a live preview job. Call this AFTER the first quick searches and BEFORE writing the long body. "
+                    "Pass a title and an outline of sections; optionally pass a structured overview (summary, short HTML bullet points) the user can read immediately. "
+                    "It returns a jobId and renders a live task card that stays 'running' while sections stream in. Then write each section's HTML body yourself and call report_section for each, followed by report_finish with the reference list. "
+                    "Do not call this for a short answer or when the user only asks a quick factual question. Never mention jobId/pushToken in the visible reply."
+                ),
+                input_schema=_object({
+                    "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                    "subtitle": {"type": "string", "maxLength": 200},
+                    "brief": {"type": "string", "maxLength": 300, "description": "Scope / data cut-off note shown under the title."},
+                    "outline": {"type": "array", "minItems": 1, "maxItems": 16, "items": _object({
+                        "id": {"type": "string", "maxLength": 32, "description": "short lowercase slug; s1..sN when omitted"},
+                        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+                    }, ("title",))},
+                    "summary": {"type": "string", "maxLength": 12000, "description": "Structured overview as a short HTML fragment (e.g. <ul><li>…</li></ul>) with [S#] citations."},
+                }, ("title", "outline")),
+                risk_level="write", timeout_ms=30_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="report.section@v1", tool_name="report_section", domain="artifact",
+                display_name="写入报告章节（实时预览）",
+                description=(
+                    "Write one rendered section of the live report started by report_start. Pass jobId, sectionId and html (a self-contained HTML fragment: <h3>, <p>, <ul>, <table>…; no <script>, no <html>/<body>). "
+                    "Every call pushes progress and refreshes the preview the user is already viewing; the job stays running until report_finish. "
+                    "Write sections in order, calling this tool once per section. The page percent grows automatically; do not pass percent. "
+                    "Make every number traceable: cite [S1]… inline and return the same ids in report_finish references."
+                ),
+                input_schema=_object({
+                    "jobId": {"type": "string", "maxLength": 80, "description": "jobId returned by report_start; may be omitted to use the latest draft in this conversation."},
+                    "sectionId": {"type": "string", "minLength": 1, "maxLength": 32},
+                    "html": {"type": "string", "minLength": 1, "maxLength": 60000},
+                    "note": {"type": "string", "maxLength": 300},
+                }, ("sectionId", "html")),
+                risk_level="write", timeout_ms=30_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="report.finish@v1", tool_name="report_finish", domain="artifact",
+                display_name="完成报告并保存为可编辑文档",
+                description=(
+                    "Finalize the live report: requires every section to be written (otherwise it returns sections_pending). "
+                    "Pass the reference list (id like S1, title, url, publisher, date) so the document ends with a 参考文献 section. "
+                    "It persists the final HTML as an editable artifact, marks the job done at 100% and returns citation warnings (ids cited but missing from references, or listed but unused). "
+                    "Afterwards reply to the user briefly: key findings and data cut-off; do not repeat the whole report and do not expose jobId/pushToken."
+                ),
+                input_schema=_object({
+                    "jobId": {"type": "string", "maxLength": 80},
+                    "title": {"type": "string", "maxLength": 120},
+                    "references": {"type": "array", "maxItems": 80, "items": _object({
+                        "id": {"type": "string", "maxLength": 8},
+                        "title": {"type": "string", "maxLength": 300},
+                        "url": {"type": "string", "maxLength": 1000},
+                        "publisher": {"type": "string", "maxLength": 120},
+                        "date": {"type": "string", "maxLength": 40},
+                    }, ("title",))},
+                    "summary": {"type": "string", "maxLength": 12000, "description": "Optional final structured overview (replaces the one given at start)."},
+                }),
+                risk_level="write", timeout_ms=60_000, idempotent=False,
+            ),
         )
 
     async def list_enabled(self, tenant_id: str, user_id: str) -> list[CapabilityDefinition]:

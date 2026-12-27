@@ -73,6 +73,32 @@ export interface JobArtifactPublic {
   createdAt?: string
 }
 
+export interface JobPreviewSection {
+  id: string
+  title: string
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | string
+  note?: string
+  citations?: string[]
+}
+
+/** Preview metadata carried in JobState (never the html itself). */
+export interface JobPreviewMeta {
+  version: number
+  title?: string
+  summary?: string
+  sections?: JobPreviewSection[]
+  updatedAt?: number | string
+}
+
+/** Full in-progress draft html fetched from GET /jobs/{jobId}/preview. */
+export interface JobPreview extends JobPreviewMeta {
+  jobId: string
+  html: string
+  status?: string
+  percent?: number
+  stage?: string
+}
+
 export interface JobState {
   jobId: string
   status: string
@@ -84,6 +110,7 @@ export interface JobState {
   seq?: number
   updatedAt?: number | string
   artifact?: JobArtifactRef | null
+  preview?: JobPreviewMeta | null
 }
 
 export type InteractionStatus = 'pending' | 'submitted' | 'expired' | 'cancelled'
@@ -475,6 +502,23 @@ export async function getJob(jobId: string, options: InteractionAuthOptions = {}
   const body = await requestJson<any>(`/jobs/${encodeURIComponent(jobId)}`, { authToken: options.authToken })
   const job = body && typeof body === 'object' && body.job && typeof body.job === 'object' ? body.job : body
   return normalizeJobState(job, jobId)
+}
+
+/**
+ * In-progress HTML draft of a progressive job. Available as soon as the
+ * structured overview exists, while the job is still running; the html is
+ * refetched whenever JobState.preview.version advances.
+ */
+export async function getJobPreview(jobId: string, options: InteractionAuthOptions = {}): Promise<JobPreview> {
+  const body = await requestJson<any>(`/jobs/${encodeURIComponent(jobId)}/preview`, { authToken: options.authToken })
+  const preview = body && typeof body === 'object' && body.preview && typeof body.preview === 'object' ? body.preview : body
+  return {
+    ...preview,
+    jobId: String(preview?.jobId || jobId),
+    html: String(preview?.html || ''),
+    version: Number(preview?.version || 0),
+    sections: Array.isArray(preview?.sections) ? preview.sections : [],
+  } as JobPreview
 }
 
 /** Server-side job artifacts of one conversation; `url` is directly usable in `<img src>`. */

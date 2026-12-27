@@ -183,6 +183,9 @@ from app.api.endpoints import uploads as upload_endpoints
 app.include_router(upload_endpoints.router, prefix="/api")
 # T-0096: editable HTML artifacts (versions/comments REST API).
 app.include_router(artifact_documents.router, prefix="/api")
+# T-0096 follow-up: multi-format export (md/docx/pdf) for editable HTML artifacts.
+from app.api.endpoints import artifact_exports
+app.include_router(artifact_exports.router, prefix="/api")
 app.include_router(events_v1.router, prefix="/api")
 app.include_router(themes.router, prefix="/api")
 app.include_router(chat_file_preview.router, prefix="/api")

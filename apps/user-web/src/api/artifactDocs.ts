@@ -6,6 +6,7 @@
  *   GET    /artifacts/{id}
  *   GET    /artifacts/{id}/versions/{n}
  *   GET    /artifacts/{id}/download?version=n
+ *   GET    /artifacts/{id}/export?format=md|docx|pdf&version=n
  *   POST   /artifacts/{id}/versions
  *   POST   /artifacts/{id}/comments
  *   DELETE /artifacts/{id}/comments/{cid}
@@ -383,6 +384,18 @@ function safeFilename(name: string): string {
   return cleaned || 'artifact.html'
 }
 
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => { try { URL.revokeObjectURL(url) } catch { /* noop */ } }, 4000)
+}
+
 export interface ArtifactDownloadOptions extends ArtifactAuthOptions {
   /** Version to download; omitted = server current version. */
   version?: number
@@ -404,14 +417,53 @@ export async function downloadArtifactFile(id: string, options: ArtifactDownload
     filename = `${base}${options.version ? `-v${options.version}` : ''}.html`
   }
   if (!/\.html?$/i.test(filename)) filename += '.html'
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.style.display = 'none'
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-  window.setTimeout(() => { try { URL.revokeObjectURL(url) } catch { /* noop */ } }, 4000)
+  triggerBlobDownload(blob, filename)
+  return filename
+}
+
+/* ------------------------------------------------------------------ */
+/* Multi-format export (md / docx / pdf)                               */
+/* ------------------------------------------------------------------ */
+
+export type ArtifactExportFormat = 'md' | 'docx' | 'pdf'
+
+export interface ArtifactExportOptions extends ArtifactAuthOptions {
+  /** Version to export; omitted = server current version. */
+  version?: number
+  /** Title used for the saved filename when the server sends no Content-Disposition name. */
+  fallbackName?: string
+}
+
+const ARTIFACT_EXPORT_META: Record<ArtifactExportFormat, { ext: string; accept: string }> = {
+  md: { ext: '.md', accept: 'text/markdown, text/plain, */*' },
+  docx: { ext: '.docx', accept: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/octet-stream, */*' },
+  pdf: { ext: '.pdf', accept: 'application/pdf, application/octet-stream, */*' },
+}
+
+/**
+ * Fetch `/artifacts/{id}/export` with auth and trigger a browser download of
+ * the requested format (md / docx / pdf). Non-2xx responses throw
+ * `ArtifactHttpError` (e.g. `export_unavailable` when docx/pdf rendering failed).
+ */
+export async function exportArtifactFile(
+  id: string,
+  format: ArtifactExportFormat,
+  options: ArtifactExportOptions = {},
+): Promise<string> {
+  const meta = ARTIFACT_EXPORT_META[format]
+  if (!meta) throw new ArtifactHttpError(400, 'invalid_format', `Unsupported export format: ${String(format)}`)
+  const qs = queryString({ format, version: options.version })
+  const response = await fetch(`${API_BASE}/artifacts/${encodeURIComponent(id)}/export${qs}`, {
+    headers: { Accept: meta.accept, ...authHeaders(options.authToken) },
+  })
+  if (!response.ok) throw await readHttpError(response)
+  const blob = await response.blob()
+  let filename = filenameFromDisposition(response.headers.get('Content-Disposition'))
+  if (!filename) {
+    const base = safeFilename(options.fallbackName || 'artifact').replace(/\.(?:html?|markdown|docx?|pdf|txt|xlsx?)$/i, '')
+    filename = `${base}${options.version ? `-v${options.version}` : ''}${meta.ext}`
+  }
+  if (!filename.toLowerCase().endsWith(meta.ext)) filename += meta.ext
+  triggerBlobDownload(blob, filename)
   return filename
 }

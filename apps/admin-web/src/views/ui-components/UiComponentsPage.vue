@@ -14,7 +14,15 @@
         </p>
       </div>
       <div class="page-head-actions">
-        <n-button secondary @click="openImport">
+        <n-button secondary @click="openAiGenerate">
+          <template #icon><n-icon :component="SparklesOutline" /></template>
+          AI 生成
+        </n-button>
+        <n-button secondary @click="openImport('html')">
+          <template #icon><n-icon :component="CloudUploadOutline" /></template>
+          导入
+        </n-button>
+        <n-button secondary @click="openImport('agent')">
           <template #icon><n-icon :component="DownloadOutline" /></template>
           从 Agent 导入
         </n-button>
@@ -189,7 +197,15 @@
                 <template #icon><n-icon :component="AddOutline" /></template>
                 新建组件
               </n-button>
-              <n-button secondary @click="openImport">
+              <n-button secondary @click="openAiGenerate">
+                <template #icon><n-icon :component="SparklesOutline" /></template>
+                AI 生成
+              </n-button>
+              <n-button secondary @click="openImport('html')">
+                <template #icon><n-icon :component="CloudUploadOutline" /></template>
+                导入
+              </n-button>
+              <n-button secondary @click="openImport('agent')">
                 <template #icon><n-icon :component="DownloadOutline" /></template>
                 从 Agent 导入
               </n-button>
@@ -208,7 +224,13 @@
       @saved="handleSaved"
     />
 
-    <UiComponentImportModal v-model:show="importVisible" @imported="handleImported" />
+    <UiComponentImportModal
+      v-model:show="importVisible"
+      :initial-tab="importInitialTab"
+      @imported="handleImported"
+    />
+
+    <UiComponentAiGenerateModal v-model:show="aiGenerateVisible" @generated="handleAiGenerated" />
   </div>
 </template>
 
@@ -231,23 +253,27 @@ import {
   AppsOutline,
   CloudOfflineOutline,
   CodeSlashOutline,
+  CloudUploadOutline,
   CubeOutline,
   DocumentTextOutline,
   DownloadOutline,
   PeopleOutline,
   RefreshOutline,
   SearchOutline,
+  SparklesOutline,
 } from '@vicons/ionicons5';
 import {
   createUiComponent,
   deleteUiComponent,
   listUiComponents,
   type UiComponent,
+  type UiComponentDraft,
   type UiComponentImportResult,
   type UiComponentInput,
   type UiComponentKind,
 } from '@/api/ui-components';
 import { formatAdminDateTime } from '@/composables/adminTimezone';
+import UiComponentAiGenerateModal from './UiComponentAiGenerateModal.vue';
 import UiComponentEditorDrawer from './UiComponentEditorDrawer.vue';
 import UiComponentImportModal from './UiComponentImportModal.vue';
 import UiComponentPreviewDrawer from './UiComponentPreviewDrawer.vue';
@@ -256,6 +282,7 @@ import { readUiComponentError } from './uiComponentErrors';
 defineOptions({ name: 'UiComponentsPage' });
 
 type KindFilter = 'all' | UiComponentKind;
+type ImportTab = 'agent' | 'html' | 'json';
 
 const message = useMessage();
 
@@ -270,8 +297,11 @@ const kindFilter = ref<KindFilter>('all');
 const previewVisible = ref(false);
 const previewComponent = ref<UiComponent | null>(null);
 const editorVisible = ref(false);
-const editingComponent = ref<UiComponent | null>(null);
+/** Saved component (edit mode), unsaved draft such as AI output (create mode), or null. */
+const editingComponent = ref<UiComponent | UiComponentDraft | null>(null);
 const importVisible = ref(false);
+const importInitialTab = ref<ImportTab>('agent');
+const aiGenerateVisible = ref(false);
 const duplicatingId = ref('');
 const deletingId = ref('');
 
@@ -392,12 +422,30 @@ function openPreview(component: UiComponent): void {
   previewVisible.value = true;
 }
 
-function openImport(): void {
+function openImport(tab: ImportTab = 'agent'): void {
+  importInitialTab.value = tab;
   importVisible.value = true;
+}
+
+function openAiGenerate(): void {
+  aiGenerateVisible.value = true;
+}
+
+/**
+ * Open the AI draft in the editor without persisting it: the draft has no
+ * server id yet, so the editor must treat it as a "create" form prefilled
+ * with the generated values. Saving is an explicit user action.
+ */
+function handleAiGenerated(draft: UiComponentDraft): void {
+  aiGenerateVisible.value = false;
+  // Draft carries no server id, so the editor opens in create mode and saving is explicit.
+  editingComponent.value = draft;
+  editorVisible.value = true;
 }
 
 function handleSaved(_component: UiComponent, mode: 'create' | 'edit'): void {
   editorVisible.value = false;
+  editingComponent.value = null;
   message.success(mode === 'edit' ? '组件已保存' : '组件已创建');
   void load();
 }
@@ -442,6 +490,9 @@ function cloneForCreate(component: UiComponent): UiComponentInput {
   };
   if (component.schema) payload.schema = JSON.parse(JSON.stringify(component.schema));
   if (component.actions) payload.actions = JSON.parse(JSON.stringify(component.actions));
+  if (typeof component.ttlSeconds === 'number' && Number.isFinite(component.ttlSeconds)) {
+    payload.ttlSeconds = component.ttlSeconds;
+  }
   return payload;
 }
 

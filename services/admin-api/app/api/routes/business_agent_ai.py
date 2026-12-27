@@ -268,7 +268,7 @@ def _content_text(message: Any) -> str:
 
 
 async def _call_chat_completions(
-    config: dict[str, Any], system: str, user: str, *, max_tokens: int = 3000
+    config: dict[str, Any], system: str, user: str, *, max_tokens: int = 3000, timeout_s: float = 55.0
 ) -> str:
     payload: dict[str, Any] = {
         "model": config["model_name"],
@@ -282,7 +282,7 @@ async def _call_chat_completions(
     }
     url = _model_url(config)
     headers = _model_headers(config)
-    timeout = httpx.Timeout(55.0, connect=15.0)
+    timeout = httpx.Timeout(float(timeout_s), connect=15.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         response: httpx.Response | None = None
         for _attempt in range(3):
@@ -309,6 +309,9 @@ async def _call_chat_completions(
     message = (choices[0] or {}).get("message") if isinstance(choices[0], dict) else None
     text = _content_text(message)
     if not text.strip():
+        finish_reason = (choices[0] or {}).get("finish_reason") if isinstance(choices[0], dict) else None
+        if finish_reason == "length":
+            raise ModelCallError("模型思考内容耗尽了 max_tokens，未产出正文（请提高 max_tokens 或精简输入）")
         raise ModelCallError("模型未返回内容")
     return text
 

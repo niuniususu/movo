@@ -51,6 +51,8 @@ export interface UiComponent {
   actions?: UiComponentAction[];
   html?: string;
   tags?: string[];
+  /** Page lifetime in seconds (5–86400); backend default is 1800. */
+  ttlSeconds?: number;
   layer?: UiComponentLayer;
   sourceAgent?: string;
   version?: number;
@@ -72,6 +74,8 @@ export interface UiComponentInput {
   actions?: UiComponentAction[];
   html?: string;
   tags?: string[];
+  /** Page lifetime in seconds (5–86400); omit / null to use the backend default 1800. */
+  ttlSeconds?: number | null;
   layer?: UiComponentLayer;
 }
 
@@ -80,6 +84,71 @@ export interface UiComponentImportResult {
   updated: number;
   skipped: number;
   items?: UiComponent[];
+}
+
+/**
+ * An unsaved component definition. Used by AI draft generation, export bundles
+ * and as an editor prefill. It deliberately carries no library `id`, so saving
+ * an AI draft always creates a new component and never updates an existing one.
+ */
+export interface UiComponentDraft {
+  key: string;
+  name: string;
+  title?: string;
+  description?: string;
+  kind: UiComponentKind;
+  display: UiComponentDisplay;
+  schema?: UiComponentSchema;
+  actions?: UiComponentAction[];
+  html: string;
+  tags?: string[];
+  ttlSeconds?: number;
+}
+
+/** `POST /api/ui-components/ai-generate` request body. */
+export interface UiComponentAiGenerateInput {
+  prompt: string;
+  kind?: UiComponentKind;
+  display?: UiComponentDisplay;
+  agentId?: string;
+  currentHtml?: string;
+}
+
+/** Backend currently returns `{name, displayName, instanceId}`; older callers may see a plain string. */
+export type UiComponentAiModelInfo =
+  | string
+  | { name?: string; displayName?: string; instanceId?: string; [key: string]: any };
+
+export interface UiComponentAiGenerateResult {
+  ok: boolean;
+  draft: UiComponentDraft;
+  model?: UiComponentAiModelInfo;
+}
+
+/** Versioned export bundle produced by `GET /api/ui-components/{id}/export`. */
+export interface UiComponentImportBundle {
+  format: 'movo-ui-component@1';
+  component: Record<string, any>;
+}
+
+export interface UiComponentExportResult {
+  format: string;
+  exportedAt: string;
+  component: UiComponentDraft;
+}
+
+/** `POST /api/ui-components/import` request body. */
+export interface UiComponentImportPayload {
+  bundle?: UiComponentImportBundle;
+  html?: string;
+  key?: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  kind?: UiComponentKind;
+  display?: UiComponentDisplay;
+  ttlSeconds?: number;
+  overwrite?: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -178,6 +247,11 @@ function countValue(value: unknown): number {
   return 0;
 }
 
+/** TTL is numeric only; null / "" / NaN from the API are treated as "not set". */
+function normalizeTtlSeconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 function normalizeUiComponent(raw: any): UiComponent {
   const record: RawRecord = asRecord(raw) ?? {};
   const key = clean(record.key);
@@ -204,6 +278,7 @@ function normalizeUiComponent(raw: any): UiComponent {
   const usedBy = normalizeAgentNames(record.usedBy ?? record.used_by);
   const usageRaw = record.usageCount ?? record.usage_count;
   const usageCount = typeof usageRaw === 'number' && Number.isFinite(usageRaw) ? usageRaw : undefined;
+  const ttlSeconds = normalizeTtlSeconds(record.ttlSeconds);
 
   return {
     id,
@@ -217,6 +292,7 @@ function normalizeUiComponent(raw: any): UiComponent {
     actions,
     html,
     tags,
+    ttlSeconds,
     layer,
     sourceAgent,
     version,
@@ -254,6 +330,37 @@ function normalizeComponentList(raw: any): UiComponent[] {
       ? payload.items
       : [];
   return rows.filter((row) => asRecord(row) !== null).map(normalizeUiComponent);
+}
+
+/** Project the full component record onto the export / draft shape (no id or usage stats). */
+function draftFromComponent(component: UiComponent): UiComponentDraft {
+  return {
+    key: component.key,
+    name: component.name,
+    title: component.title,
+    description: component.description,
+    kind: component.kind,
+    display: component.display,
+    schema: component.schema,
+    actions: component.actions,
+    html: component.html ?? '',
+    tags: component.tags,
+    ttlSeconds: component.ttlSeconds,
+  };
+}
+
+function normalizeImportResult(raw: any): UiComponentImportResult {
+  const payload: RawRecord = asRecord(unwrapUiPayload(raw)) ?? {};
+  const result: UiComponentImportResult = {
+    imported: countValue(payload.imported),
+    updated: countValue(payload.updated),
+    skipped: countValue(payload.skipped),
+    items: [],
+  };
+  if (Array.isArray(payload.items)) {
+    result.items = payload.items.filter((row: unknown) => asRecord(row) !== null).map(normalizeUiComponent);
+  }
+  return result;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -309,14 +416,68 @@ export async function deleteUiComponent(id: string): Promise<void> {
  */
 export async function importUiComponentsFromAgent(agentId: string): Promise<UiComponentImportResult> {
   const { data } = await apiClient.post<any>('/api/ui-components/import-from-agent', { agentId });
-  const payload: RawRecord = asRecord(unwrapUiPayload(data)) ?? {};
-  const result: UiComponentImportResult = {
-    imported: countValue(payload.imported),
-    updated: countValue(payload.updated),
-    skipped: countValue(payload.skipped),
+  return normalizeImportResult(data);
+}
+
+/**
+ * `POST /api/ui-components/ai-generate`
+ * Returns an unsaved draft; callers must open it in the editor and let the user
+ * review / save explicitly (this function never persists anything).
+ */
+export async function aiGenerateUiComponent(payload: UiComponentAiGenerateInput): Promise<UiComponentAiGenerateResult> {
+  const body: RawRecord = { prompt: payload.prompt };
+  if (payload.kind) body.kind = payload.kind;
+  if (payload.display) body.display = payload.display;
+  if (typeof payload.agentId === 'string' && payload.agentId.trim()) body.agentId = payload.agentId.trim();
+  if (typeof payload.currentHtml === 'string' && payload.currentHtml) body.currentHtml = payload.currentHtml;
+  const { data } = await apiClient.post<any>('/api/ui-components/ai-generate', body, { timeout: 240000 });
+  const record: RawRecord = asRecord(unwrapUiPayload(data)) ?? {};
+  const rawDraft: RawRecord = asRecord(record.draft) ?? {};
+  const rawModel = record.model;
+  const modelRecord = asRecord(rawModel);
+  let model: UiComponentAiModelInfo | undefined;
+  if (typeof rawModel === 'string' && rawModel.trim()) model = rawModel.trim();
+  else if (modelRecord) model = modelRecord as UiComponentAiModelInfo;
+  return {
+    ok: record.ok !== false,
+    draft: draftFromComponent(normalizeUiComponent(rawDraft)),
+    model,
   };
-  if (Array.isArray(payload.items)) {
-    result.items = payload.items.filter((row: unknown) => asRecord(row) !== null).map(normalizeUiComponent);
+}
+
+/** `POST /api/ui-components/import` — paste HTML, a raw component or an export bundle. */
+export async function importUiComponent(payload: UiComponentImportPayload): Promise<UiComponentImportResult> {
+  const body: RawRecord = {};
+  if (payload.bundle) {
+    // Current admin-api reads the bundle fields at the top level (`format` + `component`);
+    // send them alongside the `bundle` wrapper so either request shape is accepted.
+    body.bundle = payload.bundle;
+    body.format = payload.bundle.format;
+    body.component = payload.bundle.component;
+  } else {
+    if (typeof payload.html !== 'string') throw new Error('导入需要提供 html 或 bundle');
+    body.html = payload.html;
+    if (payload.key !== undefined) body.key = payload.key;
+    if (payload.name !== undefined) body.name = payload.name;
+    if (payload.title !== undefined) body.title = payload.title;
+    if (payload.description !== undefined) body.description = payload.description;
+    if (payload.kind !== undefined) body.kind = payload.kind;
+    if (payload.display !== undefined) body.display = payload.display;
+    if (payload.ttlSeconds !== undefined) body.ttlSeconds = payload.ttlSeconds;
   }
-  return result;
+  if (payload.overwrite !== undefined) body.overwrite = payload.overwrite;
+  const { data } = await apiClient.post<any>('/api/ui-components/import', body);
+  return normalizeImportResult(data);
+}
+
+/** `GET /api/ui-components/{id}/export` — returns the versioned export bundle. */
+export async function exportUiComponent(id: string): Promise<UiComponentExportResult> {
+  const { data } = await apiClient.get<any>(`/api/ui-components/${encodeURIComponent(id)}/export`);
+  const record: RawRecord = asRecord(unwrapUiPayload(data)) ?? {};
+  const rawComponent: RawRecord = asRecord(record.component) ?? {};
+  return {
+    format: clean(record.format) || 'movo-ui-component@1',
+    exportedAt: clean(record.exportedAt) || clean(record.exported_at),
+    component: draftFromComponent(normalizeUiComponent(rawComponent)),
+  };
 }

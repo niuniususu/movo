@@ -291,6 +291,9 @@ function pageFromComponent(item: UiComponent): PipelineDraft['pages'][number] {
   if (item.kind === 'component' && Array.isArray(item.actions) && item.actions.length) {
     page.actions = mapActions(item.actions);
   }
+  if (typeof item.ttlSeconds === 'number' && Number.isFinite(item.ttlSeconds)) {
+    page.ttlSeconds = item.ttlSeconds;
+  }
   return page;
 }
 

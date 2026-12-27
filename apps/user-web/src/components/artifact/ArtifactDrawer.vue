@@ -15,6 +15,7 @@ import {
   addArtifactComment,
   deleteArtifactComment,
   downloadArtifactFile,
+  exportArtifactFile,
   getArtifactDetail,
   getArtifactVersion,
   saveArtifactVersion,
@@ -22,6 +23,7 @@ import {
   type ArtifactComment,
   type ArtifactCommentAnchor,
   type ArtifactDetail,
+  type ArtifactExportFormat,
   type ArtifactInfo,
   type ArtifactVersionInfo,
   type ArtifactVersionResponse,
@@ -69,6 +71,9 @@ const frameReady = ref(false)
 const saving = ref(false)
 const submittingComments = ref(false)
 const downloading = ref(false)
+const exportingFormat = ref<ArtifactExportFormat | ''>('')
+const exportMenuOpen = ref(false)
+const exportMenuRef = ref<HTMLElement | null>(null)
 const busy = ref(false)
 const noticeText = ref('')
 const noticeKind = ref<ArtifactNoticeKind>('info')
@@ -83,6 +88,12 @@ const openComments = computed(() => comments.value.filter((item) => item.status 
 const closedComments = computed(() => comments.value.filter((item) => item.status !== 'open'))
 const isLatest = computed(() => loaded.value && viewVersion.value === currentVersion.value)
 const canSubmit = computed(() => loaded.value && isLatest.value && openComments.value.length > 0 && !busy.value && !submittingComments.value)
+const exportBusy = computed(() => exportingFormat.value !== '')
+const EXPORT_OPTIONS: ReadonlyArray<{ format: ArtifactExportFormat; label: string }> = [
+  { format: 'md', label: 'Markdown (.md)' },
+  { format: 'docx', label: 'Word (.docx)' },
+  { format: 'pdf', label: 'PDF (.pdf)' },
+]
 const versionOptions = computed<ArtifactVersionInfo[]>(() => {
   const list = [...versions.value]
   const seen = new Set(list.map((item) => item.version))
@@ -137,6 +148,7 @@ function errorText(error: unknown): string {
       case 'comment_not_open':
       case 'comment_not_open_or_missing': return '评论状态已变化（可能已提交或已删除）。'
       case 'too_many_comments': return '未解决评论过多（最多 500 条）。'
+      case 'export_unavailable': return '文档导出服务暂时不可用，请稍后重试。'
       default: return error.message || '操作失败，请稍后重试。'
     }
   }
@@ -182,6 +194,7 @@ async function open(id: string): Promise<void> {
   setNotice('', 'info')
   updateAvailable.value = 0
   versionsPanelOpen.value = false
+  exportMenuOpen.value = false
   mode.value = 'view'
   frameReady.value = false
   detail.value = null
@@ -342,9 +355,19 @@ function onWindowMessage(event: MessageEvent): void {
   }
 }
 
-onMounted(() => { window.addEventListener('message', onWindowMessage) })
+function onDocumentClick(event: MouseEvent): void {
+  if (!exportMenuOpen.value) return
+  const root = exportMenuRef.value
+  if (root && event.target instanceof Node && !root.contains(event.target)) exportMenuOpen.value = false
+}
+
+onMounted(() => {
+  window.addEventListener('message', onWindowMessage)
+  document.addEventListener('click', onDocumentClick)
+})
 onUnmounted(() => {
   window.removeEventListener('message', onWindowMessage)
+  document.removeEventListener('click', onDocumentClick)
   if (serializeResolver || serializeRejecter) settleSerialize('', new Error('artifact-drawer-unmounted'))
 })
 
@@ -612,6 +635,41 @@ async function onDownload(): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
+/* Export (Markdown / Word / PDF)                                      */
+/* ------------------------------------------------------------------ */
+
+function toggleExportMenu(): void {
+  if (!loaded.value || exportBusy.value) return
+  exportMenuOpen.value = !exportMenuOpen.value
+}
+
+async function onExport(format: ArtifactExportFormat): Promise<void> {
+  const id = props.artifactId
+  if (!id || !loaded.value || exportBusy.value) return
+  exportMenuOpen.value = false
+  exportingFormat.value = format
+  try {
+    await exportArtifactFile(id, format, {
+      version: viewVersion.value || undefined,
+      authToken: props.authToken,
+      fallbackName: artifact.value?.title || title.value || '路书',
+    })
+    if (props.artifactId !== id) return
+    const selected = EXPORT_OPTIONS.find((item) => item.format === format)
+    setNotice(`已开始下载 ${selected?.label || format} 文件。`, 'success')
+  } catch (error) {
+    if (props.artifactId !== id) return
+    if (error instanceof ArtifactHttpError && error.code === 'export_unavailable') {
+      setNotice(error.message ? `导出失败：${error.message}` : '导出失败：文档导出服务暂时不可用，请稍后重试。', 'error')
+    } else {
+      setNotice(`导出失败：${errorText(error)}`, 'error')
+    }
+  } finally {
+    exportingFormat.value = ''
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Reacting to new versions / open requests                            */
 /* ------------------------------------------------------------------ */
 
@@ -672,6 +730,29 @@ watch(() => props.show, (value) => {
             <span v-if="!isLatest && loaded" class="ad__readonly-tag" data-artifact-readonly>历史版本 · 只读</span>
             <span class="ad__spacer"></span>
             <button type="button" class="ad__btn" data-artifact-download :disabled="downloading || !loaded" @click="onDownload">{{ downloading ? '下载中…' : '下载' }}</button>
+            <div ref="exportMenuRef" class="ad__export" data-artifact-export>
+              <button
+                type="button"
+                class="ad__btn"
+                data-artifact-export-toggle
+                aria-haspopup="menu"
+                :aria-expanded="exportMenuOpen"
+                :disabled="!loaded || exportBusy"
+                @click="toggleExportMenu"
+              >{{ exportingFormat ? '导出中…' : '导出为' }} ▾</button>
+              <div v-if="exportMenuOpen" class="ad__export-menu" role="menu" data-artifact-export-menu>
+                <button
+                  v-for="opt in EXPORT_OPTIONS"
+                  :key="opt.format"
+                  type="button"
+                  role="menuitem"
+                  class="ad__export-item"
+                  :data-artifact-export-format="opt.format"
+                  :disabled="!loaded || exportBusy"
+                  @click="onExport(opt.format)"
+                >{{ opt.label }}</button>
+              </div>
+            </div>
             <button type="button" class="ad__close" data-artifact-close aria-label="关闭" @click="emit('update:show', false)">×</button>
           </div>
           <div class="ad__row ad__row--tools">
@@ -805,6 +886,11 @@ watch(() => props.show, (value) => {
 .ad__btn--ghost { color: #475569; }
 .ad__btn--submit { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
 .ad__btn--submit:hover:not(:disabled) { background: #dbeafe; }
+.ad__export { position: relative; display: inline-flex; }
+.ad__export-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; min-width: 168px; display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14); }
+.ad__export-item { border: 0; border-radius: 6px; background: transparent; color: #334155; padding: 6px 10px; font-size: 12.5px; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+.ad__export-item:hover:not(:disabled) { background: #f1f5f9; }
+.ad__export-item:disabled { opacity: .55; cursor: default; }
 .ad__close { border: 0; background: transparent; color: #64748b; font-size: 22px; line-height: 1; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; }
 .ad__close:hover { background: #e2e8f0; color: #0f172a; }
 .ad__version-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #64748b; }
