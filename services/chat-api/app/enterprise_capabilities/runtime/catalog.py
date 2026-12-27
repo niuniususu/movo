@@ -25,6 +25,7 @@ from app.enterprise_capabilities.pdf_editing import (
     pdf_retain_pages_input_schema,
     pdf_retain_pages_output_schema,
 )
+from app.enterprise_capabilities.blocks.service import ui_block_input_schema
 from .timeouts import (
     CONTENT_PRODUCTION_INACTIVITY_TIMEOUT_MS,
     CONTENT_PRODUCTION_TOTAL_TIMEOUT_MS,
@@ -382,6 +383,21 @@ class InternalCapabilityCatalog:
                 risk_level="write",
                 timeout_ms=300_000,
                 idempotent=False,
+            ),
+            _definition(
+                capability_ref="ui.block@v1", tool_name="ui_block", domain="ui",
+                display_name="渲染业务块",
+                description=(
+                    "Render or update one structured MOVO business block in the conversation: KPI/metric cards, tables, comparison tables, charts, checklists, risk lists, task/progress cards, confirm cards, choice cards, forms, authorization cards, feedback cards, action cards, artifact entry cards, citations, error/retry cards and more. "
+                    "Use it when a structured card is clearly better than plain prose (metrics, multi-row data, progress, deliverables) or when the user must confirm, choose or fill something. Do not wrap ordinary short answers in a block. "
+                    "One call renders exactly one block. Pass a complete envelope {id,type,meta?,state?,payload,actions?}; type must be one of the whitelisted block types and payload holds type-specific JSON data only (no HTML shells or scripts). "
+                    "Reuse the same id to update a block in place: seq/version increment automatically. Omit state to use the type default (content blocks default to done; interaction blocks to pending; task blocks to running); state must be allowed for the chosen type. "
+                    "Interaction blocks (confirm/choice/clarify/form/slots/auth/feedback) stay pending until the user submits on the card: the server records the response and sets state=submitted, so never set submitted yourself and do not re-upsert that id afterwards. "
+                    "Actions may send a prompt, open/export an artifact, open a plain http/https URL, copy text, open an inline panel, or dismiss. Use op='remove' with blockId to delete a block. "
+                    "After upsert the user already sees the block: reply with a brief summary, do not repeat the whole payload and do not expose the tool JSON or blockId."
+                ),
+                input_schema=ui_block_input_schema(),
+                risk_level="write", timeout_ms=30_000, idempotent=False,
             ),
             _definition(
                 capability_ref="report.start@v1", tool_name="report_start", domain="artifact",

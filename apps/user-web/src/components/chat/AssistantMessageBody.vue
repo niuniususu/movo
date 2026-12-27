@@ -8,6 +8,7 @@ import AssistantMessageActions from './AssistantMessageActions.vue'
 import A2uiBlock from '../a2ui/A2uiBlock.vue'
 import { extractA2uiPayloads } from '../a2ui/extract'
 import JobCards from '../interaction/JobCards.vue'
+import ChatBlocks from '../blocks/ChatBlocks.vue'
 import InteractionInlineCard from '../interaction/InteractionInlineCard.vue'
 import { normalizeUiRun, readUiDirective, isCustomComponentDirective } from '../interaction/movoUi'
 import type { MovoUiRun } from '../interaction/movoUi'
@@ -168,6 +169,14 @@ const artifactPaths = computed(() => {
     @action="prompt => emit('a2ui-action', prompt)"
   />
   <JobCards :store="store" :auth-token="authToken" :session-id="sessionId" />
+  <!-- MOVO business blocks (protocol v1): fetched by blockId, polled while non-terminal. -->
+  <ChatBlocks
+    :store="store"
+    :auth-token="authToken"
+    :session-id="sessionId"
+    @prompt="text => emit('interaction-continuation', text)"
+    @open-artifact="p => emit('artifact-doc-open', p.artifactId)"
+  />
   <div v-if="artifactCards.length" class="movo-artifact-cards" data-movo-artifact-cards>
     <ArtifactCard
       v-for="card in artifactCards"

@@ -34,11 +34,13 @@ PAGE_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,47}$")
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{4,128}$")
 ARTIFACT_ID_RE = re.compile(r"^art_[0-9a-f]{16}$")
 DIRECTIVE_ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,128}$")
-# Standard types: open_form, job, artifact. Extension namespace: custom.<name>.
-TYPE_RE = re.compile(r"^(open_form|job|artifact|custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$")
+# Business block id (movo_ui.blocks.BLOCK_ID_RE re-exports this pattern).
+BLOCK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
+# Standard types: open_form, job, artifact, block. Extension namespace: custom.<name>.
+TYPE_RE = re.compile(r"^(open_form|job|artifact|block|custom\.[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$")
 CUSTOM_TYPE_PREFIX = "custom."
 CUSTOM_TYPE_ANY = "custom.*"
-BUILTIN_UI_TYPES = ("open_form", "job", "artifact")
+BUILTIN_UI_TYPES = ("open_form", "job", "artifact", "block")
 
 
 @dataclass
@@ -240,6 +242,16 @@ def _normalize_directive(raw: Any) -> dict[str, Any] | None:
         out["data"] = clean_data
         title_text = str(raw.get("title") or "").strip()[:MAX_ARTIFACT_TITLE_CHARS]
         out["title"] = title_text or "未命名文档"
+    elif type_name == "block":
+        # Business block protocol v1: the directive is only a pointer. The block
+        # (payload/meta/actions/state) is stored in movo_ui_blocks and fetched by
+        # the browser through GET /api/movo-ui/blocks/{blockId}; the handler adds
+        # blockType/seq/state/version after loading and ownership checks.
+        block_id = raw.get("blockId")
+        if not isinstance(block_id, str) or not BLOCK_ID_RE.match(block_id.strip()):
+            _reject("invalid blockId %r", str(block_id)[:80])
+            return None
+        out["blockId"] = block_id.strip()
     else:
         # custom.*: keep the payload bounded; scalar / small fields stay visible
         # to the generic public view (data itself is always stored in a payload).
@@ -269,7 +281,7 @@ def _normalize_directive(raw: Any) -> dict[str, Any] | None:
 
 # Keys that must never reach the browser in a public directive.
 _PUBLIC_DROP_KEYS = frozenset({
-    "data", "pushToken", "push_token", "pushTokenHash", "push_token_hash", "schema",
+    "data", "payload", "pushToken", "push_token", "pushTokenHash", "push_token_hash", "schema",
 })
 
 
@@ -378,6 +390,12 @@ async def _handle_artifact(ctx: UiContext, directive: dict[str, Any]) -> dict[st
     return await handle_artifact_directive(ctx, directive)
 
 
+async def _handle_block(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
+    from app.movo_ui.blocks import handle_block_directive
+
+    return await handle_block_directive(ctx, directive)
+
+
 async def _default_handler(ctx: UiContext, directive: dict[str, Any]) -> dict[str, Any] | None:
     from app.movo_ui.service import handle_custom_directive
 
@@ -387,3 +405,4 @@ async def _default_handler(ctx: UiContext, directive: dict[str, Any]) -> dict[st
 register_ui_type("open_form", _handle_open_form)
 register_ui_type("job", _handle_job)
 register_ui_type("artifact", _handle_artifact)
+register_ui_type("block", _handle_block)

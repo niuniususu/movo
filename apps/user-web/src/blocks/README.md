@@ -1,0 +1,138 @@
+﻿本文件随代码提交；同步自工作区 docs/business-agent-block-protocol.md（docs/ 在 .gitignore 中）。
+
+# MOVO 业务 Agent 标准块协议（v1）
+
+> 目标：**业务只配主题、默认文案与动作绑定；壳与状态机由平台拥有；AI 在运行时只填数据与文案。**
+
+代码：前端类型与注册表在 `apps/user-web/src/blocks/types.ts`、`apps/user-web/src/blocks/specs.ts`；后端规范在 `services/chat-api/app/movo_ui/blocks.py`。
+
+## 1. 信封
+
+```json
+{
+  "v": 1,
+  "id": "blk_case_42",
+  "type": "task",
+  "family": "task",
+  "meta": { "title": "市场洞察报告", "subtitle": "数据截至 2026-12-27", "icon": "chart", "tone": "info" },
+  "state": "running",
+  "payload": { "percent": 47, "stage": "撰写第 4 节", "sections": [ { "id": "s1", "title": "执行摘要", "status": "done" } ] },
+  "actions": [ { "key": "open", "label": "打开文档", "style": "primary", "kind": "open_artifact", "artifactId": "art_x" } ],
+  "seq": 4, "version": 3, "updatedAt": "2026-12-27T08:00:00Z"
+}
+```
+
+- `id`：稳定资源 id，同一 `id` 的后续写入是**原地 upsert（整块替换 payload/state/actions/meta）**，`version` 递增；前端按 `seq`/`version` 丢弃陈旧响应。
+- `type`：必须出现在 `BLOCK_SPECS`（前端）与后端白名单中，共 6 族 47 个类型。
+- `meta`：AI 填写的标题/副标题/图标/语气；缺省时由渲染器回退到类型默认标题，再回退到业务字典（平台兜底）。
+- `state`：只能取共享状态词汇：`idle pending queued running done submitted partial failed cancelled expired error draft saved exporting exported open resolved active`。状态由服务端持有，AI 通过工具上报，不能只靠文本声称。
+- `payload`：类型特定数据，UTF-8 JSON ≤ 200,000 字符。AI 填数据与文案，不填 HTML 外壳/样式（`live-preview.html` 由服务端渐进渲染器生成，沙箱 iframe 展示）。
+- `actions`：最多 8 个；`kind` 仅限 `send_prompt`（`prompt`）、`open_artifact`（`artifactId`, `version?`, `format?`）、`open_url`（`http/https` `url`）、`open_panel`（`panel`）、`copy`（`text`）、`export_artifact`（`artifactId`, `format`）、`dismiss`。AI 只能选用这些动作，平台统一派发；不允许脚本。
+- `panel`：`{ kind: 'form'|'confirm'|'choice'|'result'|'wizard', title?, subtitle?, payload }`，供 `open_panel` 与 `action-panel` 复用 B 族骨架。
+
+### 状态与终止
+
+`done submitted failed cancelled expired error partial saved exported resolved idle` 为终止态，前端停止轮询；`running queued pending draft exporting open active` 为进行中态，前端每 1.5s 拉取 `GET /api/movo-ui/blocks/{id}` 直到终止。
+
+## 2. 六族与 payload 契约
+
+公共字段：`meta{title,subtitle,icon,tone}`；文本长度上限 title 200 / subtitle 400 / 普通文案 2000 / url 2000。`tone ∈ neutral|info|positive|warning|critical`。
+
+### A. 内容与数据（展示型，无状态机）
+
+| type | payload |
+| --- | --- |
+| `markdown` | `{ text }` 纯文本/Markdown 风格文本（安全渲染，不执行 HTML） |
+| `code` | `{ code, language?, filename? }` |
+| `metrics` | `{ items: [{ label, value, unit?, detail?, tone? }], note? }` |
+| `table` | `{ columns: [{ key, label, align? }], rows: [ {…} | [...] ], caption?, source? }` |
+| `compare-table` | 同 `table`，另 `highlight?: columnKey` |
+| `chart` | `{ chartType: 'bar'|'line'|'pie', series: [{ name, data: [{ label, value }] }], unit?, caption? }` |
+| `risk-list` | `{ items: [{ level: 'high'|'medium'|'low', clause, issue, suggestion }], note? }` |
+| `checklist` | `{ items: [{ label, detail?, checked? }], note? }` |
+| `image` | `{ src (https), alt?, caption? }` |
+| `file` | `{ name, kind?, size?, summary?, artifactId?, version?, url? }` |
+| `timeline` | `{ items: [{ time, title, detail?, tone? }] }` |
+| `tabs` | `{ tabs: [{ label, content }], defaultTab? }` |
+| `collapse` | `{ summary, content, open? }` |
+
+### B. 对话内交互（终态 `submitted`，响应经服务端记录）
+
+| type | payload | 提交 values |
+| --- | --- | --- |
+| `confirm` | `{ message, details?: [{label,value}], risk?: 'low'|'medium'|'high', confirmLabel?, cancelLabel?, allowReason?: boolean }` | `{ decision: 'confirm'|'cancel', reason? }` |
+| `choice` | `{ question, options: [{ value, label, description? }], multiple?: boolean }` | `{ selected: string | string[] }` |
+| `clarify` | `{ questions: [{ id, question, options?: [{ value, label }], multiple?: boolean }] }` | `{ answers: Record<questionId, string|string[]> }` |
+| `form` | `{ fields: FormField[], submitLabel?, note? }` | `{ values: Record<name, any> }` |
+| `slots` | `{ items: [{ key, label, value?, required?, placeholder?, options?: [{value,label}] }], submitLabel? }` | `{ values: Record<key, any> }` |
+| `auth` | `{ provider, scopes: string[], why?, authorizeUrl?, policyNote? }` | `{ decision: 'authorize'|'deny' }` |
+| `feedback` | `{ question?, reasons?: string[] }` | `{ rating: 'up'|'down', reason? }` |
+
+`FormField = { name, label, type?: 'text'|'textarea'|'number'|'date'|'select'|'checkbox'|'file', required?: boolean, placeholder?, options?: [{value,label}], default?: any }`。
+B 族可选 `followUpPrompt?: string`；提交成功后前端（若存在）把它作为下一条用户消息发给 Agent。
+
+### C. 任务与进度
+
+| type | payload |
+| --- | --- |
+| `task` | `{ percent, stage?, detail?, elapsedSeconds?, sections?: [{id,title,status,note?}] }`（percent 0–100） |
+| `subtasks` | `{ groups?: [{id,title}], items: [{id,title,status,detail?,group?}] }` |
+| `stages` | `{ stages: [{id,title,status,durationMs?,note?}] }` |
+| `live-preview` | `{ html, summary?, sections: [{id,title,status,note?}], open?: boolean }`（html ≤ 250000；沙箱 iframe **不带 allow-same-origin**） |
+| `partial-failure` | `{ message?, items: [{id,title,status,error?}], retryable?: boolean, retryPrompt? }` |
+| `deliverables` | `{ items: [{ artifactId?, title, kind?, version?, state?, summary?, formats?: string[] }] }` |
+| `receipt` | `{ summary?, fields?: [{label,value}], at?, ok?: boolean }` |
+
+### D. 制品工作台
+
+| type | payload |
+| --- | --- |
+| `artifact` | `{ artifactId, title?, kind?, version?, summary?, author? }` |
+| `artifact-editor` | `{ artifactId, version?, mode?: 'view'|'edit'|'comment' }` |
+| `comments` | `{ artifactId, version?, items: [{id, anchor?, text, author?, createdAt?, status: 'open'|'resolved'}], unresolved? }` |
+| `versions` | `{ artifactId, currentVersion: number, items: [{version, author?, summary?, createdAt?, current?}], diff?: { from, to, before, after } }` |
+| `revision-request` | `{ artifactId, fromVersion?, note?, status: 'pending'|'running'|'done'|'failed', resultVersion?, summary? }` |
+| `export-menu` | `{ artifactId, version?, formats?: string[], note? }`（HTML/Markdown/Word/PDF） |
+
+### E. 操作卡
+
+| type | payload |
+| --- | --- |
+| `action-entry` | `{ icon?, ctaLabel?, badge?, panel: { kind: 'form'|'confirm'|'choice'|'result'|'wizard', title?, subtitle?, payload } }` |
+| `action-panel` | `{ panelKind: 'form'|'confirm'|'choice'|'result'|'wizard', title?, subtitle?, payload }` |
+| `suggestions` | `{ items: [{label, prompt, icon?}] }` |
+| `result-receipt` | `{ ok: boolean, title?, message?, fields?: [{label,value}], at? }` |
+| `wizard` | `{ steps: [{ id?, title, description?, fields?: FormField[] }], submitLabel?, followUpPrompt? }` |
+| `link-card` | `{ title, subtitle?, url, domain? }` |
+
+`action-entry` 点击后由平台弹出 `ActionPanel` 壳（标题/关闭/加载/失败重试/提交后锁定由平台负责），内部按 `panel.kind` 复用 B 族骨架。提交后走同一 `submit` 通道记录到原 block。
+
+### F. 系统与引用
+
+| type | payload |
+| --- | --- |
+| `error` | `{ message, code?, retryable?: boolean, detail?, suggestions?: string[], retryPrompt? }` |
+| `quota` | `{ message, remaining?, limit?, resetAt?, actionLabel?, actionPrompt? }` |
+| `running` | `{ stage, detail?, elapsedSeconds?, cancellable?: boolean }` |
+| `tool-trace` | `{ items: [{name, label?, status, durationMs?, summary?}] }` |
+| `resume` | `{ message, state: 'interrupted'|'resumable'|'resumed', detail?, actionLabel?, followUpPrompt? }` |
+| `empty` | `{ title, description?, examples: [{label, prompt}] }` |
+| `citations` | `{ items: [{id, title, url?, publisher?, date?, note?, credibility?: 'high'|'medium'|'low'}] }` |
+| `ai-label` | `{ text?, model?, generatedAt?, notice? }` |
+
+## 3. 前后端通道
+
+1. Agent 调用工具 `ui_block`（upsert / remove）→ chat-api 校验落库（Mongo `movo_ui_blocks`）→ 工具结果带 `__movo_ui:{type:'block', id:blockId,...}`，经 `normalize_directive` 后 `payload.ui = {v:2,type:'block',blockId,blockType,seq,state,version}`。
+2. 前端从已完成工具事件里收集 `payload.ui.type==='block'` 的 blockId，`GET /api/movo-ui/blocks/{id}` 拉取完整块；进行中态每 1.5s 轮询；`seq` 不回退。
+3. 交互提交：`POST /api/movo-ui/blocks/{id}/actions`，body `{actionKey, values?, prompt?}` → 记录 `response`、`state='submitted'`、追加事件、`seq+1`，返回 `{block}`。前端随后按 `block.payload.followUpPrompt` 或提交时附带的 prompt 继续对话。
+4. 动作派发：`send_prompt` → 作为下一条用户消息发送；`open_artifact`/`export_artifact` → 打开文档抽屉/导出；`open_url` → 新窗口；`copy` → 剪贴板；`open_panel` → 平台弹层；`dismiss` → 本地隐藏。
+
+## 4. 约定
+
+- API 路由：`GET /api/movo-ui/blocks/{id}` → `{ block }`（含 `response` 顶层字段）；`POST /api/movo-ui/blocks/{id}/actions` body `{actionKey, values?, prompt?}` → `{ block }`；`GET /api/movo-ui/blocks?conversationId=…` → `{ blocks }`；`GET /api/movo-ui/blocks/catalog` → `{ blocks: BLOCK_SPECS }`。
+- 交互提交后服务端把 `{actionKey, values, submittedAt}` 写到块的顶层 `response` 字段，`state='submitted'`，`seq+1`；同时把提交值追加到 `payload.followUpPrompt` 对应的对话里由前端负责。
+- 工具 `ui_block`（一次一个块，便于每次调用都产生一条 block 指令）：`{ op?: 'upsert'|'remove', block?: BlockEnvelope, blockId?: string }`。upsert 返回 `{ok, blockId, type, state, seq, version, next}`，工具结果携带 `__movo_ui:{type:'block', blockId}`。
+- 前端组件位于 `apps/user-web/src/components/blocks/`：`BlockRenderer.vue`（壳与派发）、`ChatBlocks.vue`（轮询/提交/集成）、各族 `XxxBlock.vue`（只渲染与 emit）。
+- 组件 props：`{ block: BlockEnvelope }`；emits：`(e:'action', action: BlockAction)`（直接派发动作）与 `(e:'submit', payload: BlockSubmit)`（交互响应）。
+- 组件禁止使用 `v-html` 渲染 AI 文本；唯一例外是 `live-preview` 的 `html` 放入无 `allow-same-origin` 的 sandbox iframe（`allow-scripts`）。
+

@@ -20,6 +20,13 @@ export default defineConfig({
     },
     build: {
         target: 'esnext',
+        rollupOptions: {
+            input: {
+                // 主应用入口保持不变；新增标准块陈列墙独立入口。
+                main: fileURLToPath(new URL('./index.html', import.meta.url)),
+                'block-gallery': fileURLToPath(new URL('./block-gallery.html', import.meta.url)),
+            },
+        },
     },
     optimizeDeps: {
         esbuildOptions: {

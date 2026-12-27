@@ -41,6 +41,7 @@ from app.enterprise_capabilities.research import (
 )
 from app.enterprise_capabilities.content import content_production
 from app.enterprise_capabilities.reports import report_start, report_section, report_finish
+from app.enterprise_capabilities.blocks import ui_block
 from app.enterprise_capabilities.images import generate_images
 from app.enterprise_capabilities.presentation import presentation_create
 from app.enterprise_capabilities.pdf_editing import pdf_retain_pages
@@ -323,6 +324,7 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("report.start@v1", report_start)
     registry.register("report.section@v1", report_section)
     registry.register("report.finish@v1", report_finish)
+    registry.register("ui.block@v1", ui_block)
     registry.register("content.produce@v1", content_production)
     registry.register("image.generate@v1", generate_images)
     registry.register("document.transform@v1", document_transform)

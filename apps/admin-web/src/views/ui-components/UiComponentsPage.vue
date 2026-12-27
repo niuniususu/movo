@@ -14,6 +14,10 @@
         </p>
       </div>
       <div class="page-head-actions">
+        <n-button secondary @click="blockGalleryVisible = true">
+          <template #icon><n-icon :component="GridOutline" /></template>
+          标准块陈列墙
+        </n-button>
         <n-button secondary @click="openAiGenerate">
           <template #icon><n-icon :component="SparklesOutline" /></template>
           AI 生成
@@ -231,6 +235,26 @@
     />
 
     <UiComponentAiGenerateModal v-model:show="aiGenerateVisible" @generated="handleAiGenerated" />
+
+    <n-modal
+      v-model:show="blockGalleryVisible"
+      preset="card"
+      title="标准块陈列墙"
+      :bordered="false"
+      :style="{ width: 'min(1320px, 96vw)', maxWidth: '96vw' }"
+      :content-style="{ padding: '0' }"
+      :header-style="{ padding: '14px 20px' }"
+      display-directive="show"
+      class="block-gallery-modal"
+    >
+      <p class="block-gallery-note">业务只配主题/文案/动作，AI 运行时只填数据与文案；每个块可切换状态并编辑 payload 验证。</p>
+      <iframe
+        v-if="blockGalleryVisible"
+        class="block-gallery-frame"
+        src="/block-gallery.html?embed=1"
+        title="MOVO 标准组件陈列墙"
+      ></iframe>
+    </n-modal>
   </div>
 </template>
 
@@ -242,6 +266,7 @@ import {
   NCard,
   NIcon,
   NInput,
+  NModal,
   NPopconfirm,
   NSkeleton,
   NSpin,
@@ -257,6 +282,7 @@ import {
   CubeOutline,
   DocumentTextOutline,
   DownloadOutline,
+  GridOutline,
   PeopleOutline,
   RefreshOutline,
   SearchOutline,
@@ -302,6 +328,7 @@ const editingComponent = ref<UiComponent | UiComponentDraft | null>(null);
 const importVisible = ref(false);
 const importInitialTab = ref<ImportTab>('agent');
 const aiGenerateVisible = ref(false);
+const blockGalleryVisible = ref(false);
 const duplicatingId = ref('');
 const deletingId = ref('');
 
@@ -1250,4 +1277,33 @@ onMounted(() => {
     padding: 24px 14px;
   }
 }
+
+/* 标准块陈列墙入口：iframe 承载 user-web 的独立陈列墙页面 */
+.block-gallery-note {
+  margin: 0;
+  padding: 10px 20px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e8edf5;
+  color: #5b6b83;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.block-gallery-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 220px);
+  min-height: 560px;
+  max-height: 1100px;
+  border: 0;
+  background: #f6f7f9;
+}
+
+@media (max-width: 720px) {
+  .block-gallery-frame {
+    height: calc(100vh - 260px);
+    min-height: 420px;
+  }
+}
+
 </style>

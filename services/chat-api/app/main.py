@@ -125,6 +125,7 @@ async def request_logging_middleware(request, call_next):
 from app.api.endpoints import (
     artifact_documents,
     auth,
+    blocks,
     context_usage,
     image_edits,
     dsh_chat,
@@ -176,6 +177,7 @@ from app.governance.suspensions import suspension_service
 app.include_router(dsh_chat.router, prefix="/api")
 app.include_router(interaction_pages.router, prefix="/api")
 app.include_router(interaction_requests.router, prefix="/api")
+app.include_router(blocks.router, prefix="/api")
 from app.api.endpoints import runs
 app.include_router(runs.router, prefix="/api")
 # T-0098 §4.1: real file uploads (POST /api/uploads + signed GET /api/uploads/{fileId}).
@@ -303,6 +305,9 @@ async def startup_event() -> None:
     # T-0098: movo_runs ledger (run_id unique, session_id, (session_id, flow_id)).
     from app.movo_ui import runs as movo_runs
     await movo_runs.ensure_indexes(db)
+    # Business block protocol: movo_ui_blocks (conversation lookup index).
+    from app.movo_ui import blocks as movo_ui_blocks
+    await movo_ui_blocks.ensure_indexes(db)
     # T-0098 §4.1: movo_uploads (file_id unique, owner lookup for submit checks).
     from app.services import uploads as upload_service
     await upload_service.ensure_indexes(db)

@@ -51,7 +51,7 @@ export interface MovoUiDirective {
 }
 
 // `artifact` (T-0096) is rendered by the artifact card / drawer components.
-const KNOWN_UI_TYPES = new Set(['open_form', 'job', 'artifact'])
+const KNOWN_UI_TYPES = new Set(['open_form', 'job', 'artifact', 'block'])
 const warnedTypes = new Set<string>()
 
 /** `custom.<name>` (name non-empty). Whether it is renderable also needs a `componentId`. */
