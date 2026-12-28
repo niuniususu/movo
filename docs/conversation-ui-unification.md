@@ -1,0 +1,390 @@
+# MOVO 对话 UI 三轨统一：清点 · 重复项 · 规则差异 · 目标协议
+
+> 状态：分析 + 设计提案（2026-12-29）+ 第二轮实施记录（§10）。§1–§7 是清点/目标，§10 是本次落地与剩余缺口。
+> 口径：只统计 `apps/user-web` 里真正会渲染到对话消息里的内容；后台 admin 设计器里的编辑器 UI 不在内。
+> 代码基线：工作区 `movo/` 当前改动（2026-12-29 01:20），块数量以 `src/blocks/specs.ts` 为准。
+
+## 0. 一句话结论
+
+当前不是“一个协议”，而是**同一个渲染位置的 9 条独立出口**，其中 3 条是“新 UI 能力”（标准块 / A2UI / 自定义组件），6 条是历史直通指令与执行态产物。三套能力的**壳、状态、动作、持久化语义、主题 token 各自为政**：
+
+- 标准块（MOVO 协议 v1）：服务端持有块信封，前端按 `blockId` 拉取 + 轮询；有 6 族 50 类、统一 `state` 词汇、统一 `BlockShell`、统一动作总线。**这是应当被统一的“应用自带解析协议”**。
+- A2UI：`a2ui` 工具调用的参数被前端 `extractA2uiPayloads` 从执行态里扫出来直接渲染，不走块信封、不落服务端快照、不参与 `uiBlocks` 白名单；有自己的 `--a2-*` token 和独立表面样式。上游 38 个组件，MOVO 只实现了 18 个。
+- 自定义业务 UI：两种东西。①`custom.*` 指令 → 沙箱 iframe 组件（`componentId` + `dataRef`，自己的 postMessage 桥）；②`open_form` 指令 → 交互页（`kind: form|component`，`display: inline|drawer`，schema 驱动表单）。两者都不进块信封与 `uiBlocks` 白名单，样式全部硬编码。
+
+**重复是实质性的**：A2UI 的 Table / 三类图表 / Stat / Progress / Timeline 与标准块 `table` / `chart` / `metrics` / `task` / `timeline` 表达同一批语义；自定义组件里的“海报结果”“行程表单”“标书大纲”几乎都是已有标准块（`image` / `artifact`、`itinerary-plan`、`outline-plan`、`config-drawer`）的手写复刻。**规则也不一致**：同一种“用户点了卡片按钮”在三条轨上是三种用户消息、三种校验、三种回执；只有标准块有服务端状态与真实回放。
+
+目标（详见 §5）：**一条消息 → 一个有序卡片流 → 一种信封（CardEnvelope）→ 一个平台壳（MovoCardShell）→ 一套状态词表 → 一个动作总线**。A2UI 与自定义 HTML 只保留“身体渲染器”的角色（protocol adapter），其余全部收编进 MOVO 自带协议。
+
+---
+
+## 1. 消息里到底有哪几条 UI 出口
+
+`components/chat/AssistantMessageBody.vue` 的模板（L166–L275）按固定顺序渲染，彼此之间**没有统一排序**：
+
+| # | 出口（组件） | 触发来源 | 数据从哪来 | 属于哪类 |
+|---|---|---|---|---|
+| A1 | `ChatBlocks`（L188） | 工具结果 `payload.ui.type === 'block'`（+ `payload.uiBlocks[]` 附加） | `GET /api/movo-ui/blocks/{blockId}`，非终态每 1.5s 轮询；运行中块由 `listMovoBlocks(conversationId, messageId)` 发现 | 标准块（内置协议） |
+| A2 | `JobCards`（L186） | 旧指令 `type: 'job'` | 指令内 `jobId` + 任务轮询（`JobCards.vue`） | 内置直通指令 |
+| A3 | `ArtifactCard`（L196） | 旧指令 `type: 'artifact'`（`payload.ui.type === 'artifact'`） | `artifactStore` 响应式登记表（`artifactId`） | 内置直通指令 |
+| A4 | `InteractionInlineCard`（L211） | 旧指令 `type: 'open_form'` | `GET /api/interaction-pages/{pageId}`（可能同时有右侧抽屉 `InteractionDrawerHost`） | 内置直通指令 / 业务交互页 |
+| B1 | `A2uiBlock`（L180） | 执行态里成功的 `a2ui` 工具调用（`extractA2uiPayloads(store.state)`） | 工具 `payload.args.messages`，前端折叠 `createSurface/updateComponents/updateDataModel/deleteSurface` | A2UI |
+| B2 | （body 外）`ExecutionViewV3` 工具步骤 | 执行态 tools | 不渲染业务卡，只显示步骤 | 执行态 |
+| C1 | `CustomComponentCard`（L224） | `payload.ui.type` 以 `custom.` 开头且带 `componentId` | `GET /api/interaction-pages/{componentId}` + `GET /api/ui/payloads/{dataRef}` | 自定义业务 UI |
+| D1 | `ArtifactList`（L248） | 执行态 `state.artifacts`（`visibleAnswerArtifacts`） | 执行态产物列表 | 执行态产物 |
+| D2 | `CodeTaskChangeCard`（L238） | `message._codeChanges` | 会话的代码变更集 | 执行态产物 |
+
+另外：正文 Markdown 里的 `artifact-paths` / 文件引用（`AssistantMarkdown` → `CodeFilePreview` 等）是**正文内联**渲染，不算“卡片出口”。
+
+> 关键事实：**“都是根据消息渲染的”只在最外层成立**。每条出口都各自写了一遍 “遍历执行态 `state.order` 的 tool item + 判断完成态 + 读 `payload.ui`” 的循环（`AssistantMessageBody.vue` 的 `artifactCards` / `inlineForms` / `customComponents`，`ChatBlocks.vue` 的 `directives`，`A2uiBlock` 的 `extractA2uiPayloads`）。这 4+ 份扫描器就是规则分叉的根。
+
+---
+
+## 2. 三种能力各自有哪些“对话 UI 解析”
+
+### 2.1 标准块（应用自带协议）— 6 族 50 类
+
+注册表：`src/blocks/specs.ts:39`（`BLOCK_SPECS`），类型 `src/blocks/types.ts`，信封契约 `docs/business-agent-block-protocol.md`。
+
+| 族 | 数 | 类型（name） |
+|---|---|---|
+| content 内容与数据 | 13 | `markdown`(富文本)、`code`(代码块)、`metrics`(指标卡)、`table`(数据表格)、`compare-table`(对比表)、`chart`(图表)、`risk-list`(风险清单)、`checklist`(清单)、`image`(图片)、`file`(文件卡)、`timeline`(时间线)、`tabs`(标签页)、`collapse`(折叠块) |
+| interaction 对话内交互 | 10 | `confirm`(确认卡)、`choice`(选项卡)、`clarify`(澄清问题卡)、`form`(表单卡)、`slots`(槽位补齐卡)、`auth`(授权请求卡)、`feedback`(反馈卡)、`config-drawer`(配置抽屉)、`itinerary-plan`(行程规划卡)、`outline-plan`(大纲规划卡) |
+| task 任务与进度 | 7 | `task`(任务卡)、`subtasks`(子任务清单卡)、`stages`(阶段时间线)、`live-preview`(流式预览卡)、`partial-failure`(部分失败卡)、`deliverables`(交付物清单卡)、`receipt`(完成回执卡) |
+| artifact 制品工作台 | 6 | `artifact`(文档入口卡)、`artifact-editor`(文档编辑卡)、`comments`(评论线程卡)、`versions`(版本时间线卡)、`revision-request`(AI 修订状态卡)、`export-menu`(导出菜单卡) |
+| action 操作卡 | 6 | `action-entry`(操作入口卡)、`action-panel`(操作面板)、`suggestions`(下一步建议)、`result-receipt`(执行回执卡)、`wizard`(多步向导)、`link-card`(外链卡) |
+| system 系统状态与引用 | 8 | `error`(错误重试块)、`quota`(额度提示卡)、`running`(运行中提示)、`tool-trace`(工具调用轨迹)、`resume`(中断恢复卡)、`empty`(空状态引导)、`citations`(引用来源)、`ai-label`(AI 生成标识) |
+
+标准块的契约（应成为统一目标）：
+
+- 信封 `BlockEnvelope = { id, type, family, meta{title,subtitle,icon,tone}, state, payload, actions[], seq, version, updatedAt }`；`id` 稳定、跨对话全局唯一，同 id 后续写入是原地 upsert，`version` 递增；`seq/version` 拒旧。
+- 状态词表 19 个：`idle pending queued running done submitted partial failed cancelled expired error draft saved exporting exported open resolved active`，终态集合见 `BLOCK_TERMINAL_STATES`（`specs.ts`）。
+- 动作白名单 `kind`：`send_prompt | open_artifact | open_url | open_panel | copy | export_artifact | dismiss`（`blocks/actions.ts` 总线，最多 8 个）。前端 `submit` → `POST /api/movo-ui/blocks/{id}/actions`，成功后把用户选择写成下一条用户消息，末尾带 `[块提交] {blockId,actionKey,values}`（`blocks/blockSubmission.ts`）。
+- 平台壳 `BlockShell.vue`：标题回退链 `meta.title → spec.name → type`、副标题、icon、状态徽标（`BlockStateBadge`）、`footer` 插槽；壳只负责壳，body 由 `BlockRenderer.vue` 按 type 分派（`DataBlocks/ListBlocks/TaskBlocks/InteractionBlocks/ArtifactBlocks/ActionBlocks/SystemBlocks/MediaBlocks/TextBlocks` 等）。
+- 白名单：业务包 stage 的 `uiBlocks` 决定该步骤能出哪些块类型；`compiler.py` 强制 `stage.uiBlocks ⊆ baseAgent.uiBlocks`。
+
+### 2.2 内置直通指令（`__movo_ui`，v1/v2）— 4 种 + 1 通配
+
+解析器 `components/interaction/movoUi.ts`：`KNOWN_UI_TYPES = {open_form, job, artifact, block}`，另加 `custom.*` 通配。来源是工具结果：v2 读投影后的 `payload.ui`；v1 回退读 `payload.__movo_ui` / `result_summary` / `result` / `output`。
+
+| type | 渲染器 | 说明 |
+|---|---|---|
+| `block` | `ChatBlocks` → `BlockRenderer` | 指向标准块资源：`{blockId, blockType, seq?, state?}`；`payload.uiBlocks[]` 可一次附带多个。**这才是标准块进对话的入口**。 |
+| `job` | `JobCards` | 异步 job 的进度/结果（带 `jobId`）；与 task 族语义重叠。 |
+| `artifact` | `ArtifactCard` + `ArtifactList` | 可编辑 HTML 产物的入口卡（`artifactId/version/title/summary/author/kind`）。 |
+| `open_form` | `InteractionInlineCard` / `InteractionDrawerHost` | 交互页：`kind: form` 为 schema 表单（`schema.fields`，见 `formBridge.ts`）；`kind: component` 为 HTML 组件；`display: inline|drawer` 由页面配置决定。 |
+| `custom.<name>` + `componentId` | `CustomComponentCard` | 见 §2.3。 |
+
+另有不属于指令的“产物/执行态”渲染：`ArtifactList`（`state.artifacts`）、`CodeTaskChangeCard`、Markdown 正文中的文件引用（`AssistantMarkdown` + atomic `CodeFilePreview`）、`ExecutionViewV3` 的工具步骤。它们不是“卡片协议”，但占着对话里的视觉位置，统一时需保留。
+
+### 2.3 A2UI（新接入，dsh-a2ui@0.7.1 的 MOVO 版渲染器）
+
+- 进入方式：模型调用 `a2ui` 工具，`A2uiBlock` 从执行态提取 `payload.args.messages` 并折叠成 surfaces（`components/a2ui/extract.ts`）。**不是** `payload.ui` 指令，不落块表，不参与 `uiBlocks` 白名单。
+- 消息类型：`createSurface` / `updateComponents` / `updateDataModel` / `deleteSurface`；绑定用 JSON Pointer（`binding.ts`）；动作仅 `action.event` 按钮 → 拼接 `[A2UI action] {…context}` 作为普通用户消息发回（`A2uiNode.vue:278`）；本地交互（排序、图例、tooltip、标签页等）不发消息。
+- 设计原则（上游 README）：一次调用一个自包含快照；同一次调用内的增量消息会累积；**跨调用不能原地改历史卡片**。
+- 上游组件目录共 38 个（官方 basic 18 + 扩展 20）；MOVO 的 Vue 渲染器只实现了 **18 个**（`A2uiNode.vue` 的 `type === '…'` 分支）：
+  - 已支持：`Text`、`Image`、`Row`、`Column`、`List`、`Card`、`Divider`、`Button`、`Table`、`BarChart`、`LineChart`、`PieChart`、`Stat`、`Progress`、`Section`、`Box`、`Grid`、`Conditional`。
+  - 上游有、MOVO 未实现（20）：`Icon`、`Video`、`AudioPlayer`、`Tabs`、`Modal`、`TextField`、`CheckBox`、`ChoicePicker`、`Slider`、`DateTimeInput`、`ParetoChart`、`RadarChart`、`Diagram`、`SankeyChart`、`BoxPlot`、`Histogram`、`Plot`、`FramePlayer`、`Heatmap`、`Timeline`。
+  - 后果：README 里“表单 + 提交/审批按钮”的 A2UI 路径在 MOVO 里**不可用**；A2UI 实际只能做展示型卡片 + `action.event` 按钮。
+- 样式：`a2ui.css` 的 `--a2-*` 别名到 `--mv-*`，并有完整 `html.theme-dark` 覆盖（L49–L76）；表面是 `radius-lg=16px`、padding `16px 18px 18px`、带 `A2UI` 标签的独立头。
+
+### 2.4 我们自己新增的业务 UI 组件
+
+(a) **自定义 HTML 组件** `CustomComponentCard.vue`：
+- 指令 `type: 'custom.<name>'` + `componentId`（≤200）；`dataRef` 或内联 `data`；`run` 步骤徽标。
+- HTML 来自 `GET /askai-api/api/interaction-pages/{componentId}`（`api/uiComponents.ts`）；数据来自 `GET /askai-api/api/ui/payloads/{ref}`。
+- 渲染：opaque-origin iframe（`sandbox="allow-scripts allow-forms"`、`referrerpolicy="no-referrer"`、`srcdoc` 注入 `componentBridge.ts`）；postMessage 协议：`movo:component-ready` / `movo:component-init{componentId,data}` / `movo:component-height` / `movo:component-action{requestId,componentId,action,data}` / `movo:component-action-result` / `movo:component-notice`。
+- 动作：校验 `event.source`、`componentId` 一致、action 格式、整行 `[组件操作] {componentId,action,data}` ≤ 8000 字符 → 作为用户消息发回（`AssistantMessageBody` → `a2ui-action` → `ChatWindow` send）。可折叠保活；高度自适应（上限视口 68%）。
+- 设计：`max-width: 640px`、`radius 14px`、头部 `#f8fafc` 背景、`13.5px/700` 标题、硬编码 slate 色值；没有 `BlockStateBadge`、没有标准 `state`。
+
+(b) **交互页** `InteractionInlineCard.vue` / `InteractionDrawerHost.vue` / `InteractionDrawer.vue`：`open_form` 指令（`interactionId`）；页面由管理端“UI 组件”配置，`kind: form`（`schema.fields` 驱动、`formBridge.ts` 提交）或 `kind: component`（HTML，`componentId`）；`display` inline/drawer。也支持 `run` 步骤徽标。
+
+(c) **业务包（Business Pack）里的业务 Agent 装配**（已有，属于“快速配置业务 Agent”的现状）：`services/admin-api/app/business_packs/packs/*.json`（如 `travel-roadbook.json`、`image-design.json`）→ `stages[]` 每段 `baseAgent + tools + uiBlocks + gate + instructions` → `compiler.py` 编译为 chat-api 的 agent profile/run。`gate.type = block-submitted` 等让流程可以**等用户在某类块上点某个动作**再进入下一段。**但 `uiBlocks` 只认标准块类型**：A2UI、自定义组件、交互页都不在白名单/编排词汇里。
+
+---
+
+## 3. 重复项（同一语义被多种协议各做一遍）
+
+| 语义 | 标准块（应保留） | A2UI 重复 | 自定义/交互页重复 | 判定 |
+|---|---|---|---|---|
+| 表格 | `table` / `compare-table` | `Table` | 手写表格组件 | A2UI Table 应映射为 `table` 载荷或由统一表体渲染；不保留第二套表头/排序/导出 |
+| 柱/折/饼图 | `chart`（`chartType`） | `BarChart` / `LineChart` / `PieChart` | 手写 SVG 图表 | 同一 `chart` 数据契约；A2UI 图表作为额外渲染器适配到 `chart.payload` |
+| KPI | `metrics` | `Stat` | 手写指标卡 | 重复 |
+| 进度 | `task` / `running`（percent） | `Progress` | 手写进度条 | 重复 |
+| 时间线 | `timeline` | `Timeline`（MOVO 未实现） | — | 上游有，MOVO 无；实现时归 `timeline` |
+| 文本/说明 | `markdown` / `collapse` | `Text` / `Section` | 任意 `<p>` | 重复（A2UI Text 仅在 surface 内组合时有意义） |
+| 图片 | `image` | `Image` | 海报结果组件里的 `<img>` | 重复；海报结果应走 `image`（带 generation 进度）或 `artifact` |
+| 表单 | `form` / `slots` / `clarify` | `TextField/CheckBox/ChoicePicker/Slider/DateTimeInput`（**MOVO 未实现**） | 交互页 `kind: form`、`formBridge.ts` | 严重重复但协议不同；A2UI 表单路径目前断的，不要补第二套 |
+| 确认/选择 | `confirm` / `choice` | A2UI `Button action.event` | 交互页确认/选择 | 重复；统一为 `confirm`/`choice` 块 |
+| 任务进度/分步 | `task` / `subtasks` / `stages` / `wizard` | — | `job` 指令 + `JobCards` | `job` 是旧版任务卡，应适配成 task/stages |
+| 配置/行程/大纲/标书 | `config-drawer` / `itinerary-plan` / `outline-plan` | — | 手写 HTML 组件/交互页（历史原因） | 迁移到标准块；自定义组件只保留真正的逃生口 |
+| 文档/产物入口 | `artifact` / `file` / `deliverables` | — | `ArtifactCard`（指令）+ `ArtifactList`（执行态） | 三套入口卡指向同一 artifact，应合并为 `artifact` 块 + 执行态投影 |
+| 反馈 | `feedback` | — | — | 无重复 |
+| 错误/额度/空态 | `error` / `quota` / `empty` / `resume` | 无 | 手写错误块 | 统一用 system 族 |
+| 引用 | `citations` + Markdown 角标 | — | — | 无重复 |
+
+**重复的根源**：同一件事存在两个以上的“生产者 → 渲染器”链条；A2UI 是协议级重复（自带组件树），自定义组件是能力级重复（HTML 想画什么画什么）。
+
+---
+
+## 4. 规则是否一致？—— 12 处不一致（按影响排序）
+
+| # | 维度 | 标准块 | A2UI | 自定义组件 / 交互页 | 影响 |
+|---|---|---|---|---|---|
+| R1 | **数据源与回放** | 服务端块表：message 只有 `{blockId}` 引用，刷新后 `GET` 同一信封，可跨会话恢复 | 前端从执行态 `args.messages` 现场折叠；服务端不存 surfaces | 页面 HTML 存交互页表，数据 `dataRef` 存 payload 表；执行态丢失就渲染不了 | 同一句“消息驱动”，只有标准块是**可回放的服务端快照**；A2UI 刷新/重放依赖执行态投影是否还在（`extract.ts` 还依赖 `args` 或 `presentationMeta` 投影） |
+| R2 | **原地更新** | 同 `id` upsert，`version`/`seq` 拒旧，1.5s 轮询非终态 | 一次调用一个自包含快照，**不能原地改历史卡片** | iframe 内自己管，宿主只能整卡重载 | 长任务（生图、写作）只有块能做“先速览再补全”；A2UI/自定义组件做不到 |
+| R3 | **状态机** | 19 个共享状态 + `BlockStateBadge` + 终态判定 | 无状态概念 | 只有组件本地 `loading/ready/error/mounted`，无徽标 | 用户无法在三类卡上读到同一套“进行中/已完成/失败” |
+| R4 | **动作与回执** | `actions[]` 白名单 → `POST /actions` → `[块提交] {blockId,actionKey,values}`；服务端校验并回写块状态 | `action.event` → 本地求值 context → 用户消息 `[A2UI action] …`；**无服务端校验/无持久化** | `MovoComponent.emit` → 校验 source/componentId/长度 → `[组件操作] {componentId,action,data}`；交互页走 `formBridge` 自己的提交格式 | 同一句“用户确认”，三条通道、三种文本格式、三种校验（客户端/服务端）；Agent 指令要为每种格式分别写解析 |
+| R5 | **同一消息内的顺序** | `ChatBlocks` 按执行态 `order` | `A2uiBlock` 永远在看板之前渲染（先 A2UI 后 JobCards 后块） | artifact/inline/custom 各有固定分组，同样是先于/后于执行态顺序 | 工具 A（块）→ 工具 B（A2UI）→ 工具 C（块）的视觉顺序被打乱为“所有 A2UI 卡全在顶部” |
+| R6 | **白名单与编排** | 业务包 stage `uiBlocks` 白名单 + `gate.blockType` 可 gate | 不在 `uiBlocks` 里，不可被 gate | 不在 `uiBlocks` 里，不可被 gate | 平台能“装配”的只有标准块；A2UI/自定义组件游离在业务包编译器之外（`compiler.py` 只校验 uiBlocks 子集） |
+| R7 | **主题 token** | 24 个 `--m-*` 变量被用，**却没有任何样式定义**（见本次修复：`styles/theme/card-tokens.css`）；同一个 `--m-bg-soft` 的兜底色出现 4 种（#f3f4f6/#f9fafb/#eef2f7/#f8fafc） | `--a2-*` → `--mv-*` 完整别名 + 暗色覆盖 | 硬编码 `#fff/#f8fafc/#1e293b/#dbe3ee…`，主题包与暗色完全失效 | 切主题包（acme 等）时 a2ui 变色、块与自定义组件不变；同类卡颜色不一 |
+| R8 | **外形** | radius 12、padding `14px 16px`、border `--m-border`、全宽、标题 14/700、`BlockStateBadge`、无折叠 | radius 16、padding `16px 18px 18px`、独立标题头 + `A2UI` 标签、compact 模式 | radius 14、`max-width: 640px`、头部灰底、标题 13.5/700、可折叠、无 badge | 截图里三类卡摆在一起像三个产品 |
+| R9 | **宽度** | 100% | 100% | 640px（自定义）/ 560px（ArtifactCard） | 同一列里宽窄跳变 |
+| R10 | **i18n** | `spec.name` 只有中文 | 组件内 `locale` 分支（en/zh） | 组件自己决定 | 英文界面标准块标题仍是中文 |
+| R11 | **能力目录** | `BLOCK_SPECS`（50）+ 后端白名单 | 渲染器 `type === …` 分支散在单个 `.vue` 里，**没有注册表**；支持的 18 个无法被后台/AI 查询；`docs/business-agent-block-protocol.md:26` 还写“48 个”与代码不一致 | 交互页在数据库 (`pages[]`)，`kind` 两个值；后台 UI 组件页与业务包不能引用同一份目录 | 无法生成“当前平台可选 UI 能力”目录；业务 Agent 配置页的工具下拉只有 6 个 `EXTRA_TOOL_NAMES`，`call_business_agent` 不在其中（历史遗留） |
+| R12 | **失败降级** | 拉块失败→卡内重试；未知 type→`BlockRenderer` 兜底 | 未知组件→`a2ui-unsupported` 占位；失败或运行中的 `a2ui` 调用不渲染 | 组件不可用/加载失败→卡内重试 + notice；未知指令只 `console.info` | 降级行为三种 |
+
+---
+
+## 5. 统一目标：一条消息 UI 流 + 一个信封 + 一个壳 + 一个动作总线
+
+> 原则：**协议（producer）可以不同；进入渲染前必须归一成同一种 CardEnvelope。** “不同卡片不同交互只是协议不同”成立的前提，是它们过了适配层之后都叫同一种东西。
+
+### 5.1 归一化信封 `CardEnvelope`（= 现有 BlockEnvelope 的泛化）
+
+```jsonc
+{
+  "id": "…",                  // 稳定资源 id：同 id 原地 upsert；A2UI/组件/旧指令也分配 id
+  "source": "block|a2ui|component|legacy_form|job|artifact|exec_artifact",
+  "renderer": "movo-blocks|a2ui-surface|html-iframe|schema-form", // 只决定 body 怎么画
+  "type": "table|chart|task|form|itinerary-plan|…",  // 统一语义类型（A2UI Table → table）
+  "family": "content|interaction|task|artifact|action|system",
+  "meta": { "title", "subtitle", "icon", "tone" },
+  "state": "pending|running|done|…",  // 同一个 19 词表 + 终态表
+  "payload": { /* 按 type 的载荷；adapter 负责把原协议映射进来 */ },
+  "actions": [ { "key", "label", "style", "kind", "…" } ], // 同一个白名单 + 同一个总线
+  "run": { "flowTitle", "stepIndex", "stepCount", "stepTitle" }, // StepBadge 对三类都成立
+  "seq": 0, "version": 0, "updatedAt": "…"
+}
+```
+
+### 5.2 三个适配器（只做翻译，不拥有 UI）
+
+1. **A2UI → CardEnvelope**：保留 A2UI 组件树作为 `renderer: 'a2ui-surface'` 的 body（通用自适应渲染），并**推荐**映射到标准块：`Table→table`、`BarChart/LineChart/PieChart→chart`、`Stat→metrics`、`Progress→task`、`Timeline→timeline`、`Text→markdown`、`Image→image`。映射不了的自定义 surface 归入 `type: 'a2ui'`（可新增一个标准块类型，白名单里记为 `a2ui`）。每次 `a2ui` 工具调用 = 一个服务端块快照（`id` 由 turn/toolCallId 派生），存 `payload.surfaces`；从此可回放、可落库。
+2. **自定义组件 → CardEnvelope**：`custom.*` 归一为 `type: 'component'`（或 `component:<componentKey>`）的块，`payload: { componentId, dataRef }`，`renderer: 'html-iframe'`。外壳、标题、状态、`StepBadge`、错误/重试全部交给 `MovoCardShell`；iframe 只画身体。`[组件操作]` 事件翻译为 `{ actionKey, values:{componentId,action,data} }` 走同一动作总线，**不再发明第二种用户消息格式**（`[组件操作]` 文本由服务端/序列化器生成，保留一次性旧格式解析兼容）。
+3. **交互页 → CardEnvelope**：`open_form` 归一为 `type: 'form'`（`kind: form`）或 `component`（`kind: component`）块；`itinerary-plan` / `config-drawer` / `outline-plan` 这些“带专属渲染器的交互页”就是带特权渲染器的标准块（现状已如此）。`formBridge` 作为表单体保留，提交格式统一成 `[块提交]`。
+
+旧直通指令（`job`→`task`/`stages`，`artifact`→`artifact`，`ArtifactList`/`CodeTaskChangeCard` → `deliverables`/`artifact`、`change-set`）同样只做适配，不删除历史消息的渲染能力。
+
+### 5.3 一个消息采集器（替代 4 份循环）
+`collectMessageCards(store.state, message)`：按执行态 `order` 一次遍历，对每个完成的 tool item 产出 `CardEnvelope[]`（含 `payload.uiBlocks[]`、`a2ui` 工具调用、custom 指令、`open_form`、`job`、`artifact`）；由 message 上的 `uiOrder[]`（服务端投影）决定顺序；同一个逻辑资源（同一 artifactId / 同一 blockId / 同一 a2ui toolCallId）去重。`AssistantMessageBody` 只剩**一个** `<MessageCardStream :cards>`。
+
+### 5.4 一个壳 `MovoCardShell`（由 BlockShell 升级）
+- 平台拥有：边框/圆角/内边距/宽度/标题回退链/副标题/icon/`BlockStateBadge`/footer、`run` 步骤徽标、折叠开关（由 `type` 决定是否可折叠）。
+- body 由 `renderer` 决定：`movo-blocks`（现有 50 类）、`a2ui-surface`（A2UI 树）、`html-iframe`（自定义组件）、`schema-form`（交互页表单）。
+- 设计值以 `BlockShell` 为基准：`radius: var(--mv-radius)=12px`、`padding: 14px 16px`、`border: 1px solid var(--m-border)`、`background: var(--m-bg)`、`width: 100%`、标题 `14px/700`、副标题 `12.5px` muted、卡片间距 `8px 0`。`a2ui.css` 的 16px 圆角/18px 内边距与 `CustomComponentCard` 的 640px/14px 都要收拢到这一处。
+- token：所有卡片只用 `--m-*`（已桥接到 `--mv-*`），禁止新字面量；暗色由主题层统一处理（后续补 `html.theme-dark` 的 `--mv-*` 值）。
+
+### 5.5 一个状态机 / 一个动作总线
+- `state` 只来自服务端块；A2UI 的 `done`、自定义组件的 `loading/ready/error/mounted` 一律折叠成 `BlockState`（本地加载态只作为壳内 loading，不算卡片状态）。
+- 所有按钮/表单提交 = `CardAction { key, kind, … }` → `dispatchBlockAction` → `submitCardAction`。`kind` 白名单在现有 7 个基础上加 `component_event`（payload 为经过桥校验的 `{action,data}`）；`actionKey` 必须是该卡 `actions[]` 里声明过的。
+- 发回用户消息的唯一序列化：`[块提交] {blockId, actionKey, values}`。保留对 `[A2UI action]` / `[组件操作]` / 交互页旧回执的**读取兼容**（parser 层），但新产出一律 `[块提交]`。
+- 服务端 `blocks.py` 与前端 `actions.ts` 的白名单、`specs.ts` 与后端 `BLOCK_TYPES` 各保留一份但需有同步测试（当前 doc 48 vs code 50 已漂移）。
+
+### 5.6 白名单 / 目录 / 业务包
+- `uiBlocks` 从“类型名列表”升级为“块 + 渲染器能力”：`["task","config-drawer","itinerary-plan","a2ui","component:poster-result"]`；`gate.blockType` 不变。
+- 新增一个统一目录 `uiCapabilities.ts`（或后端 `/api/ui/capabilities`）：列出 50 个标准块 + A2UI 18 个可用组件 + 已注册业务组件/交互页，带 `family/renderer/protocol/inputs`。后台业务 Agent 配置页的 UI 白名单、AI 生成 UI 的提示词、文档都从这一份目录读。
+- 平台 → 业务 Agent 的装配词汇：`stage = { baseAgent, tools, uiBlocks, gate, instructions }`（已有） + `uiKit`（主题 token + 默认文案 + 推荐块组合 + 组件绑定）。
+
+---
+
+## 6. 落地顺序（每步都可独立验收）
+
+### P0 — 零风险、立刻做（2026-12-29 第二轮后状态：✅ 已做 / 🟡 部分 / ❌ 未做）
+1. ✅ `apps/user-web/src/styles/theme/card-tokens.css`：把 24 个 `--m-*` 变量一次性桥接到 `--mv-*`（`main.ts` 在 `tokens.css` 之后引入）。修复“全部 `--m-*` 未定义、同一 token 4 种兜底色”的问题，使主题包能到达标准块。
+2. ✅ 对齐外形：已抽 `MovoCardShell`，`BlockShell`/`A2uiSurface`/`CustomComponentCard`/`InteractionInlineCard` 全部换壳；几何见 §10.1。
+3. ✅ 截图对照：真实会话截图（A2UI / 自定义组件 / 标准块 / 交互页），见 §10.6；实测 radius 12、padding 14/16、宽 721。
+
+### P1 — 协议归一（真正的“统一解析规则”）
+4. ✅ 新增 `blocks/collect.ts`（`collectMessageCards`）与 `.movo-card-stream`；`AssistantMessageBody` 只剩一个 collector，A2UI/自定义组件/交互页/artifact 与标准块按 `state.order` 交错（§10.2）。没有单独抽 `MessageCardStream.vue` 文件，流在 `AssistantMessageBody.vue` 里。
+5. ❌ `a2ui` 工具结果落块未做：仍是执行态投影，无 `type:'a2ui'` 块、无快照/轮询（见 todo 清单 #2）。
+6. 🟡 只做了 `payload.uiBlocks[]` 并入同一个 collector；`custom.*`/`open_form`/`job` 未转成块（见 todo #5）。
+7. ✅ 统一状态徽标：A2UI=`done`、组件 `running/failed/done`、交互页 `pending/expired/cancelled`；`StepBadge` 由壳统一渲染。
+
+### P2 — 动作/白名单/目录统一
+8. ❌ 动作未统一：`[A2UI action]` / `[组件操作]` 发送路径仍在，无 `component_event`（见 todo #1）。
+9. 🟡 `uiBlocks` 已支持 `a2ui` 与 `component:<key>`、编译校验与 prompt 已覆盖；**`gate`/`guard` 还不能等它们的 `submitted`**（见 todo #4）。
+10. 🟡 `uiCapabilities` 目录已有（catalog 200）；**配置页选择器未接**，`EXTRA_TOOL_NAMES` 仍只有 6 个（见 todo #7/#8）。
+11. 🟡 A2UI 支持清单已写进 `ui_capabilities.py`；`business-agent-block-protocol.md:26` 的 48→50 仍未改。
+
+### P3 — WorkBuddy 式的“快速装配”
+12. 🟡 `uiKit` 已入 manifest 并编译；**运行时没消费**，`preset:` 组合预设未实现（见 todo #12）。
+13. 🟡 `clone` API 已上线（curl 200）；后台没有克隆按钮/模板市场，模板→改→启用的 UI 路径未做（见 todo #13）。
+
+---
+
+## 7. WorkBuddy 参考：它做对了什么、MOVO 该借什么
+
+> 来源：WorkBuddy 开放平台官方文档（https://open.workbuddy.cn/docs/expert 、https://open.workbuddy.cn/docs/skill ，2026-12-29 读取）。公开文档讲得最清楚的是“打包/注册/装配”模型；**我没有在公开文档里找到它对外公布的“业务卡片 UI 协议”**，所以下面只借它可验证的部分，不臆造它的渲染实现。
+
+### 7.1 WorkBuddy 的可验证模型
+- **一个专家 = 一个目录包**：`my-expert/.codebuddy-plugin/plugin.json` + `agents/<name>.md` + `skills/<name>/SKILL.md`（+ `references/ scripts/ templates/`）+ `avatars/`。`plugin.json` 声明 `name/version/description/author/agents[]/expertType(agent|team)/agentName/skills[]/displayName/profession/displayDescription/prompts[]`。
+- **专家团 = 一个清单里的团队**：`expertType: "team"` + `teamInfo: { leadAgent, memberAgents[] }`。
+- **能力依赖是声明式的**：`dependencies.mcpServers` / `dependencies.connectors`（或 `.mcp.json`）；连接器有独立目录规范（MCP 或 CLI 两种接入方案，`connector-meta.json`）。
+- **技能是带资产的 Markdown 包**：`SKILL.md` 定义，`references/` 放 API 规范与示例，`scripts/` 放可执行脚本，`templates/` 放模板。
+- **安装/市场**：专家、技能、连接器在客户端有市场，点击安装/召唤即用。
+
+### 7.2 MOVO 已有 ↔ WorkBuddy 缺的
+| WorkBuddy | MOVO 现状 | 差距 |
+|---|---|---|
+| plugin.json (manifest) | business_pack JSON（stages/subAgents/tools/uiBlocks/gate） | 有装配，但缺“一个一眼可读的产品包”：没有 displayName/avatar/示例问题/prompts、没有 UI Kit、没有“安装/克隆 → 可用”的一键路径 |
+| agents/*.md + skills/* | base agents + instructions + skills（已有） | 已有，需统一到同一个 manifest 引用 |
+| expertType: team + teamInfo | subAgents + `call_business_agent` + stages | 有编排但不在 UI 记录里展示团队；`call_business_agent` 甚至不在工具下拉里 |
+| dependencies.connectors/mcpServers | toolAllowlist + MCP 连接器 | 连接器没有“业务包依赖声明 → 配置检查 → 缺什么” |
+| 市场/安装 | 业务包版本、发布、回滚 | 有版本无“模板市场/克隆” |
+| 组件化 / 快速组装 | 标准块 50 类 + 阶段 uiBlocks 白名单 + gate | 装配单位只到“块类型名”，未到“带主题的 UI 组合”；A2UI/组件/交互页不在白名单 |
+
+### 7.3 该借的三件事（按价值排序）
+1. **Manifest 即产品**：给每个业务 Agent/业务包加 `displayName/profession/displayDescription/examplePrompts/avatar`，与 `stages/skills/tools/uiBlocks` 放同一个包；后台“克隆模板 → 改 manifest → 启用”就能得到一个业务 Agent。
+2. **UI Kit 是 manifest 的一等字段**：`uiKit: { tokens: 'acme'|{…}, blocks: { default: ['task','form'], stages: … }, components: ['poster-result'], copy: … }`。编排器把 `uiBlocks` + `uiKit` 编译进 profile；AI 只能从这份白名单里选卡。这样“组件化能力快速组装”才是产品化的，而不是在指令里手写。
+3. **声明式依赖 + 预检**：把 MCP/CLI 连接器、模型账号、知识库引用写成 `requires[]`；业务包启用前做 `check`，缺什么直接在后台标出来。
+
+**不该照搬的**：WorkBuddy 的运行时/协议（Google A2UI 插件是 DSH 的，不是 WorkBuddy 的）；MOVO 已经有更强的块协议（服务端状态、版本、gate），不必退回“纯前端生成 HTML”。只借打包与装配的心智，不借它的运行时。
+
+---
+
+## 8. 本次改了什么 / 没改什么
+
+- 已改：`apps/user-web/src/styles/theme/card-tokens.css`（新增）+ `apps/user-web/src/main.ts` 一行 import。把 24 个此前未定义的 `--m-*` 变量桥接到 `--mv-*`；不改任何布局/结构/逻辑。
+- 未改（待评审后做）：A2UI / 自定义组件的壳与外形；消息采集器；块信封扩展；动作格式；`uiBlocks` 白名单。这些属于 P1/P2，需先定 §5 契约。
+- 为什么先只做 token 桥：工作区有其他会话在并行改 `AssistantMessageBody.vue` / `ChatBlocks.vue` / `types.ts` / `movoUiBlocks.ts`（01:05 仍在写）；跨 5 个文件的协议重构此时落地会与在途改动冲突。token 文件是纯新增，无冲突面。
+
+## 9. 证据索引（代码位置）
+
+| 主题 | 文件:行 |
+|---|---|
+| 多出口模板顺序 | `apps/user-web/src/components/chat/AssistantMessageBody.vue:166-275`（A2uiBlock 180、JobCards 186、ChatBlocks 188、ArtifactCard 196、inline 211、custom 224、CodeTask 238、ArtifactList 248） |
+| 50 个块规格 | `apps/user-web/src/blocks/specs.ts:39`（`BLOCK_SPECS`） |
+| 块协议客户端 | `apps/user-web/src/api/movoUiBlocks.ts`（fetch 93、submit 112、list 141） |
+| 块→消息指令 | `apps/user-web/src/components/blocks/ChatBlocks.vue:87-127`（directives 扫描）、`:139-148`（liveBlocks） |
+| 块壳 | `apps/user-web/src/components/blocks/BlockShell.vue:64-127` |
+| 旧指令解析 | `apps/user-web/src/components/interaction/movoUi.ts:54`（KNOWN_UI_TYPES）、`:144`（readUiDirective） |
+| A2UI 提取 | `apps/user-web/src/components/a2ui/extract.ts:1-13`（来源）、`extractA2uiPayloads` |
+| A2UI token / 暗色 | `apps/user-web/src/components/a2ui/a2ui.css:12-76` |
+| A2UI 表面几何 | `apps/user-web/src/components/a2ui/a2ui.css:93-107`、`A2uiSurface.vue` |
+| A2UI 动作消息 | `apps/user-web/src/components/a2ui/A2uiNode.vue:278` |
+| A2UI 已支持组件分支 | `apps/user-web/src/components/a2ui/A2uiNode.vue`（`type === '…'` 分支共 18 个） |
+| 自定义组件渲染/样式/桥 | `apps/user-web/src/components/component/CustomComponentCard.vue:246-387`、`componentBridge.ts`、`README.md` |
+| 交互页内联卡 | `apps/user-web/src/components/interaction/InteractionInlineCard.vue:481-530` |
+| 交互页 kind | `services/admin-api/app/api/routes/business_agent_ai.py:851-853`（form/component）、`business_packs/compiler.py:51-62` |
+| 业务包 stage uiBlocks 白名单 | `services/admin-api/app/business_packs/compiler.py`（composed 子集校验）、`.../packs/travel-roadbook.json` `stages[].uiBlocks` |
+| 主题 token | `apps/user-web/src/styles/theme/tokens.css:21-55`、`docs` 注释 L12-14 说明暗色不应用这些变量 |
+| 文档漂移 | `docs/business-agent-block-protocol.md:26`（写 48，代码 50） |
+
+---
+
+## 10. 第二轮实施记录（2026-12-29 02:0x）
+
+评审后按 §6 顺序做了 P0-2、P1、P2（部分）与 P3（WorkBuddy 式 manifest）。以下是**已落地**的改动与**仍未做**的缺口。
+
+### 10.1 统一壳 MovoCardShell（P0-2 / P1-7）
+
+新增 `apps/user-web/src/components/blocks/MovoCardShell.vue`：平台唯一卡片壳。
+
+- 几何：`radius 12`、`padding 14px 16px`、`100%` 宽、`border 1px solid var(--m-border)`、`background var(--m-bg)`、标题 14/700、副标题 12.5 muted、`margin 8px 0`；flat 变体 8px 圆角。
+- 拥有：标题回退（调用方给最终标题）、icon、副标题、`BlockStateBadge`、`StepBadge`（`:run`）、`:collapsible` + `data-movo-card-toggle` 折叠、header-meta 插槽、footer 插槽。
+- 改用它的渲染器：
+  - `BlockShell.vue` 变成 30 行的薄封装（`.movo-block` 类与 `data-block-*` 属性保留；`ActionBlocks.vue` 弹窗隐藏头部的 deep 选择器已同时覆盖 `.movo-card__head`）。
+  - `A2uiSurface.vue`：删掉自带头部 / A2UI 徽章 / 16px 圆角；标题 `payload.title || 'A2UI 视图'`，state=`done`，compact → flat。
+  - `CustomComponentCard.vue`：去掉 640px 宽 / 14px 圆角 / 灰头 / 自带折叠；state 映射 `loading→running`、`error→failed`、否则 `done`；body 只剩 loading/error/iframe/notice；仍保留 `data-component-*` 属性。
+  - `InteractionInlineCard.vue`：pending 用壳 + state=`pending`；加载中用 `running`；终态用 `expired/cancelled`；剩余时间/取消按钮/notice 移到 body 工具栏。
+  - `a2ui.css`：删掉表面自带的 padding/border/background/圆角，仅保留 `--a2-*` token 别名与 surface 内部布局（`.a2ui-scope` 仍在根上，token 仍生效）。
+- 状态徽标由此覆盖三类卡：标准块（原样）、A2UI（done）、自定义组件（动态）、交互页（pending/expired/cancelled）；`StepBadge` 由壳统一渲染。
+- **容器宽度**：`ChatWindow.vue` 的 assistant 气泡加了 `w-full`（仍是 `max-w-[85%]`）。之前气泡是 shrink-to-fit：只有一段短文字的 A2UI 回复会把整列压到 ~503px，而带块的回复是 721px；现在所有 assistant 消息的卡片列恒为 721px（1500px 视口实测）。
+
+### 10.2 一个消息采集器 + 一个有顺序的卡片流（P1-4）
+
+新增 `apps/user-web/src/blocks/collect.ts`（**纯函数**，无 Vue import，可 node 单测）：
+
+```ts
+collectMessageCards(state) -> MessageCard[]
+// source: 'block' | 'a2ui' | 'component' | 'interaction' | 'artifact'
+```
+
+- 一次遍历 `state.order`，只认 `kind==='tool' && status==='completed'`——四个旧扫描器里 A2UI 不检查 kind/status 的差异被收回。
+- block：`payload.ui.type==='block'` + `payload.uiBlocks[]` extras（按出现顺序，blockId 去重）。
+- a2ui：对同一 tool item 调 `extractA2uiFromToolPayload`，key 去重，和别的卡同一位置。
+- component：`custom.*` + componentId，按 `componentId:dataRef|itemId` 去重（不变）。
+- interaction：`open_form` + interactionId，按 interactionId 去重（不变）。
+- artifact：保持“同 artifactId 取最高 version，位置/key 留在首次出现处，run 取最新非空”（不变）。
+- 提供 `collectBlockRefs(state)` 给 `ChatBlocks` 取代它自己的 directives 扫描。
+
+`AssistantMessageBody.vue` 现在只剩一个 `cards` computed 与一个 `.movo-card-stream` 容器：
+
+- `JobCards` 后接 `<div class="movo-card-stream" data-movo-card-stream>`；`ChatBlocks` 拿 `:item-order="blockOrder"`；`A2uiSurface / ArtifactCard / InteractionInlineCard / CustomComponentCard` 逐卡 `:style="{ order: card.order }"`。
+- `ChatBlocks.vue`：新增 `itemOrder?: Record<string, number>` 与 `live?: boolean` props；有 itemOrder 时根加 `.movo-blocks--ordered { display: contents; }`，每个 `.movo-blocks__item` 内联 `order`。这样标准块与 A2UI/自定义组件按 `state.order` 的位置交错，而不是“A2UI 永远在前、块永远在后”。没有 itemOrder 的旧用法保持原样。
+- `A2uiBlock.vue` 不再被 AssistantMessageBody 使用（保留文件，注意别误用）；`A2uiSurface.vue` 直接渲染。
+
+### 10.3 统一能力目录（P2-10 的目录部分）
+
+- 新增 `services/admin-api/app/business_packs/ui_capabilities.py`：`ui_capabilities()` 返回
+  - `protocols`：block / a2ui / component / interaction / artifact 五条来源的 renderer、持久化、状态、动作文本、capabilityToken；
+  - `standardBlocks`（50，来自 `STANDARD_BLOCKS`）；
+  - `a2ui.rendered`（18）、`a2ui.unsupported`（20）、`a2ui.semanticMap`（Table→table、BarChart→chart、Stat→metrics、Progress→task…）；
+  - `capabilityTokens` 与 `rules`。
+- `GET /api/business-packs/catalog` 新增 `uiCapabilities` 字段（原有字段不变）。
+- admin-web `BusinessPackCatalog` 类型加上 `uiCapabilities?: Record<string, unknown>`（暂未在配置页渲染选择器）。
+
+### 10.4 uiBlocks 词汇扩展 + WorkBuddy 式 manifest（P2-9 / P3）
+
+- `business_packs.models`：
+  - 新 token：`UiBlockToken` 允许 `a2ui` 与 `component:<key>`（`is_ui_capability_token()`）；`BaseAgentSpec.uiBlocks` 与 `PackStage.uiBlocks` 均可写；`gate.blockType` 仍必须是标准块。
+  - 新 `PackPresentation`：`displayName / profession / displayDescription / avatar / examplePrompts`（对应 WorkBuddy plugin.json 的展示字段）。
+  - 新 `PackUiKit`：`name / theme / blocks / components / copy`（**UI Kit 是 manifest 一等字段**）。
+- `compiler.py`：
+  - `uiKit.blocks` 必须是标准块且出现在某阶段 uiBlocks 并集里，否则报错；`uiKit.components` 必须已在 `uiComponents` 里。
+  - `stage.uiBlocks` 的 `a2ui` 若该阶段 tools 没 `a2ui` → warning；`component:<key>` 必须在组件库且同时在 `uiComponents` 里，否则 error。
+  - 编译产物：`agent.entry.uiKit`、`agent.entry.presentation`、`runtimePack.uiKit/presentation`、`ui.uiKit/presentation/capabilities`；`ui.standardBlocks` 只统计标准块。
+  - `pack_summary` 带 `displayName/profession/displayDescription/avatar/examplePrompts/uiKit`。
+  - 三个内置 pack 都补了 `presentation` 与 `uiKit`（poster-kit / research-brief-kit / roadbook-kit）。
+- 新端点 `POST /api/business-packs/packs/{pack_id}/clone`（`PackCloneRequest{id,name,agentKey,agentName,version}`）：返回改好身份的新 manifest（不落库），随后走既有 `POST /apply-draft` 生成草稿——WorkBuddy “克隆模板 → 改 manifest → 启用”。
+- admin-web：`BusinessPackSpec/BusinessPackSummary` 类型补齐 `presentation/uiKit`；业务包列表卡片标题用 `displayName`、描述前加 `profession ·`。
+
+### 10.5 仍未做（不要当成已实现）
+
+- **动作格式没有统一**：A2UI `[A2UI action]`、自定义组件 `[组件操作]`、标准块 `[块提交]` 三条发送路径仍在；`component_event` kind、`[块提交]` 服务端校验、旧文本解析兼容都未做。
+- **A2UI / 自定义组件仍未落服务端块表**：没有 `type:'a2ui'|'component'` 标准块、没有快照持久化/轮询/version；刷新回放仍依赖执行态投影。A2UI 的语义映射（Table→table 等）只登记在目录，渲染上仍用 A2UI 表面 body。
+- **gate / runtime guard 不认新词汇**：`uiBlocks` 可以声明 `a2ui`/`component:<key>` 并通过编译/进 prompt，但 `guard.py` 只校验 `ui_block` 的 blockType；`a2ui` 或组件事件不能作为 gate 的提交条件。component token 只是声明，未接 guard 拦截。
+- **配置页选择器未接** `uiCapabilities`：base-agent / pack 编辑器的 UI 下拉仍只列标准块（新 token 需手改 JSON）。
+- **旧出口未收编**：`JobCards`（job）、`ArtifactList`（执行态产物）、`CodeTaskChangeCard`、Markdown 文件引用仍是各自扫描/样式；`JobCards` 未用 MovoCardShell。
+- **暗色**：`--m-*` 桥接后仍只有浅色值（§5.4 的后续项未做）。
+- `docs/business-agent-block-protocol.md` 的 48→50 文案漂移未改。
+- ~~截图对照尚未补~~ → 已补，见 §10.6。
+
+> 完整未完成清单（含影响、验收方式、建议顺序）见 `docs/conversation-ui-unification-todo.md`。
+
+### 10.6 真实会话截图（2026-12-29，部署到本地 overlay 后）
+
+脚本在 `D:/movo-poc/poc/ui-audit-20261228/`（unify-cdp.mjs / unify-shots.mjs / unify-shots2.mjs / unify-reshot-a2ui.mjs / unify-measure-a2ui.mjs），无头 Chrome 设 auth_token 后搜索并打开真实历史会话：
+
+| 能力 | 会话（搜索词） | 实测 | 截图 |
+|---|---|---|---|
+| A2UI | 「星河笔记」柱状图会话 | radius 12px；padding 14px 16px；宽 721px；state=done，徽标「已完成」；title「2026 上半年月收入」 | `poc/ui-audit-20261228/unify-a2ui-session.png` |
+| 自定义组件 | 「泡温泉和吃美食」→ `trip-options` 出行方案比选 | radius 12px；padding 14px 16px；宽 721px；state mounted；徽标「已完成」；第 3/4 步·比选方案；折叠按钮；iframe 高 362px | `.../unify-component-session.png` |
+| 标准块 | 「帮我生成一个路书」→ config-drawer 路书配置 | radius 12px；padding 14px 16px；宽 721px；徽标「已提交」 | `.../unify-block-session.png` |
+
+截图是真实部署（user-web/admin-web/admin-api 新 overlay 镜像 + compose recreate）后由无头 Chrome 打开真实会话页面捕获；metrics JSON 在 `unify-*-metrics.json`。
+
+### 10.7 本次验证
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| collector 单测 | `esbuild tests/message-cards.test.ts ... && node ...` | 5 passed（三轨顺序/去重/未完成过滤/artifact 最高版本/空态） |
+| blocks-core | `tests/blocks-core.test.ts` | 15 passed |
+| assistant-visual-blocks | `tests/assistant-visual-blocks.test.ts` | 通过 |
+| block-submission | `tests/block-submission.test.ts` | **1 failed：describeBlockSubmission: config-drawer…**（本轮未改 `blockSubmission.ts`；该文件有其他会话在途改动，属既有失败，待其修复后复跑） |
+| vue-tsc | `vue-tsc --noEmit` | 仅 4 条既有错误（CapabilityLauncher.vue locale 比较）；修改文件 0 错误 |
+| user-web build | `vite build --mode production` | ✓ built（20.67s） |
+| admin-web build | `vite build` | ✓ built（12.62s） |
+| admin-api 语法 | `python -m py_compile`（5 文件） | 0 |
+| 编译器功能检查 | 容器内 `compile_pack` 三个内置包 + 注入 uiKit/a2ui/component token 的正反例 | 全部通过；非法 uiKit block 被拒绝 |

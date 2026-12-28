@@ -102,6 +102,8 @@ ppt/
 /docs/*
 !/docs/agents/
 !/docs/adr/
+!/docs/conversation-ui-unification.md
+!/docs/conversation-ui-unification-todo.md
 .github/
 !.github/
 .github/*

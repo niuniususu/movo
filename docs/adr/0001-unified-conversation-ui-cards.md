@@ -34,7 +34,7 @@
 - 统一采集：`blocks/collect.ts` 纯函数 `collectMessageCards(state)` 一次遍历 `state.order`；`AssistantMessageBody` 只渲染 `.movo-card-stream`；`ChatBlocks` 用 `collectBlockRefs` + `itemOrder`（`display:contents` 的 flex order）与 A2UI/组件按消息位置交错。
 - 目录：`business_packs/ui_capabilities.py` + `GET /api/business-packs/catalog.uiCapabilities`（18 rendered / 20 unsupported / semanticMap / 5 protocols）。
 - manifest：`PackPresentation` + `PackUiKit`（WorkBuddy plugin.json 风格）；`uiBlocks` 可写 `a2ui` 与 `component:<key>`；编译进 `agent.entry` 与 runtime pack；三个内置包补齐；`POST /packs/{id}/clone` + 既有 `apply-draft`。
-- 细节与未做项见 `docs/conversation-ui-unification.md` §10。
+- 细节见 `docs/conversation-ui-unification.md` §10；未做项与建议顺序见 `docs/conversation-ui-unification-todo.md`。
 
 ## 第一轮已完成的切片（P0-1）
 
