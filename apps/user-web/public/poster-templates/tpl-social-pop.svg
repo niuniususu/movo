@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-label="社媒爆点模板预览">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe733"/><stop offset="0.48" stop-color="#ffb800"/><stop offset="1" stop-color="#ff4d9a"/></linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4657ff"/><stop offset="1" stop-color="#1a2ebd"/></linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3d8f"/><stop offset="1" stop-color="#c71358"/></linearGradient>
+    <filter id="shadow"><feDropShadow dx="0" dy="8" stdDeviation="0" flood-color="#12123a"/></filter>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <circle cx="520" cy="92" r="130" fill="#4657ff" opacity="0.96"/>
+  <rect x="-40" y="614" width="330" height="240" fill="#ff3d8f" transform="rotate(-12 0 614)"/>
+  <path d="M0 530 L600 610 L600 690 L0 610 Z" fill="#1a2ebd" opacity="0.95"/>
+  <g fill="#ffffff" opacity="0.78"><circle cx="68" cy="110" r="4"/><circle cx="484" cy="224" r="4"/><circle cx="526" cy="364" r="5"/><circle cx="64" cy="532" r="4"/><circle cx="388" cy="62" r="3"/></g>
+  <g transform="rotate(-4 300 140)">
+    <rect x="74" y="84" width="452" height="104" rx="18" fill="#ffffff" stroke="#14142e" stroke-width="7" filter="url(#shadow)"/>
+    <text x="300" y="157" font-size="64" font-weight="900" text-anchor="middle" fill="#14142e" font-family="Microsoft YaHei, PingFang SC, sans-serif" letter-spacing="2">周末去露营</text>
+  </g>
+  <text x="300" y="256" font-size="27" font-weight="800" text-anchor="middle" fill="#ffffff" stroke="#14142e" stroke-width="7" paint-order="stroke" font-family="Microsoft YaHei, PingFang SC, sans-serif">一张椅子，把山野搬进周末</text>
+  <g transform="rotate(7 300 424)" filter="url(#shadow)">
+    <circle cx="300" cy="430" r="160" fill="#14142e"/>
+    <circle cx="300" cy="430" r="146" fill="url(#blue)"/>
+    <g fill="none" stroke="#fff7dd" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M232 340 L376 340 L348 460 L260 460 Z" fill="#ffb800" stroke="#fff7dd"/>
+      <path d="M246 356 L358 356 L337 446 L267 446 Z" fill="#fff7dd" stroke="none"/>
+      <path d="M246 460 L212 548 M352 460 L386 548"/>
+      <path d="M212 506 L386 506" stroke="#ffb800" stroke-width="8"/>
+    </g>
+    <text x="300" y="580" font-size="18" font-weight="800" text-anchor="middle" fill="#fff7dd" font-family="Microsoft YaHei, sans-serif">LIGHT CAMP CHAIR</text>
+  </g>
+  <g transform="rotate(-9 100 286)" filter="url(#shadow)">
+    <rect x="30" y="238" width="186" height="68" rx="14" fill="#ff3d8f" stroke="#14142e" stroke-width="6"/>
+    <text x="123" y="283" font-size="27" font-weight="800" text-anchor="middle" fill="#ffffff" font-family="Microsoft YaHei, sans-serif">一键折叠</text>
+  </g>
+  <g transform="rotate(8 496 260)" filter="url(#shadow)">
+    <rect x="396" y="218" width="180" height="68" rx="14" fill="#ffffff" stroke="#14142e" stroke-width="6"/>
+    <text x="486" y="263" font-size="26" font-weight="800" text-anchor="middle" fill="#14142e" font-family="Microsoft YaHei, sans-serif">轻量便携</text>
+  </g>
+  <g transform="rotate(-4 300 690)" filter="url(#shadow)">
+    <rect x="108" y="640" width="384" height="104" rx="20" fill="#14142e"/>
+    <text x="300" y="686" font-size="28" font-weight="800" text-anchor="middle" fill="#ffe733" font-family="Microsoft YaHei, sans-serif">新品立减 ¥30</text>
+    <text x="300" y="726" font-size="24" font-weight="800" text-anchor="middle" fill="#ffffff" font-family="Microsoft YaHei, sans-serif">点击店铺 · 立即入手 →</text>
+  </g>
+  <text x="300" y="782" font-size="15" font-weight="700" text-anchor="middle" fill="#14142e" font-family="Microsoft YaHei, sans-serif">#周末露营  #轻量装备</text>
+  <text x="568" y="790" font-size="10" fill="#ffffff" opacity="0.55" text-anchor="end" font-family="Microsoft YaHei, sans-serif">预览示意</text>
+</svg>

@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
 from app.api.principal import ApiPrincipal, require_api_principal
+from app.assets import hub as asset_hub
 from app.core.config import get_settings
 from app.movo_ui import artifact_docs as docs
 from app.movo_ui.html_export import export_filename, html_to_markdown, strip_scripts
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["artifacts"])
 
 EXPORT_FORMATS = ("md", "docx", "pdf")
+RENDERER_VERSIONS = {"md": "html_export_v1", "docx": "web_infra_docx_v1", "pdf": "web_infra_pdf_v1"}
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MEDIA_TYPES = {
     "md": "text/markdown; charset=utf-8",
@@ -164,17 +166,42 @@ async def export_artifact(
     filename = export_filename(title, fmt)
     headers = _attachment_headers(filename)
 
-    if fmt == "md":
-        markdown = html_to_markdown(html)
-        return Response(
-            content=markdown.encode("utf-8"),
-            media_type=MEDIA_TYPES["md"],
-            headers=headers,
-        )
-
     stem = filename[: -len(f".{fmt}")] if filename.endswith(f".{fmt}") else filename
-    # Headless Chrome prints HTML as-is: drop <script> so a blocking script
-    # (alert / infinite loop) cannot hang the bridge until its PDF timeout.
-    bridge_html = strip_scripts(html)
-    data = await _export_via_bridge(fmt, bridge_html, title, stem)
+
+    async def render() -> bytes:
+        if fmt == "md":
+            return html_to_markdown(html).encode("utf-8")
+        # Headless Chrome prints HTML as-is: drop <script> so a blocking script
+        # (alert / infinite loop) cannot hang the bridge until its PDF timeout.
+        bridge_html = strip_scripts(html)
+        return await _export_via_bridge(fmt, bridge_html, title, stem)
+
+    source_asset_id = str(artifact.get("asset_id") or artifact.get("_id") or "")
+    try:
+        export_asset, export_version, cached = await asset_hub.get_hub().get_or_create_export(
+            main_id=principal.main_id,
+            user_id=str(artifact.get("user_id") or ""),
+            session_id=str(artifact.get("session_id") or ""),
+            source_asset_id=source_asset_id,
+            source_version=version_no,
+            fmt=fmt,
+            renderer_version=RENDERER_VERSIONS[fmt],
+            render=render,
+            title=filename,
+            filename=filename,
+            mime=MEDIA_TYPES[fmt],
+            options_digest="",
+        )
+        data = await asset_hub.get_hub().read_content(
+            export_asset["_id"], export_version["version"],
+            main_id=principal.main_id, user_id=str(artifact.get("user_id") or "") or None,
+        )
+    except asset_hub.AssetError as exc:
+        raise _fail(exc.status_code, exc.code, exc.message)
+    headers["X-Movo-Asset-Id"] = str(export_asset.get("_id") or "")
+    headers["X-Movo-Asset-Version"] = str(export_version.get("version") or "")
+    headers["X-Movo-Export-Cached"] = "1" if cached else "0"
+    headers["Access-Control-Expose-Headers"] = (
+        "X-Movo-Asset-Id, X-Movo-Asset-Version, X-Movo-Export-Cached, Content-Disposition"
+    )
     return Response(content=data, media_type=MEDIA_TYPES[fmt], headers=headers)

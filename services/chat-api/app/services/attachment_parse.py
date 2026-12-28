@@ -1,17 +1,19 @@
 """Platform attachment parsing for chat uploads (T-0099 §1.1).
 
-``POST /api/chat/upload-document`` stores the original file exactly as before
-and then schedules :func:`parse_upload` on the event loop (bounded by a
-semaphore, never blocking the upload response).  The parser is the existing
-``DocumentParserService.parse_document`` (the one knowledge already uses) with
-a local fast path for plain-text/markdown/html/delimited files; images are
-marked ``unsupported`` (OCR is not wired into this layer yet).
+``POST /api/chat/upload-document`` and ``upload-image`` schedule
+:func:`parse_upload` on the event loop (bounded by a semaphore, never blocking
+the upload response).  Document uploads first use the shared document-parser
+**parse-only** sync endpoint, then fall back to local text/HTML/CSV parsing or
+the local DocumentParserService. Image uploads first use the configured
+multimodal vision model for OCR, then fall back to document-parser OCR. None of
+these paths touch the knowledge indexing/wiki/graph pipeline.
 
 The result lives on the ``chat_uploads`` document:
 ``parse_status`` (pending|parsing|done|failed|unsupported), ``parse_markdown``
 (≤ 200 000 chars, ``parse_truncated=true`` when cut), ``parse_chars`` (chars
 before truncation), ``parse_pages``, ``parse_engine``, ``parse_error``
-(≤ 500 chars), ``parse_started_at``, ``parse_finished_at``.
+(≤ 500 chars), ``parse_started_at``, ``parse_finished_at``, ``parse_fallback``
+and ``parse_fallback_reason`` (why the primary parser was not used).
 
 Nothing in here raises into the upload response or the turn: every failure is
 recorded on the document and logged.
@@ -19,7 +21,6 @@ recorded on the document and logged.
 from __future__ import annotations
 
 import asyncio
-import html as _html_lib
 import logging
 import re
 from datetime import datetime, timedelta
@@ -27,9 +28,24 @@ from typing import Any
 
 from pymongo import ReturnDocument
 
+from app.assets import hub as asset_hub
 from app.core.db import get_db
-from app.services.document_parser import DocumentParserService
-from app.utils.object_storage import ObjectStorageClient
+from app.services.document_parse_pipeline import (
+    DELIMITED_EXTS,
+    FALLBACK_TIMEOUT_SECONDS,
+    HTML_EXTS,
+    IMAGE_EXTS,
+    LOCAL_PARSER_EXTS,
+    TEXT_EXTS,
+    UNSUPPORTED_ERROR_MARKERS,
+    VISION_OCR_TIMEOUT_SECONDS,
+    _decode_bytes,
+    _html_to_markdown,
+    count_parse_pages,
+    document_processing_parse_client,
+    parse_ext,
+    parse_with_fallback,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +53,11 @@ COLLECTION = "chat_uploads"
 MAX_MARKDOWN_CHARS = 200_000
 MAX_ERROR_CHARS = 500
 PARSE_TIMEOUT_SECONDS = 180.0
-STALE_PARSING_SECONDS = 240.0
+TOTAL_PARSE_TIMEOUT_SECONDS = max(
+    PARSE_TIMEOUT_SECONDS + FALLBACK_TIMEOUT_SECONDS,
+    VISION_OCR_TIMEOUT_SECONDS + PARSE_TIMEOUT_SECONDS,
+)
+STALE_PARSING_SECONDS = 600.0
 MAX_CONCURRENT_PARSES = 2
 
 STATUS_PENDING = "pending"
@@ -47,36 +67,15 @@ STATUS_FAILED = "failed"
 STATUS_UNSUPPORTED = "unsupported"
 PARSE_STATUSES = (STATUS_PENDING, STATUS_PARSING, STATUS_DONE, STATUS_FAILED, STATUS_UNSUPPORTED)
 
-TEXT_EXTS = {"txt", "md", "markdown"}
-HTML_EXTS = {"html", "htm"}
-DELIMITED_EXTS = {"csv", "tsv"}
-IMAGE_EXTS = {"png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif"}
-# Formats DocumentParserService can parse locally from the stored bytes.
-LOCAL_PARSER_EXTS = {"pdf", "docx", "pptx", "xlsx", "xlsm", "xls", "csv", "tsv"}
-UNSUPPORTED_ERROR_MARKERS = {"local_fallback_unsupported", "missing_DOC_PARSER_API_URL"}
-
 _tasks: set[asyncio.Task[Any]] = set()
 _active_by_path: dict[str, asyncio.Task[Any]] = {}
 _semaphores: dict[int, asyncio.Semaphore] = {}
 
-_PAGE_HEADING_RE = re.compile(r"(?m)^#{1,3}\s*Page\s+\d+\b")
-_SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
-_BLOCK_END_RE = re.compile(r"</(?:p|div|h[1-6]|li|tr|section|article|table|ul|ol|blockquote|pre)\s*>", re.IGNORECASE)
-_BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
-_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
 
 def _now() -> datetime:
     return datetime.utcnow()
-
-
-def parse_ext(filename: Any, object_path: Any = "") -> str:
-    token = str(filename or "").strip().lower()
-    if "." in token:
-        return token.rsplit(".", 1)[-1]
-    name = str(object_path or "").strip().lower().rsplit("/", 1)[-1]
-    return name.rsplit(".", 1)[-1] if "." in name else ""
 
 
 def clip_parse_error(value: Any, limit: int = MAX_ERROR_CHARS) -> str:
@@ -102,6 +101,10 @@ def pending_fields() -> dict[str, Any]:
         "parse_truncated": False,
         "parse_started_at": None,
         "parse_finished_at": None,
+        "parse_asset_id": "",
+        "parse_asset_version": 0,
+        "parse_fallback": False,
+        "parse_fallback_reason": "",
     }
 
 
@@ -139,6 +142,12 @@ def parse_public_view(document: dict[str, Any], object_path: str = "") -> dict[s
     }
     if status == STATUS_DONE:
         view["markdown"] = str(document.get("parse_markdown") or "")[:MAX_MARKDOWN_CHARS]
+        view["fallback"] = bool(document.get("parse_fallback"))
+        if view["fallback"]:
+            view["fallbackReason"] = str(document.get("parse_fallback_reason") or "")
+        if document.get("parse_asset_id"):
+            view["assetId"] = str(document.get("parse_asset_id") or "")
+            view["assetVersion"] = int(document.get("parse_asset_version") or 0)
     return view
 
 
@@ -158,151 +167,13 @@ def is_stale_parsing(document: dict[str, Any], *, now: datetime | None = None) -
 
 
 # ---------------------------------------------------------------------------
-# Parsing (pure-ish helpers)
+# Parsing selection lives in app.services.document_parse_pipeline
 # ---------------------------------------------------------------------------
 
 
-def _decode_bytes(content: bytes) -> str:
-    for encoding in ("utf-8-sig", "gb18030"):
-        try:
-            return content.decode(encoding)
-        except (UnicodeDecodeError, UnicodeError):
-            continue
-    return content.decode("utf-8", errors="replace")
-
-
-def _html_to_markdown(text: str) -> str:
-    cleaned = _SCRIPT_STYLE_RE.sub("", str(text or ""))
-    cleaned = _BR_RE.sub("\n", cleaned)
-    cleaned = _BLOCK_END_RE.sub("\n", cleaned)
-    cleaned = _TAG_RE.sub("", cleaned)
-    cleaned = _html_lib.unescape(cleaned)
-    lines = [line.strip() for line in cleaned.splitlines()]
-    return "\n".join(line for line in lines if line).strip()
-
-
-def _pages_from_mapping(mapping: Any) -> int:
-    if not isinstance(mapping, dict):
-        return 0
-    pages = mapping.get("pages")
-    if isinstance(pages, list) and pages:
-        return len(pages)
-    nested = mapping.get("structured_content")
-    if isinstance(nested, dict):
-        inner = nested.get("pages")
-        if isinstance(inner, list) and inner:
-            return len(inner)
-    original = mapping.get("original_parsed_content")
-    if isinstance(original, dict):
-        chunks = original.get("pageChunkData")
-        if isinstance(chunks, list) and chunks:
-            return len(chunks)
-    return 0
-
-
-def _pages_from_raw_chunks(mapping: Any) -> int:
-    """Page count from parser chunks (T-0101 F2): the synchronous document
-    parser (docling) reports markdown + rawChunks with ``pageNo`` but no
-    ``pages`` list, so ``_pages_from_mapping`` alone falls back to 1."""
-    if not isinstance(mapping, dict):
-        return 0
-    chunk_lists: list[Any] = [mapping.get("raw_chunks"), mapping.get("rawChunks")]
-    nested = mapping.get("structured_content")
-    if isinstance(nested, dict):
-        chunk_lists.extend([nested.get("raw_chunks"), nested.get("rawChunks")])
-    pages: set[int] = set()
-    for chunks in chunk_lists:
-        if not isinstance(chunks, list):
-            continue
-        for chunk in chunks:
-            if not isinstance(chunk, dict):
-                continue
-            raw_page = chunk.get("pageNo")
-            if raw_page is None:
-                metadata = chunk.get("metadata")
-                anchor = metadata.get("sourceAnchor") if isinstance(metadata, dict) else None
-                raw_page = anchor.get("pageNo") if isinstance(anchor, dict) else None
-            try:
-                page_no = int(raw_page)
-            except (TypeError, ValueError):
-                continue
-            if page_no > 0:
-                pages.add(page_no)
-    return len(pages)
-
-
-def count_parse_pages(result: dict[str, Any], markdown: str) -> int:
-    for candidate in (result, result.get("structured_content"), result.get("raw_response")):
-        count = _pages_from_mapping(candidate)
-        if count:
-            return count
-    for candidate in (result, result.get("structured_content"), result.get("raw_response")):
-        count = _pages_from_raw_chunks(candidate)
-        if count:
-            return count
-    headings = len(_PAGE_HEADING_RE.findall(str(markdown or "")))
-    if headings:
-        return headings
-    return 1 if str(markdown or "").strip() else 0
-
-
 async def _parse_upload_document(document: dict[str, Any]) -> dict[str, Any]:
-    """Return {status, markdown?, pages?, engine?, error?} for one upload."""
-    object_path = str(document.get("_id") or "")
-    filename = str(document.get("filename") or "").strip()
-    content_type = str(document.get("content_type") or "").strip()
-    ext = parse_ext(filename, object_path)
-
-    if content_type.lower().startswith("image/") or ext in IMAGE_EXTS:
-        return {"status": STATUS_UNSUPPORTED, "error": "image_ocr_unsupported"}
-
-    uploader = ObjectStorageClient()
-    if ext in TEXT_EXTS or ext in HTML_EXTS or ext in DELIMITED_EXTS:
-        content = await asyncio.to_thread(uploader.read_bytes, object_path)
-        if ext in TEXT_EXTS:
-            markdown = _decode_bytes(content).strip()
-            engine = "local_text"
-        elif ext in HTML_EXTS:
-            markdown = _html_to_markdown(_decode_bytes(content))
-            engine = "local_html"
-        else:
-            delimiter = "\t" if ext == "tsv" else ","
-            built = await asyncio.to_thread(
-                DocumentParserService._build_markdown_from_local_delimited_bytes,
-                content,
-                filename=filename or f"document.{ext}",
-                delimiter=delimiter,
-            )
-            markdown = str(built or "").strip() or _decode_bytes(content).strip()
-            engine = "local_delimited"
-        if not markdown:
-            return {"status": STATUS_FAILED, "error": "empty_content"}
-        return {"status": STATUS_DONE, "markdown": markdown, "pages": 1, "engine": engine}
-
-    result: Any = await DocumentParserService().parse_document(
-        document={
-            "object_path": object_path,
-            "filename": filename or "document",
-            "content_type": content_type,
-        },
-        enable_ocr=False,
-        timeout_seconds=PARSE_TIMEOUT_SECONDS,
-    )
-    if not isinstance(result, dict):
-        return {"status": STATUS_FAILED, "error": "parser_returned_no_result"}
-    markdown = str(result.get("markdown") or "").strip()
-    if not result.get("ok") or not markdown:
-        raw_error = str(result.get("error") or "").strip()
-        if raw_error in UNSUPPORTED_ERROR_MARKERS and ext not in LOCAL_PARSER_EXTS:
-            return {"status": STATUS_UNSUPPORTED, "error": raw_error}
-        return {"status": STATUS_FAILED, "error": raw_error or "missing_markdown"}
-    engine = str(result.get("parser") or "document_parser").strip()[:100] or "document_parser"
-    return {
-        "status": STATUS_DONE,
-        "markdown": markdown,
-        "pages": count_parse_pages(result, markdown),
-        "engine": engine,
-    }
+    """Return {status, markdown?, pages?, engine?, error?, fallback?} for one upload."""
+    return await parse_with_fallback(document, timeout_seconds=PARSE_TIMEOUT_SECONDS)
 
 
 def _semaphore() -> asyncio.Semaphore:
@@ -371,9 +242,12 @@ async def parse_upload(object_path: str, *, main_id: str = "", user_id: str = ""
             return
         async with _semaphore():
             try:
-                parsed = await asyncio.wait_for(_parse_upload_document(claimed), timeout=PARSE_TIMEOUT_SECONDS)
+                parsed = await asyncio.wait_for(
+                    _parse_upload_document(claimed),
+                    timeout=TOTAL_PARSE_TIMEOUT_SECONDS,
+                )
             except asyncio.TimeoutError:
-                await _finish_failed(db, key, f"parse timeout after {int(PARSE_TIMEOUT_SECONDS)}s")
+                await _finish_failed(db, key, f"parse timeout after {int(TOTAL_PARSE_TIMEOUT_SECONDS)}s")
                 logger.warning(
                     "attachment parse timed out",
                     extra={"event": "attachment.parse_timeout", "object_path": key},
@@ -396,6 +270,42 @@ async def parse_upload(object_path: str, *, main_id: str = "", user_id: str = ""
             truncated = total_chars > MAX_MARKDOWN_CHARS
             pages = int(parsed.get("pages") or 0)
             engine = str(parsed.get("engine") or "document_parser")[:100]
+            used_fallback = bool(parsed.get("fallback"))
+            fallback_reason = str(parsed.get("primary_error") or "")[:MAX_ERROR_CHARS] if used_fallback else ""
+            # The full parsed text lives in object storage as a derived asset
+            # whose parent is the uploaded source. The preview on chat_uploads
+            # stays truncated for backwards compatibility.
+            source_asset_id = str(document.get("source_asset_id") or "")
+            try:
+                stem = str(document.get("filename") or "document")
+                if "." in stem:
+                    stem = stem.rsplit(".", 1)[0]
+                derived, derived_version = await asset_hub.get_hub().create_asset(
+                    main_id=str(document.get("main_id") or main_id or ""),
+                    user_id=str(document.get("user_id") or user_id or ""),
+                    role="derived",
+                    kind="markdown",
+                    title=f"{document.get('filename') or '文档'} · 解析文本",
+                    content=markdown,
+                    mime="text/markdown; charset=utf-8",
+                    filename=f"{stem}.md",
+                    author="parser",
+                    summary=f"解析自 {document.get('filename') or '文档'} · {pages} 页",
+                    producer={
+                        "type": "parser", "name": engine, "version": str(parsed.get("parser_version") or ""),
+                        "fallback": used_fallback, "primary_error": fallback_reason,
+                    },
+                    source_asset_id=source_asset_id,
+                    source_version=1 if source_asset_id else None,
+                    relation="parsed_from" if source_asset_id else "",
+                    visible=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("attachment parse asset persist failed object_path=%s", key)
+                await _finish_failed(db, key, f"parse_asset_persist_failed: {type(exc).__name__}: {str(exc)[:200]}")
+                return
+            parse_asset_id = str(derived["_id"])
+            parse_asset_version = int(derived_version["version"])
             await db[COLLECTION].update_one(
                 {"_id": key},
                 {
@@ -408,6 +318,10 @@ async def parse_upload(object_path: str, *, main_id: str = "", user_id: str = ""
                         "parse_error": "",
                         "parse_truncated": truncated,
                         "parse_finished_at": _now(),
+                        "parse_asset_id": parse_asset_id,
+                        "parse_asset_version": parse_asset_version,
+                        "parse_fallback": used_fallback,
+                        "parse_fallback_reason": fallback_reason,
                     }
                 },
             )
@@ -420,6 +334,9 @@ async def parse_upload(object_path: str, *, main_id: str = "", user_id: str = ""
                     "pages": pages,
                     "truncated": truncated,
                     "engine": engine,
+                    "asset_id": parse_asset_id,
+                    "fallback": used_fallback,
+                    "primary_error": fallback_reason,
                 },
             )
             return

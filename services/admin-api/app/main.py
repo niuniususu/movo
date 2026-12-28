@@ -10,7 +10,7 @@ from app.api.error_locale import localize_detail
 
 from app.api.router import api_router
 from app.core.config import settings
-from app.core.db import close_db, init_db
+from app.core.db import close_db, get_db, init_db
 from app.core.product_edition import migrate_bootstrapped_community_organization
 from app.repositories.model_repository import ensure_indexes as ensure_model_indexes
 from app.repositories.model_group_repository import ensure_indexes as ensure_model_group_indexes
@@ -88,6 +88,10 @@ def create_app() -> FastAPI:
         from app.services.usage_store import ensure_usage_indexes
         await ensure_usage_indexes()
         await ensure_knowledge_directory_indexes()
+        from app.services.knowledge_citation_audit import ensure_indexes as ensure_knowledge_citation_audit_indexes
+        await ensure_knowledge_citation_audit_indexes()
+        from app.hot_notes.repository import ensure_indexes as ensure_hot_notes_indexes
+        await ensure_hot_notes_indexes(get_db())
         for callback in get_admin_product_extension().startup:
             result = callback()
             if hasattr(result, "__await__"):

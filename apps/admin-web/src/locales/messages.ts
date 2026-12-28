@@ -13,6 +13,9 @@ import { departmentImportMessages } from './modules/departmentImport';
 import { wikiMessages } from './modules/wiki';
 import { connectorMessages } from './modules/connectors';
 import { businessAgentMessages } from './modules/businessAgents';
+import { businessPackMessages } from './modules/businessPacks';
+import { knowledgeLoopMessages } from './modules/knowledgeLoop';
+import { hotNotesMessages } from './modules/hotNotes';
 import { skillMessages } from './modules/skills';
 
 export type Locale = 'zh-CN' | 'en-US';
@@ -25,6 +28,9 @@ export const messages = {
   ...previewMessages,
   ...wikiMessages,
   ...businessAgentMessages,
+  ...businessPackMessages,
+  ...knowledgeLoopMessages,
+  ...hotNotesMessages,
   ...skillMessages,
   ...connectorMessages,
   ...departmentImportMessages,

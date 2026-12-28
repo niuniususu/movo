@@ -13,7 +13,7 @@ import { DshPluginsIcon } from '@/icons/DshPluginsIcon';
 import { SettingsIcon } from '@/icons/SettingsIcon';
 import { PositionRolesIcon } from '@/icons/PositionRolesIcon';
 import { SystemAuditIcon } from '@/icons/SystemAuditIcon';
-import { ArchiveOutline, BookOutline, ExtensionPuzzleOutline, GitNetworkOutline, LinkOutline, PulseOutline } from '@vicons/ionicons5';
+import { ArchiveOutline, BookOutline, ExtensionPuzzleOutline, FlameOutline, GitNetworkOutline, LinkOutline, PulseOutline, SearchOutline, ShieldCheckmarkOutline } from '@vicons/ionicons5';
 import adminProductUiExtension from '@movo-admin-product-extension';
 
 const productRoutes = adminProductUiExtension.routes ?? [];
@@ -69,12 +69,6 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: 'legacy.profile', hideInMenu: true },
       },
       {
-        path: '/skills',
-        name: 'Skills',
-        component: () => import('@/views/skills/SkillsPage.vue'),
-        meta: { title: 'legacy.skills', icon: SkillsManagerIcon },
-      },
-      {
         path: '/skills/:id/config',
         name: 'SkillConfig',
         component: () => import('@/views/skills/SkillConfigPage.vue'),
@@ -87,10 +81,28 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: 'skillOrdinary.title', hideInMenu: true },
       },
       {
+        path: '/business-packs',
+        name: 'BusinessPacks',
+        component: () => import('@/views/business-packs/BusinessPackWorkbenchPage.vue'),
+        meta: { title: 'businessPacks.title', icon: BusinessAgentsIcon, menuGroup: 'business' },
+      },
+      {
+        path: '/business-packs/base-agents',
+        name: 'BusinessBaseAgents',
+        component: () => import('@/views/business-packs/BaseAgentsPage.vue'),
+        meta: { title: 'baseAgents.title', icon: BusinessAgentsIcon, menuGroup: 'business' },
+      },
+      {
         path: '/business-agents',
         name: 'BusinessAgents',
         component: () => import('@/views/business-agents/BusinessAgentsPage.vue'),
-        meta: { title: 'businessAgents.title', icon: BusinessAgentsIcon },
+        meta: { title: 'businessAgents.title', icon: BusinessAgentsIcon, menuGroup: 'business' },
+      },
+      {
+        path: '/hot-notes',
+        name: 'HotNotes',
+        component: () => import('@/views/hot-notes/HotNotesPage.vue'),
+        meta: { title: 'hotNotes.title', icon: FlameOutline, menuGroup: 'business' },
       },
       {
         // Must be declared before `/business-agents/:id`: the static `pipeline` segment wins over `:id`,
@@ -107,22 +119,28 @@ export const appRoutes: RouteRecordRaw[] = [
         meta: { title: 'businessAgents.config.title', hideInMenu: true },
       },
       {
+        path: '/skills',
+        name: 'Skills',
+        component: () => import('@/views/skills/SkillsPage.vue'),
+        meta: { title: 'legacy.skills', icon: SkillsManagerIcon, menuGroup: 'capabilities' },
+      },
+      {
         path: '/ui-components',
         name: 'UiComponents',
         component: () => import('@/views/ui-components/UiComponentsPage.vue'),
-        meta: { title: 'legacy.ui_components', icon: ExtensionPuzzleOutline },
+        meta: { title: 'legacy.ui_components', icon: ExtensionPuzzleOutline, menuGroup: 'capabilities' },
       },
       {
         path: '/dsh-plugins',
         name: 'DshPlugins',
         component: () => import('@/views/dsh-plugins/DshPluginsPage.vue'),
-        meta: { title: 'dshPlugins.title', icon: DshPluginsIcon },
+        meta: { title: 'dshPlugins.title', icon: DshPluginsIcon, menuGroup: 'capabilities' },
       },
       {
         path: '/tools',
         name: 'Tools',
         component: () => import('@/views/tools/ToolsPage.vue'),
-        meta: { title: 'legacy.tools_center', icon: ToolsMcpIcon },
+        meta: { title: 'legacy.tools_center', icon: ToolsMcpIcon, menuGroup: 'capabilities' },
       },
       {
         path: '/tools/new',
@@ -140,7 +158,13 @@ export const appRoutes: RouteRecordRaw[] = [
         path: '/models',
         name: 'Models',
         component: () => import('@/views/models/ModelsPage.vue'),
-        meta: { title: 'legacy.models', icon: ModelsCenterIcon },
+        meta: { title: 'legacy.models', icon: ModelsCenterIcon, menuGroup: 'capabilities' },
+      },
+      {
+        path: '/parsing',
+        name: 'ParsingService',
+        component: () => import('@/views/parsing/ParsingWorkbenchPage.vue'),
+        meta: { title: 'parsing.title', icon: ModelsCenterIcon, menuGroup: 'capabilities' },
       },
       {
         path: '/knowledge/documents',
@@ -159,6 +183,18 @@ export const appRoutes: RouteRecordRaw[] = [
         name: 'KnowledgeGraph',
         component: () => import('@/views/knowledge/KnowledgeGraphPage.vue'),
         meta: { title: 'graph.title', icon: GitNetworkOutline, menuGroup: 'knowledge' },
+      },
+      {
+        path: '/knowledge/retrieval-test',
+        name: 'KnowledgeRetrievalTest',
+        component: () => import('@/views/knowledge/KnowledgeRetrievalTestPage.vue'),
+        meta: { title: 'knowledgeLoop.nav.retrievalTest', icon: SearchOutline, menuGroup: 'knowledge' },
+      },
+      {
+        path: '/knowledge/citation-audit',
+        name: 'KnowledgeCitationAudit',
+        component: () => import('@/views/knowledge/KnowledgeCitationAuditPage.vue'),
+        meta: { title: 'knowledgeLoop.nav.citationAudit', icon: ShieldCheckmarkOutline, menuGroup: 'knowledge' },
       },
       {
         path: '/knowledge/documents/:id',
@@ -181,25 +217,25 @@ export const appRoutes: RouteRecordRaw[] = [
         path: '/organizations/accounts',
         name: 'OrganizationAccounts',
         component: () => import('@/views/organizations/OrganizationAccountsPage.vue'),
-        meta: { title: 'legacy.accounts_org_groups', icon: AccountGroupsIcon, menuGroup: 'organizations' },
+        meta: { title: 'legacy.accounts_org_groups', icon: AccountGroupsIcon, menuGroup: 'governance' },
       },
       {
         path: '/organizations/users',
         name: 'OrganizationUsers',
         component: () => import('@/views/organizations/OrganizationUsersPage.vue'),
-        meta: { title: 'legacy.users', icon: UserManagementIcon, menuGroup: 'organizations' },
+        meta: { title: 'legacy.users', icon: UserManagementIcon, menuGroup: 'governance' },
       },
       {
         path: '/organizations/position-roles',
         name: 'PositionRoles',
         component: () => import('@/views/position-roles/PositionRolesPage.vue'),
-        meta: { title: 'legacy.position_roles', icon: PositionRolesIcon, menuGroup: 'organizations' },
+        meta: { title: 'legacy.position_roles', icon: PositionRolesIcon, menuGroup: 'governance' },
       },
       {
         path: '/organizations/traffic',
         name: 'TrafficAllocations',
         component: () => import('@/views/organizations/TrafficAllocationsPage.vue'),
-        meta: { title: 'legacy.traffic_allocation', icon: TrafficAllocationIcon, menuGroup: 'organizations' },
+        meta: { title: 'legacy.traffic_allocation', icon: TrafficAllocationIcon, menuGroup: 'governance' },
       },
       ...productRoutes.filter((r) => r.meta?.menuGroup !== 'governance'),
       {
@@ -241,7 +277,7 @@ export const appRoutes: RouteRecordRaw[] = [
         path: '/settings',
         name: 'Settings',
         component: () => import('@/views/settings/ExternalSearchSettingsPage.vue'),
-        meta: { title: 'legacy.settings', icon: SettingsIcon },
+        meta: { title: 'legacy.settings', icon: SettingsIcon, menuGroup: 'operations' },
       },
       {
         path: '/settings/shortcuts',

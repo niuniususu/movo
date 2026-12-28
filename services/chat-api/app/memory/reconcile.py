@@ -33,7 +33,8 @@ def apply(items, facts, event, conversation, evidence):
             if type(idx) is not int or not 0 <= idx < len(items) or idx in replaced:
                 continue
             previous = items[idx]
-            if previous["source"] == "manual" or previous.get("at", 0) > source["at"]:
+            if (previous.get("source") in ("manual", "legacy") or previous.get("edited")
+                    or previous.get("at", 0) > source["at"]):
                 continue
             if previous.get("event") == event or (previous.get("session") == conversation
                     and previous.get("seq", -1) == seq and previous.get("quote") == quote):

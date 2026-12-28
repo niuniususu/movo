@@ -16,6 +16,7 @@ import hashlib
 import html
 import json
 import logging
+import mimetypes
 import re
 import time
 from typing import Any
@@ -766,6 +767,38 @@ async def _wait_for_artifact(
         await asyncio.sleep(min(_ARTIFACT_LOOKUP_INTERVAL, remaining))
 
 
+async def _register_fill_asset(
+    media: dict[str, Any], *, slot: dict[str, Any], main_id: Any, user_id: Any,
+    session_id: Any, destination: str, art_id: str, base: int | None, title: Any,
+) -> dict[str, Any]:
+    """Adopt a downloaded/generated illustration into AssetHub; never fatal."""
+    object_path = str(media.get("objectPath") or "").strip()
+    if not object_path:
+        return {}
+    filename = object_path.replace("\\", "/").rsplit("/", 1)[-1]
+    mime = mimetypes.guess_type(filename)[0] or "image/jpeg"
+    try:
+        from app.assets import hub as asset_hub
+
+        asset, version_doc, _created = await asset_hub.ensure_asset(
+            external_key=f"object:{object_path}", main_id=str(main_id or ""),
+            role="derived", kind="image", title=f"{destination or title or '路书'} · {slot.get('title') or '配图'}",
+            object_key=object_path, mime=mime, filename=filename, user_id=str(user_id or ""),
+            session_id=str(session_id or ""), agent_key="roadbook.generate", author="agent",
+            summary=f"路书配图 · {slot.get('title') or ''} · {media.get('source') or ''}",
+            producer={"type": "capability", "name": "roadbook.generate", "source": str(media.get("source") or "")},
+            source_asset_id=str(art_id or ""), source_version=base if base is not None else None,
+            relation="illustration_for" if art_id else "", visible=False,
+        )
+        return {
+            "assetId": str(asset.get("_id") or ""),
+            "assetVersion": int(version_doc.get("version") or 1),
+        }
+    except Exception as exc:  # noqa: BLE001 - illustration remains usable without the ledger
+        logger.warning("roadbook media: asset registration failed for %s: %s", object_path, str(exc)[:200])
+        return {}
+
+
 async def fill_roadbook_images(
     *,
     main_id,
@@ -853,6 +886,10 @@ async def fill_roadbook_images(
                 page_url = _http_url(media.get("pageUrl"))
                 if page_url:
                     entry["pageUrl"] = page_url
+                entry.update(await _register_fill_asset(
+                    media, slot=slot, main_id=main_id, user_id=user_id, session_id=session_id,
+                    destination=destination, art_id=art_id, base=base, title=title,
+                ))
                 images[slot["slot"]] = entry
 
         tasks = [asyncio.create_task(_fill_one(slot)) for slot in slots]

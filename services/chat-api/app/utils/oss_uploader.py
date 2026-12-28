@@ -31,7 +31,7 @@ class ObjectStorageClient:
     def __init__(self) -> None:
         settings = get_settings()
         self._settings = settings
-        self.storage_backend = str(settings.STORAGE_BACKEND or "oss").strip().lower() or "oss"
+        self.storage_backend = str(settings.STORAGE_BACKEND or "local").strip().lower() or "local"
         self.local_storage_path = Path(str(settings.LOCAL_STORAGE_PATH or "storage")).expanduser()
         self.file_public_base_url = str(settings.FILE_PUBLIC_BASE_URL or "").strip().rstrip("/")
         self.file_public_path_prefix = "/" + str(settings.FILE_PUBLIC_PATH_PREFIX or "/askai-api/api/files").strip().strip("/")
@@ -150,6 +150,19 @@ class ObjectStorageClient:
         headers = {"Content-Type": content_type} if content_type else None
         assert self.bucket is not None
         self.bucket.put_object(object_path, data, headers=headers)
+
+    def delete_bytes(self, object_path: str) -> None:
+        """Best-effort object cleanup used by asset/version compensation paths."""
+        path = str(object_path or "").strip().lstrip("/")
+        if not path:
+            return
+        if self.storage_backend == "local":
+            file_path = self._local_file_path(path)
+            file_path.unlink(missing_ok=True)
+            file_path.with_suffix(file_path.suffix + ".meta").unlink(missing_ok=True)
+            return
+        assert self.bucket is not None
+        self.bucket.delete_object(path)
 
     def read_bytes(self, object_path: str) -> bytes:
         path = str(object_path or "").strip()

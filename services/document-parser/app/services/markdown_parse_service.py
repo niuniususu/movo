@@ -45,16 +45,18 @@ def parse_markdown_sync(request: ParseMarkdownRequest) -> dict[str, Any]:
         source_path = temp_path / f"source{suffix}"
         _copy_source_to_path(request, source_path)
 
-        parsed = parse_document(source_path, request.source.filename or request.source.storageKey)
+        parsed = parse_document(
+            source_path, request.source.filename or request.source.storageKey,
+            main_id=request.mainId, parser_override=request.parser,
+            chunk_size=request.chunkSize, chunk_overlap=request.chunkOverlap,
+        )
+    return _result_dict(parsed, request.minChunkSize, request.chunkSize, request.chunkOverlap)
 
-    raw_chunks = parsed.raw_chunks if parsed.raw_chunks is not None else chunk_markdown(
-        parsed.markdown,
-        request.chunkSize,
-        request.chunkOverlap,
-    )
+
+def _result_dict(parsed: Any, min_chunk_size: int, chunk_size: int, chunk_overlap: int) -> dict[str, Any]:
+    raw_chunks = parsed.raw_chunks if parsed.raw_chunks is not None else chunk_markdown(parsed.markdown, chunk_size, chunk_overlap)
     rag_chunks = parsed.rag_chunks if parsed.rag_chunks is not None else build_rag_chunks(
-        raw_chunks,
-        _rag_chunk_options(request.minChunkSize, request.chunkSize, request.chunkOverlap),
+        raw_chunks, _rag_chunk_options(min_chunk_size, chunk_size, chunk_overlap),
     )
     raw = dict(parsed.raw or {})
     parser = str(raw.get("parser") or "docling").strip()
@@ -66,3 +68,15 @@ def parse_markdown_sync(request: ParseMarkdownRequest) -> dict[str, Any]:
         "parser": parser,
         "markdownChars": len(parsed.markdown or ""),
     }
+
+
+def parse_temp_upload(
+    path: Path, filename: str, *, main_id: str = "default", parser_override: str = "",
+    min_chunk_size: int = 800, chunk_size: int = 1500, chunk_overlap: int = 80,
+) -> dict[str, Any]:
+    """Parse an uploaded temporary file for the admin workbench without persisting artifacts."""
+    parsed = parse_document(
+        path, filename, main_id=main_id, parser_override=parser_override,
+        chunk_size=chunk_size, chunk_overlap=chunk_overlap,
+    )
+    return _result_dict(parsed, min_chunk_size, chunk_size, chunk_overlap)

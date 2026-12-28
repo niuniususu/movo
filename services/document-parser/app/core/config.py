@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     weaviate_distance_metric: str = "cosine"
     dashscope_api_key: str = ""
     admin_jwt_secret: str = ""
+    parser_provider: str = "docling"
+    parser_fallback_enabled: bool = True
+    mineru_api_base_url: str = "https://mineru.net"
+    mineru_api_key: str = ""
+    mineru_api_model_version: str = "vlm"
+    mineru_self_hosted_base_url: str = ""
+    mineru_self_hosted_api_key: str = ""
+    mineru_poll_timeout_seconds: int = 300
+    mineru_poll_interval_seconds: float = 2.0
+    mineru_webui_url: str = ""
     graph_neo4j_uri: str = ""
     graph_neo4j_user: str = "neo4j"
     graph_neo4j_password: str = ""

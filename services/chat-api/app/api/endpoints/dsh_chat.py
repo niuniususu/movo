@@ -22,6 +22,7 @@ from app.api.dsh_access_messages import (
     code_capability_denied,
     desktop_automation_capability_denied,
 )
+from app.assets import hub as asset_hub
 from app.enterprise_capabilities.availability.errors import ProfileDependencyUnavailable
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -44,7 +45,6 @@ from app.dsh_runtime.turn_cancellation import (
     assert_run_initiator,
     member_conversation,
 )
-from app.utils.oss_uploader import AliyunOSSUploader
 from app.utils.uploads import read_upload_with_limit
 from app.services import attachment_parse
 from app.dsh_runtime.desktop_binding import DesktopSessionIdentity
@@ -873,17 +873,22 @@ async def upload_chat_image(
         raise HTTPException(status_code=400, detail="Only image uploads are supported")
     settings = get_settings()
     content = await read_upload_with_limit(file, max_bytes=settings.MAX_UPLOAD_IMAGE_BYTES, label="Image upload")
-    uploader = AliyunOSSUploader()
     filename = file.filename or "chat_image.bin"
-    url, object_path = uploader.upload_bytes_with_path(
-        content,
-        user_id=authenticated_user_id,
-        file_name=filename,
-        content_type=file.content_type,
-    )
-    # T-0099 §1.1: images ride the same chat_uploads record. OCR is not wired
-    # into this layer yet, so they are recorded as `unsupported` (the original
-    # upload and preview are unaffected).
+    try:
+        hub = asset_hub.get_hub()
+        source_asset, source_version = await hub.create_asset(
+            main_id=tenant_id, user_id=authenticated_user_id, role="source", kind="image",
+            title=filename, content=content,
+            mime=file.content_type or "application/octet-stream", filename=filename,
+            author="user", summary="用户上传图片", visible=False,
+            producer={"type": "upload", "name": "chat_upload_image", "version": "v1"},
+        )
+        object_path = str(source_version.get("object_key") or "")
+        url = str(hub.public_url(source_version) or "")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="asset_registry_unavailable") from exc
+    # Images ride the same chat_uploads record and background parse pipeline:
+    # OCR tries the configured multimodal vision model first, then document-parser.
     await get_db().chat_uploads.update_one(
         {"_id": object_path},
         {
@@ -893,20 +898,25 @@ async def upload_chat_image(
                 "filename": filename,
                 "content_type": file.content_type,
                 "size": len(content),
-                **attachment_parse.unsupported_fields("image_ocr_unsupported"),
+                "source_asset_id": source_asset["_id"],
+                "source_asset_version": 1,
+                **attachment_parse.pending_fields(),
             }
         },
         upsert=True,
     )
+    attachment_parse.start_parse_task(object_path, main_id=tenant_id, user_id=authenticated_user_id)
     return ApiResponse(code=0, message="success", data={
         "object_path": object_path,
         "url": url,
-        "signed_url": uploader.sign_url(object_path),
+        "signed_url": url,
         "filename": filename,
         "content_type": file.content_type,
         "size": len(content),
-        "parse_status": attachment_parse.STATUS_UNSUPPORTED,
+        "parse_status": attachment_parse.STATUS_PENDING,
         "parse_key": object_path,
+        "assetId": source_asset["_id"],
+        "assetRole": "source",
     })
 
 
@@ -924,13 +934,19 @@ async def upload_chat_document(
         raise HTTPException(status_code=400, detail="Unsupported document type")
     settings = get_settings()
     content = await read_upload_with_limit(file, max_bytes=settings.MAX_UPLOAD_DOCUMENT_BYTES, label="Document upload")
-    uploader = AliyunOSSUploader()
-    url, object_path = uploader.upload_bytes_with_path(
-        content,
-        user_id=authenticated_user_id,
-        file_name=filename,
-        content_type=file.content_type,
-    )
+    try:
+        hub = asset_hub.get_hub()
+        source_asset, source_version = await hub.create_asset(
+            main_id=tenant_id, user_id=authenticated_user_id, role="source",
+            kind=ext.lstrip(".") or "document", title=filename, content=content,
+            mime=file.content_type or "application/octet-stream",
+            filename=filename, author="user", summary="用户上传文档", visible=False,
+            producer={"type": "upload", "name": "chat_upload_document", "version": "v1"},
+        )
+        object_path = str(source_version.get("object_key") or "")
+        url = str(hub.public_url(source_version) or "")
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="asset_registry_unavailable") from exc
     await get_db().chat_uploads.update_one(
         {"_id": object_path},
         {
@@ -940,6 +956,8 @@ async def upload_chat_document(
                 "filename": filename,
                 "content_type": file.content_type,
                 "size": len(content),
+                "source_asset_id": source_asset["_id"],
+                "source_asset_version": 1,
                 **attachment_parse.pending_fields(),
             }
         },
@@ -950,12 +968,14 @@ async def upload_chat_document(
     return ApiResponse(code=0, message="success", data={
         "object_path": object_path,
         "url": url,
-        "signed_url": uploader.sign_url(object_path),
+        "signed_url": url,
         "filename": filename,
         "content_type": file.content_type,
         "size": len(content),
         "parse_status": attachment_parse.STATUS_PENDING,
         "parse_key": object_path,
+        "assetId": source_asset["_id"],
+        "assetRole": "source",
     })
 
 

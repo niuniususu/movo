@@ -6,7 +6,10 @@ import asyncio
 import logging
 import re
 from collections import defaultdict
+from types import SimpleNamespace
 from typing import Any
+
+from app.business_pack_runtime.guard import enforce_capability as enforce_business_pack_stage
 
 from app.dsh_runtime.profile.models import RuntimeProfileSnapshot
 from app.dsh_runtime.profile.store import RuntimeProfileStore
@@ -50,6 +53,10 @@ from .cancellation import ActiveCapabilityExecutions
 from .errors import ToolPolicyDenied
 
 logger = logging.getLogger(__name__)
+
+
+async def _immediate_tool_result(value: dict[str, Any]) -> dict[str, Any]:
+    return value
 
 
 class EnterpriseToolService:
@@ -261,6 +268,30 @@ class EnterpriseToolService:
         except asyncio.TimeoutError as exc:
             raise ToolControlPlaneTimeout('Tool gateway deadline exceeded; check the recorded outcome before retrying') from exc
 
+    async def check_business_pack_stage(
+        self, *, session_id: str, tool_name: str, arguments: dict[str, Any], claims: ToolGatewayClaims,
+    ) -> dict[str, Any]:
+        """Check the current pack stage for non-gateway (plugin) tool execution."""
+        binding = await self._repository.session_binding(str(session_id or ""))
+        if not isinstance(binding, dict):
+            return {"blocked": False, "result": None}
+        if str(binding.get("tenant_id") or "") != claims.tenant_id or str(binding.get("user_id") or "") != claims.user_id:
+            raise ToolPolicyDenied("business pack stage check binding does not match the caller")
+        active_turn = dict(binding.get("active_turn") or {})
+        turn_context = {
+            **dict(active_turn.get("turn_context") or {}),
+            **dict(active_turn.get("turn_metadata") or {}),
+        }
+        context = SimpleNamespace(
+            tenant_id=claims.tenant_id,
+            user_id=claims.user_id,
+            conversation_id=str(binding.get("conversation_id") or ""),
+            tool_name=str(tool_name or ""),
+            turn_context=turn_context,
+        )
+        blocked = await enforce_business_pack_stage(str(tool_name or ""), dict(arguments or {}), context)
+        return {"blocked": blocked is not None, "result": blocked}
+
     async def _execute_authorized(self, request, claims, tool, binding, profile, selection, *, governed=False):
         existing = await self._repository.receipt_by_idempotency(request.idempotencyKey)
         if existing is not None:
@@ -424,44 +455,62 @@ class EnterpriseToolService:
                     ),
                 )
             else:
-                from .tool_auth import resolve_tool_auth_headers
-
-                runtime_headers: dict[str, str] = {}
-                try:
-                    auth_row = await external_tool_service.get(
-                        tool.external_tool_id, claims.tenant_id, scope="any"
-                    )
-                    auth_key = str(((auth_row or {}).get("config") or {}).get("authKey") or "")
-                    runtime_headers = resolve_tool_auth_headers(
-                        active_turn.get("turn_context") or {},
-                        tool_name=tool.name,
-                        external_tool_id=tool.external_tool_id,
-                        capability_ref=tool.capability_ref,
-                        auth_key=auth_key,
-                    )
-                except Exception:  # noqa: BLE001 - credential binding must never break tool policy
-                    runtime_headers = {}
-                if runtime_headers:
-                    await self._repository.audit(
-                        tenant_id=claims.tenant_id,
-                        user_id=claims.user_id,
-                        action_id=request.actionId,
-                        event="tool.auth.bound",
-                        details={
-                            "tool_name": tool.name,
-                            "header_names": sorted(runtime_headers.keys()),
-                        },
-                    )
-                execution = external_tool_service.execute_runtime(
-                    main_id=claims.tenant_id,
-                    external_tool_id=tool.external_tool_id,
-                    provider_type=tool.source_type,
-                    mcp_tool_name=tool.mcp_tool_name,
-                    arguments=request.arguments,
-                    actor_user_id=claims.user_id,
-                    runtime_headers=runtime_headers or None,
-                    language=str(dict(active_turn.get("turn_metadata") or {}).get("language") or dict(active_turn.get("turn_context") or {}).get("language") or "zh"),
+                guard_context = SimpleNamespace(
+                    tenant_id=claims.tenant_id,
+                    user_id=claims.user_id,
+                    conversation_id=str(binding.get("conversation_id") or ""),
+                    tool_name=tool.name,
+                    turn_context={
+                        **dict(active_turn.get("turn_context") or {}),
+                        **dict(active_turn.get("turn_metadata") or {}),
+                    },
                 )
+                blocked = await enforce_business_pack_stage(
+                    str(tool.capability_ref or tool.external_tool_id or tool.name),
+                    request.arguments,
+                    guard_context,
+                )
+                if blocked is not None:
+                    execution = _immediate_tool_result(blocked)
+                else:
+                    from .tool_auth import resolve_tool_auth_headers
+
+                    runtime_headers: dict[str, str] = {}
+                    try:
+                        auth_row = await external_tool_service.get(
+                            tool.external_tool_id, claims.tenant_id, scope="any"
+                        )
+                        auth_key = str(((auth_row or {}).get("config") or {}).get("authKey") or "")
+                        runtime_headers = resolve_tool_auth_headers(
+                            active_turn.get("turn_context") or {},
+                            tool_name=tool.name,
+                            external_tool_id=tool.external_tool_id,
+                            capability_ref=tool.capability_ref,
+                            auth_key=auth_key,
+                        )
+                    except Exception:  # noqa: BLE001 - credential binding must never break tool policy
+                        runtime_headers = {}
+                    if runtime_headers:
+                        await self._repository.audit(
+                            tenant_id=claims.tenant_id,
+                            user_id=claims.user_id,
+                            action_id=request.actionId,
+                            event="tool.auth.bound",
+                            details={
+                                "tool_name": tool.name,
+                                "header_names": sorted(runtime_headers.keys()),
+                            },
+                        )
+                    execution = external_tool_service.execute_runtime(
+                        main_id=claims.tenant_id,
+                        external_tool_id=tool.external_tool_id,
+                        provider_type=tool.source_type,
+                        mcp_tool_name=tool.mcp_tool_name,
+                        arguments=request.arguments,
+                        actor_user_id=claims.user_id,
+                        runtime_headers=runtime_headers or None,
+                        language=str(dict(active_turn.get("turn_metadata") or {}).get("language") or dict(active_turn.get("turn_context") or {}).get("language") or "zh"),
+                    )
             result = await execute_with_timeout(
                 execution,
                 policy=ExecutionTimeoutPolicy(

@@ -13,7 +13,12 @@ def line(item):
 
 
 def summary(state):
-    return "\n".join(line(x) for x in state["items"])
+    items = state.get("items") or []
+    if items:
+        return "\n".join(line(x) for x in items)
+    # Legacy rows stored a plain summary before structured items existed.
+    legacy = state.get("summary")
+    return legacy if isinstance(legacy, str) else ""
 
 
 def profile(state):
@@ -29,7 +34,7 @@ def profile(state):
 def revise(items, text):
     # Removed or rewritten lines also lose their old evidence. Never rehydrate
     # them from a stale index after a user correction.
-    old = {line(item): item for item in items}
+    old = {line(item): item for item in items or []}
     lines = dict.fromkeys(x.strip() for x in text.splitlines() if x.strip())
     return [old.get(x) or dict(id=uuid4().hex, content=x, core=True, source="manual") for x in lines]
 

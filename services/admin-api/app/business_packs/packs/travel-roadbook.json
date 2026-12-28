@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "id": "travel-roadbook",
+  "name": "旅行路书",
+  "version": "1.0.0",
+  "description": "把用户需求或上传的行程文档整理成结构化行程，确认后生成可编辑路书，并可继续生成行前采购清单。",
+  "mode": "composed",
+  "agentKey": "travel-roadbook",
+  "agentName": "路书规划师",
+  "agentDescription": "把出行想法或上传的行程文档变成可确认的逐日行程，确认后生成可编辑 HTML 路书。",
+  "stages": [
+    {
+      "id": "plan-itinerary",
+      "title": "收集需求并确认行程规划",
+      "baseAgent": "planner",
+      "goal": "把用户口述需求或上传的行程文档整理成结构化 itinerary-plan，等用户确认或修改。",
+      "tools": [
+        "ui_block",
+        "roadbook_extract_plan"
+      ],
+      "uiBlocks": [
+        "task",
+        "config-drawer",
+        "itinerary-plan"
+      ],
+      "gate": {
+        "type": "block-submitted",
+        "blockType": "itinerary-plan",
+        "actionKeys": [
+          "confirm"
+        ],
+        "description": "用户确认行程规划的 confirm 动作后才进入路书生成；提交 revise 表示还要修改，不是确认"
+      },
+      "instructions": "用户上传行程文档、截图或表格时，调用 roadbook_extract_plan，传 uploadKey 或 sourceArtifactId；工具会把平台解析结果转成待确认的 itinerary-plan。若工具返回 parse_pending / parse_failed / parse_unsupported 或 chat_model_unavailable，按返回如实告知并等待重试或让用户补充，不要凭空编造行程。用户只口述需求时，用 ui_block 渲染标准 config-drawer（模板 rb-journal / rb-route / rb-film 与目的地、出发日期、天数、人数、预算档、节奏、交通、兴趣、补充说明），提交后基于已确认字段制作结构化 itinerary-plan 并用 ui_block 展示，不能编造文档未提供的事实。无论哪个入口，都必须等用户在 itinerary-plan 上提交 confirm；提交 revise 时按意见修改并重新展示，不能把它当确认。",
+      "inputs": [
+        "request-text",
+        "uploadKey or sourceArtifactId",
+        "submitted config-drawer"
+      ],
+      "outputs": [
+        "pending itinerary-plan blockId"
+      ]
+    },
+    {
+      "id": "generate-roadbook",
+      "title": "生成路书与行前清单",
+      "baseAgent": "document",
+      "goal": "基于已确认的行程规划生成可编辑路书，并在用户需要时输出待预定清单。",
+      "tools": [
+        "ui_block",
+        "roadbook_generate",
+        "roadbook_fulfillment"
+      ],
+      "uiBlocks": [
+        "task",
+        "artifact",
+        "artifact-editor",
+        "deliverables",
+        "receipt",
+        "checklist",
+        "table"
+      ],
+      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。用户提出行前采购/预算清单需求时，再调用 roadbook_fulfillment 生成费用与待预定清单并关联行程；用标准 table/checklist 或工具返回卡片展示，标注来源、币种、查询时间、有效期与是否 mock。不得真实下单或支付；需要时单独说明并交给人工确认。",
+      "inputs": [
+        "confirmed itinerary-plan planBlockId",
+        "optional drawerBlockId"
+      ],
+      "outputs": [
+        "editable HTML roadbook artifact",
+        "shopping-list deliverable when requested"
+      ]
+    }
+  ],
+  "constraints": [
+    "只能在用户确认 itinerary-plan（actionKey=confirm）后生成路书；revise 或 pending 都不是确认。",
+    "上传文档解析失败、仍在解析或模型不可用时如实说明，不猜测行程、价格或库存。",
+    "行程、价格、班次、可订状态以用户或工具返回为准；mock 供应商报价必须明确标注为模拟，不代表真实可订。",
+    "路书与清单是可追溯交付物：修订应产生新版本并保留历史，不覆盖旧版本。",
+    "界面只用标准 task/config-drawer/itinerary-plan/artifact/table/checklist 等块；不用自定义 HTML 表单或自造结果组件。",
+    "本业务包不执行真实供应商下单、支付或出票；高风险动作必须单独人工确认。"
+  ],
+  "domain": {
+    "standardUi": "task/config-drawer/itinerary-plan → artifact",
+    "templates": [
+      "rb-journal",
+      "rb-route",
+      "rb-film"
+    ],
+    "inputModes": [
+      "request-text",
+      "uploaded-document"
+    ],
+    "outputs": [
+      "editable-html-roadbook",
+      "shopping-list"
+    ],
+    "capabilities": [
+      "roadbook.extract_plan@v1",
+      "roadbook.generate@v1",
+      "roadbook.fulfillment@v1"
+    ],
+    "suppliers": "mock|mcp"
+  },
+  "examples": [
+    "我想去云南玩 5 天，先帮我排一个行程规划。",
+    "这是我们的云南行程单，帮我做一份可编辑路书。",
+    "按已确认的行程生成本地路书，并整理酒店和门票的待预定清单。"
+  ]
+}

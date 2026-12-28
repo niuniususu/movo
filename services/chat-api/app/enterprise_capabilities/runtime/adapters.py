@@ -43,7 +43,14 @@ from app.enterprise_capabilities.content import content_production
 from app.enterprise_capabilities.reports import report_start, report_section, report_finish
 from app.enterprise_capabilities.blocks import ui_block
 from app.enterprise_capabilities.poster import poster_generate
+from app.enterprise_capabilities.image_design import image_design_prepare, image_design_generate
+from app.enterprise_capabilities.intake import intake_extract_brief
+from app.enterprise_capabilities.reviewer import review_check
+from app.enterprise_capabilities.trade import trade_compare_offers
+from app.business_pack_runtime.service import business_pack_status, business_pack_restart
 from app.enterprise_capabilities.roadbook import roadbook_generate
+from app.enterprise_capabilities.roadbook.itinerary_ingest import roadbook_extract_plan
+from app.enterprise_capabilities.roadbook.fulfillment import roadbook_fulfillment
 from app.enterprise_capabilities.bid import bid_start, bid_section, bid_finish, bid_save
 from app.enterprise_capabilities.images import generate_images
 from app.enterprise_capabilities.presentation import presentation_create
@@ -329,7 +336,16 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("report.finish@v1", report_finish)
     registry.register("ui.block@v1", ui_block)
     registry.register("poster.generate@v1", poster_generate)
+    registry.register("image_design.prepare@v1", image_design_prepare)
+    registry.register("image_design.generate@v1", image_design_generate)
+    registry.register("intake.extract_brief@v1", intake_extract_brief)
+    registry.register("review.check@v1", review_check)
+    registry.register("trade.compare_offers@v1", trade_compare_offers)
+    registry.register("business_pack.status@v1", business_pack_status)
+    registry.register("business_pack.restart@v1", business_pack_restart)
     registry.register("roadbook.generate@v1", roadbook_generate)
+    registry.register("roadbook.extract_plan@v1", roadbook_extract_plan)
+    registry.register("roadbook.fulfillment@v1", roadbook_fulfillment)
     registry.register("bid.start@v1", bid_start)
     registry.register("bid.section@v1", bid_section)
     registry.register("bid.finish@v1", bid_finish)

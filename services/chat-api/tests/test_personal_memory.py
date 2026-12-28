@@ -15,7 +15,9 @@ def test_owner_control_and_stale_jobs(real_mongo_db):
     run, db = real_mongo_db.run, real_mongo_db.db
     store = Personal(db, "a", "owner")
     first = run(update(Change(version=0, action="summary", content="Use tables"), store))
-    assert first["summary"] == "Use tables" and "items" not in first
+    assert first["summary"] == "Use tables"
+    assert [x["headline"] for x in first["items"]] == ["Use tables"]
+    assert first["items"][0]["origin"] == "manual" and first["items"][0]["sources"] == []
     assert not run(store.active())
     assert not run(Personal(db, "b", "owner").read())["items"]
     assert not run(Personal(db, "a", "admin").read())["items"]
@@ -30,6 +32,117 @@ def test_owner_control_and_stale_jobs(real_mongo_db):
     assert error.value.status_code == 409
     run(store.change(5, "clear"))
     assert not run(store.read())["items"]
+
+
+def test_item_management_and_isolation_with_real_mongo(real_mongo_db):
+    run, db = real_mongo_db.run, real_mongo_db.db
+    sid = ObjectId()
+    run(db.chat_sessions.insert_one({"_id": sid, "main_id": "a", "user_id": "u1", "title": "Budget review"}))
+    store = Personal(db, "a", "u1")
+    state = run(store.change(0, "enable"))
+    state["items"] = [
+        {"id": "auto-1", "source": "automatic", "headline": "Concise replies",
+         "content": "Keep replies short.", "session": str(sid), "at": 1766000000.0,
+         "quote": "Keep it brief", "kind": "preference", "support": 1, "action": "add",
+         "episode": "Asked during a review.", "updated": "2026-12-18T10:00:00+00:00"},
+        {"id": "manual-1", "source": "manual", "content": "Manual note", "core": True},
+    ]
+    run(store.commit(state))
+
+    async def snapshot(tenant, user):
+        other = Personal(db, tenant, user)
+        return await other.present(await other.read())
+
+    payload = run(snapshot("a", "u1"))
+    assert [x["id"] for x in payload["items"]] == ["auto-1", "manual-1"]
+    assert payload["items"][0]["sources"][0]["title"] == "Budget review"
+    assert payload["items"][1]["sources"] == []
+    for tenant, user in (("a", "u2"), ("b", "u1")):
+        other = Personal(db, tenant, user)
+        empty = run(snapshot(tenant, user))
+        assert empty["items"] == [] and empty["summary"] == ""
+        with pytest.raises(HTTPException) as error:
+            run(other.change(0, "edit_item", item_id="auto-1", content="Hijacked"))
+        assert error.value.status_code == 404
+        assert run(other.read())["version"] == 0
+        with pytest.raises(HTTPException) as error:
+            run(other.change(0, "delete_item", item_id="auto-1"))
+        assert error.value.status_code == 404
+    version = payload["version"]
+    with pytest.raises(HTTPException) as error:
+        run(store.change(version - 1, "edit_item", item_id="auto-1", content="Stale"))
+    assert error.value.status_code == 409
+    assert run(snapshot("a", "u1")) == payload
+    edited = run(store.change(version, "edit_item", item_id="auto-1", content="Lead with the answer"))
+    view = run(store.present(edited))
+    assert view["version"] == version + 1 and view["summary"] == "Lead with the answer\nManual note"
+    assert view["items"][0]["headline"] == view["items"][0]["content"] == "Lead with the answer"
+    assert view["items"][0]["edited"] is True and view["items"][0]["sources"][0]["title"] == "Budget review"
+    run(store.change(view["version"], "disable"))
+    assert run(store.active()) == {}
+    kept = run(snapshot("a", "u1"))
+    assert kept["enabled"] is False and [x["id"] for x in kept["items"]] == ["auto-1", "manual-1"]
+    assert kept["items"][0]["content"] == "Lead with the answer"
+
+
+def test_http_memory_item_scoping_with_real_mongo(real_mongo_db, monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from app.memory import routes
+
+    run, db = real_mongo_db.run, real_mongo_db.db
+    sid = ObjectId()
+    run(db.chat_sessions.insert_one({"_id": sid, "main_id": "a", "user_id": "u1", "title": "Budget review"}))
+    owner = Personal(db, "a", "u1")
+    state = run(owner.change(0, "enable"))
+    state["items"] = [{"id": "i1", "source": "automatic", "headline": "Concise", "content": "Concise replies",
+                       "session": str(sid), "at": 1766000000.0, "quote": "Keep it brief",
+                       "kind": "preference", "support": 1, "action": "add", "episode": "Asked once"}]
+    run(owner.commit(state))
+    run(Personal(db, "a", "u2").change(0, "enable"))
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/api")
+
+    async def auth(header):
+        token = str(header or "").removeprefix("Bearer ").strip()
+        table = {"owner": ("a", "u1"), "sibling": ("a", "u2"), "foreign": ("b", "u1")}
+        if token not in table:
+            raise HTTPException(401)
+        tenant, user = table[token]
+        return {"main_id": tenant, "user": {"_id": user}}
+
+    monkeypatch.setattr(routes, "get_db", lambda: db)
+    monkeypatch.setattr(routes, "resolve_session_user", auth)
+
+    async def check():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            client.headers["Authorization"] = "Bearer owner"
+            data = (await client.get("/api/memory")).json()
+            assert [x["id"] for x in data["items"]] == ["i1"]
+            assert data["items"][0]["sources"][0]["title"] == "Budget review"
+            version = data["version"]
+            forged = await client.post("/api/memory", json={"version": version, "action": "edit_item",
+                                                               "item_id": "i1", "content": "X", "user_id": "u2"})
+            assert forged.status_code == 422
+            for token in ("sibling", "foreign"):
+                client.headers["Authorization"] = f"Bearer {token}"
+                own = (await client.get("/api/memory")).json()
+                assert own["items"] == []
+                blocked = await client.post("/api/memory", json={"version": own["version"], "action": "edit_item",
+                                                                 "item_id": "i1", "content": "Hijacked"})
+                assert blocked.status_code == 404
+            client.headers["Authorization"] = "Bearer owner"
+            assert (await client.get("/api/memory")).json()["items"][0]["content"] == "Concise replies"
+            edited = await client.post("/api/memory", json={"version": version, "action": "edit_item",
+                                                             "item_id": "i1", "content": "Owner wording"})
+            assert edited.status_code == 200 and edited.json()["summary"] == "Owner wording"
+            stale = await client.post("/api/memory", json={"version": version, "action": "delete_item", "item_id": "i1"})
+            assert stale.status_code == 409
+            deleted = await client.post("/api/memory", json={"version": edited.json()["version"], "action": "delete_item",
+                                                             "item_id": "i1"})
+            assert deleted.status_code == 200 and deleted.json()["items"] == []
+
+    run(check())
 
 
 def test_private_turn_to_fresh_chat_and_revocation(real_mongo_db, monkeypatch):

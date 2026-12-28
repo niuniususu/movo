@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "id": "image-design",
+  "name": "通用视觉设计",
+  "version": "1.0.0",
+  "description": "把文本、文档或参考图整理成可确认的视觉设计需求，按用户选择的风格生成并登记图片资产。",
+  "mode": "composed",
+  "agentKey": "image-designer",
+  "agentName": "视觉设计师",
+  "agentDescription": "面向旅游、科技产品、餐饮美食与社媒营销的通用视觉设计 Agent：先确认需求，再生成图片。",
+  "stages": [
+    {
+      "id": "prepare-brief",
+      "title": "收集需求并确认设计配置",
+      "baseAgent": "intake",
+      "goal": "从用户原话、已上传文档或参考图中提取设计 Brief，生成待确认的标准 config-drawer。",
+      "tools": [
+        "image_design_prepare"
+      ],
+      "uiBlocks": [
+        "config-drawer"
+      ],
+      "gate": {
+        "type": "block-submitted",
+        "blockType": "config-drawer",
+        "actionKeys": [
+          "submit"
+        ],
+        "description": "用户在设计配置抽屉里核对文案、选择风格并提交"
+      },
+      "instructions": "先读用户本轮消息、对话上下文和平台已解析摘录，不重复询问已有信息。调用 image_design_prepare：传 request（用户原话，可含补充说明）、已上传文档的 uploadKey / sourceArtifactId、参考图的 referenceImages、用户已明确的 fields；不要替用户编造价格、日期、菜品、参数或卖点。若无法判断业务分类，工具会返回 category_required 和可选分类，先用一句话询问用户再做，不要猜。工具成功后会直接渲染待确认 config-drawer（含推荐风格与字段）；不要自己再画一份表单或复制整段 JSON。用一两句话请用户打开右上角「设计配置」或卡片，选风格、核对并补齐必填字段后提交。",
+      "inputs": [
+        "request",
+        "uploadKey or sourceArtifactId",
+        "referenceImages",
+        "fields",
+        "categoryId / templateId / styleHint"
+      ],
+      "outputs": [
+        "structured Brief with sources and missingRequired",
+        "pending config-drawer blockId"
+      ]
+    },
+    {
+      "id": "generate-image",
+      "title": "按已确认需求生成图片",
+      "baseAgent": "visual",
+      "goal": "只按已提交的设计配置调用统一生图引擎，把结果展示在标准 image 卡片并登记 AssetHub。",
+      "tools": [
+        "image_design_generate"
+      ],
+      "uiBlocks": [
+        "image"
+      ],
+      "instructions": "仅在本轮收到 prepare-brief 阶段 config-drawer 的 [块提交]（actionKey=submit）后执行。调用 image_design_generate，带上该提交块的 drawerBlockId；若本轮已新建 image 卡片可带 imageBlockId，否则省略由工具复用现有图片卡片或默认卡片。不要向工具传 fields、templateId、ratio、resolution、count 做覆盖，不要自行拼接生图 prompt。工具会流式更新 image 卡片并把每张图登记为 AssetHub deliverable。成功后用一两句话告诉用户已生成的分类、风格、比例/分辨率与张数；失败或部分失败按工具返回如实说明，不贴长 URL，不伪造图片。",
+      "inputs": [
+        "submitted config-drawer drawerBlockId"
+      ],
+      "outputs": [
+        "image block",
+        "image list",
+        "AssetHub deliverable asset refs"
+      ]
+    }
+  ],
+  "constraints": [
+    "本业务包覆盖旅游、科技产品、餐饮美食、社媒营销四类视觉设计；分类决定确认字段，风格决定画面表达。",
+    "生成前必须由用户在设计配置抽屉中提交；生成后只展示真实工具返回的图片与状态。",
+    "参考图只提取风格方向和清晰可复用的文案，不复制品牌 logo、水印、二维码或受版权保护的角色。",
+    "图像模型生成的中文字形不保证像素级准确；不要承诺印刷级字形或未验证的视觉细节。",
+    "所有图片交付物必须由 image_design_generate 登记 AssetHub；不要自行上传外部存储或编造资产 id。"
+  ],
+  "domain": {
+    "standardUi": "config-drawer → image",
+    "categories": [
+      "travel",
+      "tech",
+      "food",
+      "social"
+    ],
+    "styles": [
+      "tpl-aurora",
+      "tpl-editorial",
+      "tpl-festival",
+      "tpl-neon-grid",
+      "tpl-feast",
+      "tpl-social-pop"
+    ],
+    "inputModes": [
+      "request-text",
+      "uploaded-document",
+      "reference-images",
+      "direct-fields"
+    ],
+    "capabilities": [
+      "image_design.prepare@v1",
+      "image_design.generate@v1"
+    ],
+    "assetKinds": [
+      "image"
+    ]
+  },
+  "examples": [
+    "帮我给云南 5 天 4 晚慢游线路做一张旅行海报，主标题「云南慢游」，亮点苍山洱海、丽江古城。",
+    "给我们的 AI 眼镜新品发布会做一张科技海报，风格选霓虹一点的。",
+    "给新开的火锅店做一张招牌菜海报，先把菜单图片传给你。",
+    "做一张小红书种草封面，推广轻量折叠露营椅。"
+  ]
+}

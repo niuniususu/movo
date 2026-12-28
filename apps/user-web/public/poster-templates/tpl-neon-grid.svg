@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800" role="img" aria-label="霓虹矩阵模板预览">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#040711"/><stop offset="0.55" stop-color="#0a1230"/><stop offset="1" stop-color="#1a0b36"/></linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#61f4ff"/><stop offset="1" stop-color="#2d7dff"/></linearGradient>
+    <linearGradient id="violet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cc8bff"/><stop offset="1" stop-color="#6a3cff"/></linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.48" r="0.5"><stop offset="0" stop-color="#435dff" stop-opacity="0.65"/><stop offset="0.55" stop-color="#7a2cff" stop-opacity="0.2"/><stop offset="1" stop-color="#7a2cff" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#57dfff" stroke-opacity="0.14"/></pattern>
+    <filter id="glow"><feGaussianBlur stdDeviation="7" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="600" height="800" fill="url(#bg)"/>
+  <rect width="600" height="800" fill="url(#grid)"/>
+  <ellipse cx="300" cy="390" rx="275" ry="270" fill="url(#halo)"/>
+  <g opacity="0.55" stroke="#6ed6ff" fill="none">
+    <rect x="38" y="38" width="524" height="724" rx="28" stroke-opacity="0.32"/>
+    <path d="M38 112H562" stroke-opacity="0.3"/><path d="M70 632H530" stroke-opacity="0.25"/>
+  </g>
+  <g font-family="Microsoft YaHei, PingFang SC, Arial, sans-serif" text-anchor="middle" fill="#eaf8ff">
+    <text x="300" y="82" font-size="15" letter-spacing="5" fill="#84eaff">NEON GRID · TECH LAUNCH</text>
+    <text x="300" y="168" font-size="64" font-weight="800" fill="url(#cyan)" letter-spacing="2">霓虹矩阵</text>
+    <text x="300" y="211" font-size="25" letter-spacing="3" fill="#d4c6ff">新一代 AI 眼镜 · 正式发布</text>
+  </g>
+  <g filter="url(#glow)">
+    <path d="M164 360 Q190 320 248 332 L284 356 Q300 368 316 356 L352 332 Q410 320 436 360 L424 398 Q414 426 378 422 L326 412 Q300 406 274 412 L222 422 Q186 426 176 398 Z" fill="#121d3d" stroke="url(#cyan)" stroke-width="4"/>
+    <path d="M178 362 Q206 340 246 349" fill="none" stroke="#aefaff" stroke-width="5" opacity="0.8"/>
+    <path d="M422 362 Q394 340 354 349" fill="none" stroke="#c6b5ff" stroke-width="5" opacity="0.8"/>
+  </g>
+  <rect x="126" y="480" width="348" height="126" rx="22" fill="#65e9ff" fill-opacity="0.07" stroke="#78e7ff" stroke-opacity="0.6"/>
+  <g font-family="Microsoft YaHei, PingFang SC, Arial, sans-serif" text-anchor="middle">
+    <text x="300" y="520" font-size="20" font-weight="700" fill="#8ef5ff">实时翻译  ·  全天续航  ·  轻至 38g</text>
+    <text x="300" y="558" font-size="17" fill="#c8d4ff">把世界的声音，放到你眼前</text>
+    <rect x="202" y="614" width="196" height="48" rx="24" fill="url(#violet)" filter="url(#glow)"/>
+    <text x="300" y="645" font-size="20" font-weight="700" fill="#ffffff">2027 春季 · 立即预约</text>
+    <text x="300" y="720" font-size="14" letter-spacing="4" fill="#80aeff">MOBILE FIRST · FUTURE READY</text>
+  </g>
+  <text x="566" y="756" font-size="10" fill="#ffffff" opacity="0.35" text-anchor="end" font-family="Microsoft YaHei, sans-serif">预览示意</text>
+</svg>

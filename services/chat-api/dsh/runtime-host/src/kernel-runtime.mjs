@@ -59,6 +59,7 @@ import { registerSkillResourceTool } from './skill-resource-tool.mjs'
 import { validConversationSpaceKey } from './personal-space.mjs'
 import { resolvePluginCommand, requireCurrentCommand } from './plugin-command-selection.mjs'
 import { installIsolatedExecutionAdmission } from './isolated-execution-admission.mjs'
+import { installBusinessPackToolGate } from './business-pack-tool-gate.mjs'
 import { installProductRuntimeExtension } from './product-runtime-extension.mjs'
 import { NativePluginWeb } from './native-plugin-web.mjs'
 import { migrateLegacyHostStorage } from './plugin-user-home.mjs'
@@ -99,6 +100,7 @@ export class KernelRuntime {
   #skillInvocations
   #nativePluginWeb
   #isolationAdmissionDispose
+  #businessPackToolGateDispose
   #productExtension
 
   constructor({ runtimeId, isolationKey, profileVersion, storageRoot, modelProfile, desktopNative, invokeDeferredTool }) {
@@ -141,6 +143,7 @@ export class KernelRuntime {
       bridgeTools: this.modelProfile?.toolProfile?.tools?.filter(tool =>
         !this.modelProfile?.toolProfile?.nativeReplacements?.includes(tool.name)).map(tool => tool.name) ?? [],
     })
+    this.#businessPackToolGateDispose = installBusinessPackToolGate(ctx, { getModelProfile: () => this.modelProfile })
     this.#ctx = ctx
     this.#productExtension = await installProductRuntimeExtension(ctx, {getModelProfile:()=>this.modelProfile,createUserMessage})
     this.#nativePluginWeb = new NativePluginWeb(ctx, this.modelProfile?.plugins)
@@ -680,6 +683,7 @@ export class KernelRuntime {
     this.#desktopApprovals?.dispose()
     this.#userQuestions?.dispose()
     this.#isolationAdmissionDispose?.()
+    this.#businessPackToolGateDispose?.()
     this.#productExtension?.dispose?.()
     this.#toolBridge?.dispose()
     this.#webSearchDispose?.()

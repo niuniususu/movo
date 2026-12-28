@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from app.assets.store import store_generated_bytes
 from app.enterprise_capabilities.runtime.contracts import CapabilityExecutionContext
 from app.utils.oss_uploader import AliyunOSSUploader
 
@@ -30,17 +31,15 @@ def upload_derived_artifact(
     content_type: str,
 ) -> dict[str, Any]:
     uploader = AliyunOSSUploader()
-    _, object_path = uploader.upload_bytes_with_path(
-        content,
-        context.user_id,
-        filename,
-        content_type=content_type,
+    stored = store_generated_bytes(
+        content, user_id=context.user_id, filename=filename,
+        content_type=content_type, uploader=uploader,
     )
     return {
-        "object_path": object_path,
-        "filename": filename,
-        "content_type": content_type,
-        "size": len(content),
+        "object_path": stored["object_path"],
+        "filename": stored["filename"],
+        "content_type": stored["content_type"],
+        "size": stored["size"],
     }
 
 

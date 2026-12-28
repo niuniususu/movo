@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from app.api.endpoints.auth import _resolve_session_user
 from app.core.config import get_settings
@@ -23,6 +25,13 @@ logger = logging.getLogger(__name__)
 
 internal_router = APIRouter(prefix="/internal/dsh/tools", tags=["dsh-internal"])
 public_router = APIRouter(prefix="/dsh/tool-approvals", tags=["dsh-tool-approvals"])
+
+
+class ToolStageCheckRequest(BaseModel):
+    sessionId: str = Field(min_length=1, max_length=256)
+    toolName: str = Field(min_length=1, max_length=256)
+    actionId: str = Field(default="", max_length=256)
+    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 def _tokens() -> ToolGatewayTokenService:
@@ -104,6 +113,20 @@ async def execute(payload: ToolExecuteRequest, request: Request, authorization: 
         )
     except ToolControlPlaneTimeout as exc:
         raise HTTPException(status_code=503, detail={'code': 'tool_control_plane_timeout', 'message': str(exc)}) from exc
+    except ToolPolicyDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@internal_router.post("/stage-check")
+async def check_stage(payload: ToolStageCheckRequest, authorization: str = Header(default="")):
+    """Runtime stage check for plugin tools that bypass the external tool gateway."""
+    try:
+        return await dsh_runtime_application.require_tools().check_business_pack_stage(
+            session_id=payload.sessionId,
+            tool_name=payload.toolName,
+            arguments=payload.arguments,
+            claims=_claims(authorization),
+        )
     except ToolPolicyDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

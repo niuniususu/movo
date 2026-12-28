@@ -562,6 +562,13 @@ def public_block(doc: dict[str, Any]) -> dict[str, Any]:
     meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
     actions = doc.get("actions") if isinstance(doc.get("actions"), list) else []
     payload = doc.get("payload") if isinstance(doc.get("payload"), dict) else {}
+    if payload:
+        try:
+            from app.assets.urls import refresh_media_urls
+
+            payload = refresh_media_urls(payload)
+        except Exception:  # media URL refresh must never break block reads
+            pass
     out: dict[str, Any] = {
         "v": BLOCK_VERSION,
         "id": str(doc.get("_id") or doc.get("id") or ""),

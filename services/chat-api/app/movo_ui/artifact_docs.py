@@ -3,8 +3,14 @@
 Collections (database ``gragentic``; see t96-design §2):
 
 * ``movo_artifacts``         — one document per artifact (current-version pointer)
-* ``movo_artifact_versions`` — immutable HTML versions (unique artifact_id+version)
+* ``movo_artifact_versions`` — compatibility projections (no inline HTML for new rows)
 * ``movo_artifact_comments`` — anchored comments: open -> submitted -> resolved
+
+New artifacts use AssetHub (``app.assets``) as the canonical HTML/version store:
+the HTML body lives in local/OSS object storage via an AssetVersion, while the
+rows above remain the projection read by the legacy artifact/comments APIs.
+Rows created before the migration keep inline HTML and are read as before; the
+backfill CLI moves them without changing their public IDs or versions.
 
 All reads/writes are scoped by ``main_id``; end-user callers additionally pass
 ``user_id`` so one user can never touch another user's artifacts.  Domain
@@ -23,6 +29,8 @@ from typing import Any
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
+from app.assets import hub as asset_hub
+from app.assets.urls import refresh_html_urls
 from app.core.db import get_db
 from app.movo_ui.protocol import PROTOCOL_VERSION, compact_json
 
@@ -117,6 +125,9 @@ async def ensure_indexes(db: Any = None) -> None:
         [("main_id", 1), ("session_id", 1)],
         name="movo_artifact_comments_session",
     )
+    # HTML artifacts are deliverables in the unified asset ledger; their bytes
+    # live in local/OSS object storage rather than as a duplicate Mongo field.
+    await asset_hub.get_hub().ensure_indexes(database)
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +303,22 @@ async def get_version(
     doc = await get_db()[VERSIONS].find_one({"artifact_id": artifact["_id"], "version": version_no})
     if doc is None:
         raise ArtifactError("version_not_found", 404)
+    if not doc.get("html"):
+        # New artifacts keep only metadata/projection rows in Mongo. Hydrate the
+        # canonical HTML from AssetHub's object storage for every existing
+        # consumer (version API, download, exports, comments).
+        asset_id = str(artifact.get("asset_id") or "")
+        if asset_id:
+            try:
+                raw = await asset_hub.get_hub().read_content(
+                    asset_id, version_no, main_id=main_id, user_id=user_id,
+                )
+                doc = {**doc, "html": refresh_html_urls(raw.decode("utf-8", errors="replace"))}
+            except asset_hub.AssetError as exc:
+                raise ArtifactError("version_not_found", 404) from exc
+    elif doc.get("html"):
+        # Legacy inline HTML can also embed signed image URLs; refresh on read.
+        doc = {**doc, "html": refresh_html_urls(str(doc.get("html") or ""))}
     return artifact, doc
 
 
@@ -353,6 +380,69 @@ async def _append_version(
     """
     moment = now or _now()
     database = get_db()
+    asset_id = str((await database[ARTIFACTS].find_one({
+        "_id": artifact_id, "main_id": main_id,
+    }) or {}).get("asset_id") or "")
+    if asset_id:
+        # AssetHub is the version authority for new-style artifacts. Mongo's
+        # artifact/version rows are compatibility projections for the existing
+        # comments/history APIs.
+        updated_asset, asset_version = await asset_hub.get_hub().add_version(
+            asset_id,
+            main_id=main_id,
+            user_id=user_id,
+            content=html,
+            author=author,
+            summary=summary,
+            title=title,
+            expected_version=expected_current,
+            base_version=base_version,
+            message_id=message_id,
+            tool_call_id=tool_call_id,
+            producer={"type": "artifact-editor", "name": author},
+        )
+        new_version = int(asset_version["version"])
+        projection: dict[str, Any] = {
+            "_id": f"artv_{uuid.uuid4().hex}",
+            "artifact_id": artifact_id,
+            "version": new_version,
+            "asset_id": asset_id,
+            "object_key": asset_version.get("object_key") or "",
+            "sha256": asset_version.get("sha256") or "",
+            "size": int(asset_version.get("size") or 0),
+            "mime": asset_version.get("mime") or "text/html; charset=utf-8",
+            "filename": asset_version.get("filename") or "",
+            "author": author,
+            "summary": summary,
+            "created_at": moment,
+            "base_version": base_version,
+            "message_id": message_id,
+            "tool_call_id": tool_call_id,
+        }
+        try:
+            await database[VERSIONS].insert_one(projection)
+        except DuplicateKeyError:
+            # A concurrent projection already wrote this version; the asset is
+            # still the authority and the read path stays correct.
+            pass
+        sets: dict[str, Any] = {
+            "current_version": new_version,
+            "last_author": author,
+            "latest_summary": summary,
+            "updated_at": moment,
+            "sha256": asset_version.get("sha256") or "",
+            "size": int(asset_version.get("size") or 0),
+        }
+        if title:
+            sets["title"] = updated_asset.get("title") or title
+        updated = await database[ARTIFACTS].find_one_and_update(
+            {"_id": artifact_id, "main_id": main_id},
+            {"$set": sets},
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            raise ArtifactError("artifact_not_found", 404)
+        return updated, projection
     for _ in range(8):
         scope: dict[str, Any] = {"_id": artifact_id, "main_id": main_id}
         if user_id is not None:
@@ -454,8 +544,34 @@ async def create_or_update_artifact(
         return updated, version_doc
 
     new_id = f"art_{uuid.uuid4().hex[:16]}"
+    try:
+        stored_asset, stored_version = await asset_hub.get_hub().create_asset(
+            main_id=main_id or "default",
+            user_id=user_id,
+            session_id=session_id,
+            agent_key=str(getattr(ctx, "agent_key", None) or ""),
+            role="deliverable",
+            kind="html",
+            title=clean_title,
+            content=clean_html,
+            mime="text/html; charset=utf-8",
+            filename=f"{clean_title}.html",
+            author="agent",
+            summary=clean_summary,
+            producer={
+                "type": "artifact",
+                "name": str(getattr(ctx, "tool_name", None) or "html_artifact"),
+                "version": str(getattr(ctx, "agent_version", None) or ""),
+            },
+            asset_id=new_id,
+            message_id=message_id,
+            tool_call_id=tool_call_id,
+        )
+    except asset_hub.AssetError as exc:
+        raise ArtifactError(exc.code, exc.status_code, exc.message) from exc
     artifact_doc: dict[str, Any] = {
         "_id": new_id,
+        "asset_id": new_id,
         "main_id": main_id,
         "user_id": user_id,
         "session_id": session_id,
@@ -470,12 +586,19 @@ async def create_or_update_artifact(
         "updated_at": moment,
         "message_id": message_id,
         "tool_call_id": tool_call_id,
+        "sha256": stored_version.get("sha256") or "",
+        "size": int(stored_version.get("size") or 0),
     }
     version_doc = {
         "_id": f"artv_{uuid.uuid4().hex}",
         "artifact_id": new_id,
         "version": 1,
-        "html": clean_html,
+        "asset_id": new_id,
+        "object_key": stored_version.get("object_key") or "",
+        "sha256": stored_version.get("sha256") or "",
+        "size": int(stored_version.get("size") or 0),
+        "mime": stored_version.get("mime") or "text/html; charset=utf-8",
+        "filename": stored_version.get("filename") or "",
         "author": "agent",
         "summary": clean_summary,
         "created_at": moment,

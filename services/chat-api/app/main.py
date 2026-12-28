@@ -123,6 +123,7 @@ async def request_logging_middleware(request, call_next):
         reset_request_context(previous_context)
 
 from app.api.endpoints import (
+    assets as asset_endpoints,
     artifact_documents,
     auth,
     blocks,
@@ -178,6 +179,7 @@ app.include_router(dsh_chat.router, prefix="/api")
 app.include_router(interaction_pages.router, prefix="/api")
 app.include_router(interaction_requests.router, prefix="/api")
 app.include_router(blocks.router, prefix="/api")
+app.include_router(asset_endpoints.router, prefix="/api")
 from app.api.endpoints import runs
 app.include_router(runs.router, prefix="/api")
 # T-0098 §4.1: real file uploads (POST /api/uploads + signed GET /api/uploads/{fileId}).

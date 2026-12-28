@@ -39,6 +39,7 @@ class ParseDocumentJobRequest(BaseModel):
     documentId: str = Field(min_length=1)
     generationId: str = ""
     mainId: str = "default"
+    parser: str = ""
     source: StorageRef
     artifacts: ArtifactTarget
     callback: CallbackRef
@@ -50,6 +51,8 @@ class ParseDocumentJobRequest(BaseModel):
 class ParseMarkdownRequest(BaseModel):
     source: StorageRef
     sourceUrl: str = ""
+    mainId: str = "default"
+    parser: str = ""
     minChunkSize: int = Field(default=800, ge=50, le=4000)
     chunkSize: int = Field(default=1500, ge=200, le=8000)
     chunkOverlap: int = Field(default=80, ge=0, le=2000)

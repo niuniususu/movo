@@ -9,9 +9,16 @@ from app.api.routes import knowledge_wiki_tree
 from app.api.routes import tool_catalog
 from app.api.routes import ui_components
 from app.api.routes import business_agent_ai
+from app.api.routes import business_packs
+from app.api.routes import parsing
+from app.api.routes import knowledge_citations
+from app.api.routes import knowledge_retrieval
+from app.api.routes import hot_notes
 
 api_router = APIRouter()
 api_router.include_router(knowledge_usage.router, prefix="/knowledge/usage", tags=["knowledge-usage"])
+api_router.include_router(knowledge_retrieval.router, prefix="/knowledge/retrieval", tags=["knowledge-retrieval"])
+api_router.include_router(knowledge_citations.router, prefix="/knowledge/citations", tags=["knowledge-citations"])
 api_router.include_router(system.router, tags=["system"])
 api_router.include_router(deployment_status.router, prefix="/deployment", tags=["deployment"])
 api_router.include_router(offline_packages.router, prefix="/offline-packages", tags=["offline-packages"])
@@ -59,3 +66,6 @@ api_router.include_router(sandbox_settings.router, prefix="/settings/sandbox", t
 from app.api.routes import business_agents
 api_router.include_router(business_agent_ai.router, prefix="/business-agents", tags=["business-agents"])
 api_router.include_router(business_agents.router, prefix="/business-agents", tags=["business-agents"])
+api_router.include_router(business_packs.router, prefix="/business-packs", tags=["business-packs"])
+api_router.include_router(parsing.router, prefix="/parsing", tags=["parsing"])
+api_router.include_router(hot_notes.router, prefix="/hot-notes", tags=["hot-notes"])

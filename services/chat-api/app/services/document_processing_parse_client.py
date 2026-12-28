@@ -23,7 +23,7 @@ class DocumentProcessingParseClient:
         if not storage_key:
             return {}
         return {
-            "storageType": str(document.get("storage_type") or self._settings.STORAGE_BACKEND or "oss").strip() or "oss",
+            "storageType": str(document.get("storage_type") or self._settings.STORAGE_BACKEND or "local").strip() or "local",
             "storageBucket": str(document.get("storage_bucket") or self._settings.OSS_BUCKET_NAME or "").strip(),
             "storageKey": storage_key,
             "filename": str(document.get("filename") or "document").strip() or "document",
@@ -47,7 +47,7 @@ class DocumentProcessingParseClient:
         filename = str(document.get("filename") or source.get("filename") or "document").strip()
         if not base_url or not token or not source:
             return {}
-        payload = {"source": source}
+        payload = {"source": source, "mainId": str(document.get("main_id") or "default")}
         source_url = self._source_url_from_document(document, source)
         if source_url:
             payload["sourceUrl"] = source_url
@@ -89,11 +89,13 @@ class DocumentProcessingParseClient:
             }
 
         markdown = str((data or {}).get("markdown") or "").strip()
+        structured = dict((data or {}).get("raw") or {})
+        parser_fallback = structured.get("parserFallback") if isinstance(structured.get("parserFallback"), dict) else {}
         return {
             "ok": bool(markdown),
             "error": "" if markdown else "document_processing_missing_markdown",
             "markdown": markdown,
-            "structured_content": dict((data or {}).get("raw") or {}),
+            "structured_content": structured,
             "parse_quality": {
                 "source": "document_processing",
                 "markdown_chars": int((data or {}).get("markdownChars") or len(markdown)),
@@ -105,6 +107,8 @@ class DocumentProcessingParseClient:
             "source_url": f"object://{source.get('storageKey')}",
             "filename": filename,
             "parser": str((data or {}).get("parser") or "document_processing").strip() or "document_processing",
+            "fallback": bool(parser_fallback.get("used")),
+            "primary_error": str(parser_fallback.get("primaryError") or ""),
         }
 
 

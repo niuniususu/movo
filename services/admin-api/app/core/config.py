@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     document_processing_base_url: str = "http://127.0.0.1:8200"
     document_processing_service_token: str = ""
     document_processing_callback_token: str = ""
+    knowledge_retrieval_test_timeout_seconds: float = 30.0
     admin_api_public_base_url: str = "http://127.0.0.1:8101"
     admin_static_dir: str = "data/admin-static"
     avatar_max_upload_mb: int = 2

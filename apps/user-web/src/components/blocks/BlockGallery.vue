@@ -28,6 +28,7 @@ defineOptions({ name: 'BlockGallery' })
 
 const initialParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams()
 const isEmbed = initialParams.get('embed') === '1'
+const compact = initialParams.get('compact') === '1'
 
 function resolveInitialType(): string {
   const raw = initialParams.get('type') || ''
@@ -289,7 +290,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="block-gallery" :class="{ 'is-embed': isEmbed }">
+  <div class="block-gallery" :class="{ 'is-embed': isEmbed, 'is-compact': compact }">
     <div class="gallery-inner">
       <header v-if="!isEmbed" class="gallery-header">
         <div class="gallery-header__copy">
@@ -306,7 +307,7 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <div v-if="isEmbed" class="embed-toolbar">
+      <div v-if="isEmbed && !compact" class="embed-toolbar">
         <span class="embed-brand">MOVO 标准组件陈列墙</span>
         <label class="embed-label" for="gallery-type-select">类型</label>
         <select
@@ -367,7 +368,7 @@ onBeforeUnmount(() => {
 
         <main class="gallery-main">
           <template v-if="viewMode === 'single'">
-            <section class="panel type-overview" aria-label="当前标准块">
+            <section v-if="!compact" class="panel type-overview" aria-label="当前标准块">
               <div class="type-overview__head">
                 <div class="type-overview__copy">
                   <div class="type-overview__meta">
@@ -408,7 +409,7 @@ onBeforeUnmount(() => {
             </section>
 
             <section class="panel preview-panel" aria-label="实时预览">
-              <div class="panel-head">
+              <div v-if="!compact" class="panel-head">
                 <div>
                   <h3 class="panel-title">实时预览</h3>
                   <p class="panel-hint">交互只记录到下方事件日志，不会发起网络请求</p>
@@ -420,7 +421,7 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <section class="panel event-panel" aria-label="事件日志">
+            <section v-if="!compact" class="panel event-panel" aria-label="事件日志">
               <div class="panel-head panel-head--compact">
                 <div>
                   <h3 class="panel-title">事件日志</h3>
@@ -446,7 +447,7 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <section class="panel editor-panel" aria-label="Payload 编辑">
+            <section v-if="!compact" class="panel editor-panel" aria-label="Payload 编辑">
               <div class="panel-head">
                 <div>
                   <h3 class="panel-title">Payload 编辑</h3>
@@ -1482,6 +1483,43 @@ onBeforeUnmount(() => {
   .preview-stage {
     padding: 10px;
   }
+}
+
+/* 仅渲染标准块本身：供管理端配置预览 iframe 嵌入（?embed=1&compact=1&type=...&state=...） */
+.block-gallery.is-compact {
+  min-height: 100vh;
+  padding: 0;
+  background: #ffffff;
+}
+
+.block-gallery.is-compact .gallery-inner {
+  max-width: none;
+}
+
+.block-gallery.is-compact .gallery-layout {
+  display: block;
+}
+
+.block-gallery.is-compact .gallery-main {
+  display: block;
+}
+
+.block-gallery.is-compact .panel.preview-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #ffffff;
+  box-shadow: none;
+}
+
+.block-gallery.is-compact .preview-stage {
+  min-height: 0;
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  border-radius: 0;
+  background: #ffffff;
+  overflow: visible;
 }
 
 @media (prefers-reduced-motion: reduce) {

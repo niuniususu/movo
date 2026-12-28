@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from app.services.end_user_session import resolve_session_user
 from app.core.db import get_db
 from app.core.tenant import resolve_main_id
-from .personal import Personal, view
+from .personal import Personal
 
 router = APIRouter(prefix="/memory", tags=["memory"])
 
@@ -13,8 +13,9 @@ router = APIRouter(prefix="/memory", tags=["memory"])
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=0)
-    action: Literal["enable", "disable", "clear", "summary"]
+    action: Literal["enable", "disable", "clear", "summary", "edit_item", "delete_item"]
     content: str = Field(default="", max_length=180000)
+    item_id: str = Field(default="", max_length=128)
 
 
 async def owner(authorization: str | None = Header(default=None)):
@@ -24,9 +25,9 @@ async def owner(authorization: str | None = Header(default=None)):
 
 @router.get("")
 async def read(store: Personal = Depends(owner)):
-    return view(await store.read())
+    return await store.present(await store.read())
 
 
 @router.post("")
 async def update(change: Change, store: Personal = Depends(owner)):
-    return view(await store.change(**change.model_dump()))
+    return await store.present(await store.change(**change.model_dump()))

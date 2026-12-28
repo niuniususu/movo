@@ -335,6 +335,7 @@
                     </n-form-item>
                     <p class="field-hint">{{ t('businessAgents.form.toolAllowlistHint') }}</p>
                   </div>
+                  <KnowledgeBindingHealth :fields="form" data-testid="knowledge-binding-health-tools" />
 
                   <div class="field-block">
                     <n-form-item :label="t('businessAgents.form.toolApproval')">
@@ -419,6 +420,7 @@
                     </n-form-item>
                     <p class="field-hint">{{ t('businessAgents.config.knowledgeBaseHint') }}</p>
                   </div>
+                  <KnowledgeBindingHealth :fields="form" data-testid="knowledge-binding-health-knowledge" />
                 </div>
 
                 <!-- 插件 -->
@@ -1066,6 +1068,7 @@ import { fetchModelInstances, fetchReasoningPresets, type ModelInstanceItem } fr
 import { fetchDirectoryTree, type KnowledgeDirectoryNode } from '@/api/knowledge-directories';
 import { t } from '@/composables/i18n';
 import BusinessAgentVersionsDrawer from './BusinessAgentVersionsDrawer.vue';
+import KnowledgeBindingHealth from './KnowledgeBindingHealth.vue';
 
 type SectionKey = 'basic' | 'prompt' | 'skills' | 'tools' | 'flows' | 'subAgents' | 'knowledge' | 'plugins' | 'appearance';
 type ConfirmKind = 'publish' | 'disable' | 'enable';

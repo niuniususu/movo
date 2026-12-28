@@ -20,6 +20,7 @@ from app.services.office_image_ocr import add_office_image_ocr
 from app.services.rag_chunk_optimizer import RagChunkOptions, build_rag_chunks
 from app.services.chunk_identifiers import extract_identifiers
 from app.services.parent_child_chunks import attach_parent_chunks
+from app.services.parser_dispatch import _parser_plan, parse_document  # re-export for existing callers
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,11 @@ def run_document_parse(job_id: str, request: ParseDocumentJobRequest) -> None:
                 output.write(chunk)
 
         update_job_progress(job_id, 25)
-        parsed = parse_document(source_path, request.source.filename or request.source.storageKey)
+        parsed = parse_document(
+            source_path, request.source.filename or request.source.storageKey,
+            main_id=request.mainId, parser_override=request.parser,
+            chunk_size=request.chunkSize, chunk_overlap=request.chunkOverlap,
+        )
         update_job_progress(job_id, 55)
         raw_chunks = parsed.raw_chunks if parsed.raw_chunks is not None else chunk_markdown(parsed.markdown, request.chunkSize, request.chunkOverlap)
         rag_chunks = parsed.rag_chunks if parsed.rag_chunks is not None else build_rag_chunks(
@@ -112,7 +117,7 @@ def run_document_parse(job_id: str, request: ParseDocumentJobRequest) -> None:
     mark_job_succeeded(job_id, result)
 
 
-def parse_document(path: Path, filename: str) -> ParsedDocument:
+def parse_document_docling(path: Path, filename: str) -> ParsedDocument:
     ext = Path(filename).suffix.lower().lstrip(".")
     if ext in LEGACY_OFFICE_EXTENSIONS:
         converted_path = convert_legacy_office_to_modern(path, path.parent)

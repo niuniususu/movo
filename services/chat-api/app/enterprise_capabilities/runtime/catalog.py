@@ -27,7 +27,20 @@ from app.enterprise_capabilities.pdf_editing import (
 )
 from app.enterprise_capabilities.blocks.service import ui_block_input_schema
 from app.enterprise_capabilities.poster.service import poster_generate_input_schema
+from app.enterprise_capabilities.image_design.service import (
+    image_design_generate_input_schema,
+    image_design_prepare_input_schema,
+)
+from app.enterprise_capabilities.intake.service import intake_extract_brief_input_schema
+from app.enterprise_capabilities.reviewer.service import review_check_input_schema
+from app.enterprise_capabilities.trade.service import trade_compare_offers_input_schema
+from app.business_pack_runtime.service import (
+    business_pack_restart_input_schema,
+    business_pack_status_input_schema,
+)
 from app.enterprise_capabilities.roadbook.service import roadbook_generate_input_schema
+from app.enterprise_capabilities.roadbook.itinerary_ingest import roadbook_extract_plan_input_schema
+from app.enterprise_capabilities.roadbook.fulfillment import roadbook_fulfillment_input_schema
 from app.enterprise_capabilities.bid.service import (
     bid_start_input_schema,
     bid_section_input_schema,
@@ -420,6 +433,82 @@ class InternalCapabilityCatalog:
                 risk_level="write", timeout_ms=600_000, idempotent=False,
             ),
             _definition(
+                capability_ref="image_design.prepare@v1", tool_name="image_design_prepare", domain="artifact",
+                display_name="准备视觉设计需求（多入口 Brief）",
+                description=(
+                    "Turn a user's visual-design request or uploaded material into one editable Design Brief and render the standard config-drawer for user confirmation. Use this generic package for posters/cover/key visuals across travel, tech/food and social marketing; do not treat travel posters as the only use case. "
+                    "Pass request (the user's words), optional categoryId (travel|tech|food|social; omit to infer), optional fields already given by the user, optional styleHint and options {ratio 3:4|1:1|4:3, resolution 1k|2k, count 1|2|4}. "
+                    "It can also read one uploaded document via uploadKey/sourceArtifactId and up to four referenceImages (owned chat image upload keys or http(s) URLs). Documents go through the shared parse pipeline; reference images use the configured multimodal model for style direction and only clearly legible reusable copy. "
+                    "Explicit fields override extracted values. The tool lists missing required fields; the user picks a compatible style, edits copy and fills gaps in the top-right '设计配置' config-drawer. If the category cannot be inferred it returns code=category_required with choices and asks the user instead of guessing. "
+                    "It NEVER generates images and NEVER marks the Brief confirmed. After success reply in one or two sentences asking the user to open the design card/top-right 设计配置 and submit; only call image_design_generate after the [块提交] message for that drawer."
+                ),
+                input_schema=image_design_prepare_input_schema(),
+                risk_level="write", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="image_design.generate@v1", tool_name="image_design_generate", domain="artifact",
+                display_name="按已确认需求生成视觉设计图片",
+                description=(
+                    "Generate final visual-design images from ONLY the user-submitted image_design config-drawer created by image_design_prepare. Call ONLY after the [块提交] message for that design drawer arrived. "
+                    "It reads the owned drawer by drawerBlockId (or the newest image_design drawer in this conversation), requires categoryId/templateId/fields/options from the submitted response, and refuses pending, missing, incompatible or incomplete submissions with explicit codes (config_drawer_not_submitted, required_fields_missing, invalid_template, invalid_options). Never bypass the drawer by passing fields/template overrides. "
+                    "It builds the category-specific prompt via the shared prompt composer, calls the configured image-generation model, streams progress into one standard image block (running percent/stage -> done with payload.images, template/category ids and per-image asset ids), retries failures and registers each image in AssetHub as a deliverable. "
+                    "Optionally pass imageBlockId to choose the streamed image block. After success reply with one or two sentences naming the category, style and ratio/resolution/count; do not repeat prompts or paste long URLs."
+                ),
+                input_schema=image_design_generate_input_schema(),
+                risk_level="write", timeout_ms=600_000, idempotent=False,
+            ),
+
+            _definition(
+                capability_ref="intake.extract_brief@v1", tool_name="intake_extract_brief", domain="artifact",
+                display_name="按字段契约抽取结构化 Brief",
+                description=(
+                    "Schema-driven generic intake shared by every base business agent. Pass schema.fields (name/label/type/required/options/description), the user's request, optional explicit fields, and optionally markdown or an owned uploadKey/sourceArtifactId. Explicit fields always win. A configured chat model fills only missing values from the request and document; never invent values. Returns fields, missingRequired, sources, warnings and extraction mode. It never confirms a Brief and never renders UI: pass the result to a standard config-drawer and ask the user to confirm. When the model is unavailable it still returns explicit/local values with a clear warning."
+                ),
+                input_schema=intake_extract_brief_input_schema(),
+                risk_level="read", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="review.check@v1", tool_name="review_check", domain="artifact",
+                display_name="按评审标准检查交付物",
+                description=(
+                    "Generic criteria-driven reviewer for drafts, plans, reports, offers or any text artifact. Pass content, one or more criteria ({id,label,description,required} or plain strings), optional title/context/constraints. Returns verdict (pass|fail|needs_review), passed, blocking (failed required criteria), warnings, per-criterion items with a short verbatim evidence quote, summary and modelAvailable/degraded flags. It judges only; it never rewrites content and never invents evidence. If no chat model is available it degrades explicitly to needs_review and never guesses pass; tell the user to review manually or retry."
+                ),
+                input_schema=review_check_input_schema(),
+                risk_level="read", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="trade.compare_offers@v1", tool_name="trade_compare_offers", domain="data",
+                display_name="比较报价并给出交易推荐",
+                description=(
+                    "Generic deterministic Offer/trade comparison for any business. Pass offers with amount (unit price), currency, quantity, availability and optional validUntil/sourceUrl/attributes, plus optional requirements with category/currency/maxTotal/maxUnitAmount. Normalizes and filters unavailable, expired or over-budget offers, ranks available offers by lowest total, and returns offers, choices, pendingRequirementIds, pendingActions and warnings. It does not query suppliers, reserve inventory, place orders or take payments: offers must come from the caller or an external tool/MCP, and every choice needs human confirmation plus an external trade tool. Never present its result as live inventory or a completed booking."
+                ),
+                input_schema=trade_compare_offers_input_schema(),
+                risk_level="read", timeout_ms=30_000, idempotent=True,
+            ),
+
+            _definition(
+                capability_ref="business_pack.status@v1", tool_name="business_pack_status", domain="ui",
+                display_name="查看业务包当前阶段与闸门",
+                description=(
+                    "Read the current business-pack stage for the current conversation and agent. Use only when the agent was created from a business pack or when the system mentions business_pack_status. "
+                    "It returns the current stage id/title, allowed tools, allowed standard UI blocks, gate metadata and completed stages. It may reconcile an already-submitted gate into the runtime stage record, but it never executes task tools, writes user content or changes the agent configuration. "
+                    "This is a read-only runtime helper and is not a replacement for normal task tools."
+                ),
+                input_schema=business_pack_status_input_schema(),
+                risk_level="read", timeout_ms=30_000, idempotent=True,
+            ),
+            _definition(
+                capability_ref="business_pack.restart@v1", tool_name="business_pack_restart", domain="ui",
+                display_name="开始新一轮业务包任务",
+                description=(
+                    "Start a fresh business-pack run at stage 1 for the current agent and conversation. Use ONLY when the user explicitly starts a new independent task after a previous task completed; do not use it to bypass a pending confirmation or to fix a blocked tool call. "
+                    "For follow-up edits or another output based on the previous result, stay in the current run. The previous confirmation block is intentionally invalidated for the new run. "
+                    "Returns the fresh current stage and its allowed tools/blocks. It never generates artifacts or submits confirmations."
+                ),
+                input_schema=business_pack_restart_input_schema(),
+                risk_level="write", timeout_ms=30_000, idempotent=False,
+            ),
+            _definition(
                 capability_ref="roadbook.generate@v1", tool_name="roadbook_generate", domain="artifact",
                 display_name="生成可编辑路书",
                 description=(
@@ -430,6 +519,29 @@ class InternalCapabilityCatalog:
                 ),
                 input_schema=roadbook_generate_input_schema(),
                 risk_level="write", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="roadbook.extract_plan@v1", tool_name="roadbook_extract_plan", domain="artifact",
+                display_name="从上传的行程文档抽取行程规划",
+                description=(
+                    "Extract a structured TripPlan from an uploaded itinerary document or image that the platform has already parsed, and render the SAME standard itinerary-plan confirmation card used by the roadbook flow (block type itinerary-plan, state=pending, payload.plan + payload.trip + confirmLabel), returning a __movo_ui block directive. "
+                    "Call this when the user uploaded an existing itinerary document/image (PDF, DOCX, TXT/MD, or image) and wants a roadbook, an itinerary plan, or to turn that document into a confirmable plan. Pass uploadKey (the attachment object_path / chat_uploads._id) or sourceArtifactId (the assetId returned by the upload endpoint); only the current tenant/user's uploads are readable. "
+                    "The tool reads the platform parse result (parse_markdown / parse_status): if parsing is still pending it arms the shared parser, waits a few seconds, then returns code=parse_pending (retry later, do not loop); failed/unsupported parses return parse_failed / parse_unsupported; model failures return chat_model_unavailable / llm_request_failed / llm_invalid_json / llm_invalid_plan with clear messages. Never invent document content. "
+                    "It ONLY renders the pending itinerary-plan card for user review; it NEVER confirms the plan and NEVER generates a roadbook. After success, reply in 1-2 sentences asking the user to open the 行程规划 card (or the top-right 配置 entry), check the plan, then click 「确认行程，生成路书」. Wait for the user's [块提交] with actionKey=confirm before calling roadbook_generate; a revise submission needs a new pending itinerary-plan card."
+                ),
+                input_schema=roadbook_extract_plan_input_schema(),
+                risk_level="write", timeout_ms=120_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="roadbook.fulfillment@v1", tool_name="roadbook_fulfillment", domain="artifact",
+                display_name="生成行前费用与待预定清单",
+                description=(
+                    "Build a pre-trip procurement checklist from a user-CONFIRMED itinerary plan. Call ONLY after the itinerary-plan block was submitted with actionKey=confirm; pass planBlockId and plan equal to that confirmed block's payload.plan. "
+                    "The tool derives hotel, train, ticket and transport requirements, queries the pluggable supplier adapters (this round MOCK offers only, not real-time prices/inventory), selects offers, computes per-currency totals, and saves a user-visible Markdown/JSON checklist artifact through AssetHub linked to the trip. "
+                    "Returns requirements, offers, items, totals, failures, note and artifact (assetId/version). Never present mock offers as live availability; do not place orders or take payments. If a supplier fails, report the failures and still use the other offers."
+                ),
+                input_schema=roadbook_fulfillment_input_schema(),
+                risk_level="write", timeout_ms=60_000, idempotent=False,
             ),
             _definition(
                 capability_ref="bid.start@v1", tool_name="bid_start", domain="artifact",

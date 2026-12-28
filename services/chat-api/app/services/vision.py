@@ -62,6 +62,90 @@ class VisionService:
         url = image.get("url")
         return str(url) if url else None
 
+    async def transcribe_image(
+        self,
+        *,
+        image: Dict[str, Any],
+        output_spec: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """OCR one image with the configured multimodal model; return Markdown text."""
+        if not self._enabled or not isinstance(image, dict):
+            return ""
+        resolved = self._resolve_image_url(image)
+        if not resolved:
+            return ""
+        prompt = (
+            "You are an accurate OCR engine. Transcribe all legible text in this image. "
+            "Return only the extracted text as clean Markdown, preserving reading order, paragraphs, "
+            "headings, list items and table structure where possible. Do not describe the image, "
+            "do not add commentary, and do not use a code fence. If there is no legible text, return an empty response."
+        )
+        parts = [
+            {"type": "image_url", "image_url": {"url": resolved}},
+            {"type": "text", "text": prompt},
+        ]
+        extra_body: Dict[str, Any] = {}
+        if self._enable_thinking:
+            extra_body = {"enable_thinking": True, "thinking_budget": self._thinking_budget}
+        try:
+            kwargs: Dict[str, Any] = {}
+            if extra_body:
+                kwargs["extra_body"] = extra_body
+            resp = await self._client(output_spec).ainvoke(
+                [Message(role=Role.USER, content=parts)],
+                **kwargs,
+            )
+            text = str(resp.message.content or "").strip()
+        except Exception as exc:
+            log_print(f"[vision] transcribe_image failed: {exc}", flush=True)
+            return ""
+        lines = text.splitlines()
+        if lines and lines[0].strip().startswith("```"):
+            lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            text = "\n".join(lines).strip()
+        return text
+
+    async def analyze_image(
+        self,
+        *,
+        prompt: str,
+        image: Dict[str, Any],
+        output_spec: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Ask the configured multimodal model one custom question about an image.
+
+        Callers own the prompt contract (for example a JSON-only design analysis).
+        An empty string means vision is disabled or the request failed; callers
+        must surface that as a warning instead of inventing image content.
+        """
+        if not self._enabled or not isinstance(image, dict):
+            return ""
+        resolved = self._resolve_image_url(image)
+        question = str(prompt or "").strip()
+        if not resolved or not question:
+            return ""
+        parts = [
+            {"type": "image_url", "image_url": {"url": resolved}},
+            {"type": "text", "text": question},
+        ]
+        extra_body: Dict[str, Any] = {}
+        if self._enable_thinking:
+            extra_body = {"enable_thinking": True, "thinking_budget": self._thinking_budget}
+        try:
+            kwargs: Dict[str, Any] = {}
+            if extra_body:
+                kwargs["extra_body"] = extra_body
+            resp = await self._client(output_spec).ainvoke(
+                [Message(role=Role.USER, content=parts)],
+                **kwargs,
+            )
+            return str(resp.message.content or "").strip()
+        except Exception as exc:
+            log_print(f"[vision] analyze_image failed: {exc}", flush=True)
+            return ""
+
     async def describe_images(
         self,
         *,

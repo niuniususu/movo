@@ -11,3 +11,4 @@ oss2>=2.18.0
 msgpack==1.2.2
 certifi>=2024.8.30
 httpx==0.28.1
+xhs @ https://codeload.github.com/ReaJason/xhs/tar.gz/f4b62d9f8e4078e631fc6e4ec8e430bc711ee9f0

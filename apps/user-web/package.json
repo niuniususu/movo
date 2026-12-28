@@ -34,6 +34,7 @@
         "test:scheduled-task-time": "TZ=Asia/Shanghai esbuild tests/scheduled-task-time.test.ts --bundle --platform=node --format=esm --outfile=/tmp/movo-scheduled-task-time-test.mjs && TZ=Asia/Shanghai node /tmp/movo-scheduled-task-time-test.mjs",
         "test:knowledge-source": "esbuild tests/knowledge-source-selection.test.ts --bundle --platform=node --format=esm --outfile=/tmp/movo-knowledge-source-selection-test.mjs && node /tmp/movo-knowledge-source-selection-test.mjs && esbuild tests/evidence-citations.test.ts --bundle --platform=node --format=esm --outfile=/tmp/movo-evidence-citations-test.mjs && node /tmp/movo-evidence-citations-test.mjs",
         "test:inline-diagrams": "esbuild tests/inline-diagrams.test.ts --bundle --platform=node --format=esm --outfile=/tmp/movo-inline-diagrams-test.mjs && node /tmp/movo-inline-diagrams-test.mjs",
+        "test:memory-panel": "esbuild tests/memory-presentation.test.ts --bundle --platform=node --format=esm --outfile=.tmp-memory-presentation-test.mjs && node .tmp-memory-presentation-test.mjs && node -e \"require('node:fs').rmSync('.tmp-memory-presentation-test.mjs', { force: true })\"",
         "preview": "vite preview"
     },
     "dependencies": {

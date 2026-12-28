@@ -12,7 +12,8 @@ async def organize(store, version, binding):
     user = store.scope["user_id"]
     if not await private(store.db, binding["tenant_id"], user, binding["conversation_id"]):
         return
-    candidates = [row for row in state["items"] if row["source"] == "automatic" and not row.get("sources")
+    candidates = [row for row in state["items"] if row.get("source") == "automatic" and not row.get("edited")
+                  and not row.get("sources")
                   and not row.get("core") and not row.get("uncertain")
                   and row.get("action") != "provisional" and row.get("kind") in (None, "experience", "decision")]
     if len(candidates) < 8:
