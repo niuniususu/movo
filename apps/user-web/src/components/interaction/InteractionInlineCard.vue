@@ -31,7 +31,7 @@ import { interactionRecords, mergeInteractionRecord } from './interactionStore'
 import { createFileUploadBridge, injectFormBridge, mergeFormLabels, normalizeFormMeta, resolveFileFieldOptions } from './formBridge'
 import type { InteractionFormMeta } from './formBridge'
 import type { MovoUiRun } from './movoUi'
-import StepBadge from '../component/StepBadge.vue'
+import MovoCardShell from '../blocks/MovoCardShell.vue'
 
 const props = defineProps<{
   interactionId: string
@@ -432,109 +432,104 @@ onUnmounted(() => {
 })
 </script>
 
+
 <template>
-  <div v-if="visible" class="movo-inline-interaction" data-movo-inline-interaction :data-inline-interaction="interactionId" :data-inline-status="status">
+  <MovoCardShell
+    v-if="visible"
+    class="movo-inline-interaction"
+    :title="pageTitle"
+    :state="record ? status : 'running'"
+    :run="run"
+    data-movo-inline-interaction
+    :data-inline-interaction="interactionId"
+    :data-inline-status="status"
+  >
     <template v-if="!record">
       <div class="movo-inline-skeleton" data-inline-loading>正在加载表单…</div>
     </template>
-    <div v-else-if="status === 'pending' && page" class="movo-inline-card" data-inline-card>
-      <div class="movo-inline-head" role="status">
-        <span class="movo-inline-dot" aria-hidden="true"></span>
-        <span class="movo-inline-status">{{ statusLabel }}</span>
-        <StepBadge :run="run" />
-        <span v-if="remainingText" class="movo-inline-time" data-interaction-remaining>{{ remainingText }}</span>
-        <span v-if="notice" class="movo-inline-error" data-interaction-error>{{ notice }}</span>
-        <span class="movo-inline-spacer"></span>
-        <button
-          type="button"
-          class="movo-inline-btn"
-          data-inline-cancel
-          :disabled="submitting"
-          @click="onCancel"
-        >{{ submitting ? '处理中…' : '取消本次交互' }}</button>
+    <template v-else-if="status === 'pending' && page">
+      <div class="movo-inline-body" data-inline-card>
+        <div class="movo-inline-toolbar" role="status">
+          <span v-if="remainingText" class="movo-inline-time" data-interaction-remaining>{{ remainingText }}</span>
+          <span v-if="notice" class="movo-inline-error" data-interaction-error>{{ notice }}</span>
+          <span class="movo-inline-spacer"></span>
+          <button
+            type="button"
+            class="movo-inline-btn"
+            data-inline-cancel
+            :disabled="submitting"
+            @click="onCancel"
+          >{{ submitting ? '处理中…' : '取消本次交互' }}</button>
+        </div>
+        <iframe
+          :key="page.id + ':' + (page.version || 0) + ':' + interactionId"
+          ref="frame"
+          class="movo-inline-frame"
+          :srcdoc="srcdoc"
+          sandbox="allow-scripts allow-forms"
+          referrerpolicy="no-referrer"
+          :title="pageTitle"
+          :style="{ height: frameHeight + 'px' }"
+          data-inline-frame
+          @load="onFrameLoad"
+        />
       </div>
-      <iframe
-        :key="page.id + ':' + (page.version || 0) + ':' + interactionId"
-        ref="frame"
-        class="movo-inline-frame"
-        :srcdoc="srcdoc"
-        sandbox="allow-scripts allow-forms"
-        referrerpolicy="no-referrer"
-        :title="pageTitle"
-        :style="{ height: frameHeight + 'px' }"
-        data-inline-frame
-        @load="onFrameLoad"
-      />
-    </div>
-    <div v-else class="movo-inline-terminal" :data-inline-terminal="status">
-      <span class="movo-inline-dot" aria-hidden="true"></span>
-      <span class="movo-inline-terminal__label">{{ statusLabel }}「{{ pageTitle }}」</span>
-      <StepBadge :run="run" />
-      <span class="movo-inline-terminal__hint">可在顶部「交互页」入口重新打开</span>
-      <span v-if="notice" class="movo-inline-error" data-interaction-error>{{ notice }}</span>
-    </div>
-    <div v-if="missing" class="movo-inline-terminal" data-inline-missing>交互记录不存在或已失效。</div>
-  </div>
+    </template>
+    <template v-else>
+      <div class="movo-inline-terminal" :data-inline-terminal="status">
+        <span class="movo-inline-terminal__label">{{ statusLabel }}「{{ pageTitle }}」</span>
+        <span class="movo-inline-terminal__hint">可在顶部「交互页」入口重新打开</span>
+        <span v-if="notice" class="movo-inline-error" data-interaction-error>{{ notice }}</span>
+      </div>
+      <div v-if="missing" class="movo-inline-terminal" data-inline-missing>交互记录不存在或已失效。</div>
+    </template>
+  </MovoCardShell>
 </template>
 
 <style scoped>
-.movo-inline-interaction { margin: 14px 0 6px; }
-.movo-inline-card {
-  border: 1px solid #dbe3ee;
-  border-radius: 14px;
-  overflow: hidden;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 10px 28px -18px rgba(15, 23, 42, .25);
-}
-.movo-inline-head {
+/* Shell (frame, header, state badge, step badge) comes from MovoCardShell.
+ * These rules only style the inline interaction body and its states. */
+.movo-inline-body { min-width: 0; }
+.movo-inline-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 9px 14px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #334155;
+  margin-bottom: 8px;
+  color: var(--m-muted, #6b7280);
   font-size: 12.5px;
 }
-.movo-inline-dot { width: 8px; height: 8px; border-radius: 999px; background: #f59e0b; flex: none; }
-.movo-inline-status { font-weight: 700; }
-.movo-inline-time { color: #64748b; font-variant-numeric: tabular-nums; }
-.movo-inline-error { color: #b91c1c; font-weight: 600; }
+.movo-inline-time { font-variant-numeric: tabular-nums; }
+.movo-inline-error { color: var(--m-danger, #b91c1c); font-weight: 600; }
 .movo-inline-spacer { flex: 1; }
 .movo-inline-btn {
   flex: none;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--m-border, #e5e7eb);
   border-radius: 8px;
-  background: #fff;
-  color: #475569;
-  padding: 4px 10px;
+  background: var(--m-bg, #fff);
+  color: var(--m-text, #111827);
+  padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
 }
-.movo-inline-btn:hover:not(:disabled) { background: #f1f5f9; }
+.movo-inline-btn:hover:not(:disabled) { border-color: var(--m-primary, #2563eb); color: var(--m-primary, #2563eb); }
 .movo-inline-btn:disabled { opacity: .6; cursor: default; }
 .movo-inline-frame {
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: transparent;
 }
 .movo-inline-skeleton, .movo-inline-terminal {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #f8fafc;
-  color: #475569;
-  padding: 10px 14px;
+  color: var(--m-muted, #6b7280);
   font-size: 12.5px;
+  line-height: 1.5;
 }
-.movo-inline-terminal .movo-inline-dot { background: #94a3b8; }
-.movo-inline-terminal__label { font-weight: 600; color: #334155; }
-.movo-inline-terminal__hint { color: #64748b; }
-.movo-inline-terminal[data-inline-terminal="expired"] { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
-.movo-inline-terminal[data-inline-terminal="expired"] .movo-inline-dot { background: #ef4444; }
+.movo-inline-terminal__label { font-weight: 600; color: var(--m-text, #111827); }
+.movo-inline-terminal__hint { color: var(--m-muted, #6b7280); }
+.movo-inline-terminal[data-inline-terminal="expired"] { color: var(--m-danger, #b91c1c); }
 </style>

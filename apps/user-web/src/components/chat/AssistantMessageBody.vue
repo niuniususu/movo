@@ -5,21 +5,19 @@ import ExecutionViewV3 from '../../features/execution-v3/components/ExecutionVie
 import ArtifactList from '../execution/ArtifactList.vue'
 import AssistantMarkdown from './AssistantMarkdown.vue'
 import AssistantMessageActions from './AssistantMessageActions.vue'
-import A2uiBlock from '../a2ui/A2uiBlock.vue'
-import { extractA2uiPayloads } from '../a2ui/extract'
+import A2uiSurface from '../a2ui/A2uiSurface.vue'
 import JobCards from '../interaction/JobCards.vue'
 import ChatBlocks from '../blocks/ChatBlocks.vue'
 import InteractionInlineCard from '../interaction/InteractionInlineCard.vue'
-import { normalizeUiRun, readUiDirective, isCustomComponentDirective } from '../interaction/movoUi'
-import type { MovoUiRun } from '../interaction/movoUi'
 import CustomComponentCard from '../component/CustomComponentCard.vue'
 import ArtifactCard from '../artifact/ArtifactCard.vue'
-import { readArtifactDirective } from '../artifact/artifactStore'
 import CodeTaskChangeCard from '../code/CodeTaskChangeCard.vue'
 import { streamingAnswer } from '../../features/execution-v3/domain/streamingAnswer'
 import { ensureMessageExecutionV3 } from '../../features/execution-v3/stores/messageExecution'
 import { visibleAnswerArtifacts } from '../../features/execution-v3/domain/artifactVisibility'
 import { withoutCodeChangeArtifacts } from './codeChangeArtifacts'
+import { collectMessageCards } from '../../blocks/collect'
+import type { A2uiCardRef, ArtifactCardRef, ComponentCardRef, InteractionCardRef } from '../../blocks/collect'
 import { artifactReferences } from './artifactReferences'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import type { DshCodeSession, DshTaskChangeSet } from '../../platform/types'
@@ -60,87 +58,21 @@ const emit = defineEmits<{
 
 const store = computed(() => ensureMessageExecutionV3(props.message))
 const answer = computed(() => streamingAnswer(store.value.state, props.message.content, props.live))
-// Surfaces produced by successful `a2ui` tool calls of this assistant turn.
-const a2uiPayloads = computed(() => extractA2uiPayloads(store.value.state))
-// Editable HTML artifact cards (T-0096): `payload.ui.type === 'artifact'` directives
-// on completed tool items of this message. The card itself reads the latest
-// version/author/summary from the reactive artifact registry.
-const artifactCards = computed(() => {
-  const state = store.value.state
-  const out: Array<{ key: string; artifactId: string; title: string; version: number; author: string; kind: string; summary: string; run: MovoUiRun | null }> = []
-  const seen = new Map<string, number>()
-  for (const id of state.order || []) {
-    const item = state.items?.[id]
-    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-    const directive = readArtifactDirective(item.payload, item)
-    if (!directive) continue
-    // T-0099: run metadata rides on the directive that created the artifact.
-    const run = normalizeUiRun(readUiDirective(item.payload, item)?.run)
-    const index = seen.get(directive.artifactId)
-    if (index !== undefined) {
-      // Same artifact reported more than once in one turn: keep the highest version.
-      if (directive.version >= out[index].version) out[index] = { ...directive, key: out[index].key, run: run || out[index].run }
-      continue
-    }
-    seen.set(directive.artifactId, out.length)
-    out.push({ key: `${item.id}:${directive.artifactId}`, ...directive, run })
-  }
+// ONE ordered card stream: standard blocks, A2UI surfaces, custom HTML
+// components, inline interaction pages and legacy artifact cards all come from
+// the same collector (single scan of state.order, same completion/dedupe rules).
+const cards = computed(() => collectMessageCards(store.value.state))
+const a2uiCards = computed(() => cards.value.filter((card): card is A2uiCardRef => card.source === 'a2ui'))
+const artifactCards = computed(() => cards.value.filter((card): card is ArtifactCardRef => card.source === 'artifact'))
+const inlineForms = computed(() => cards.value.filter((card): card is InteractionCardRef => card.source === 'interaction'))
+const customComponents = computed(() => cards.value.filter((card): card is ComponentCardRef => card.source === 'component'))
+/** blockId -> card position, so ChatBlocks can interleave with the other renderers. */
+const blockOrder = computed(() => {
+  const out: Record<string, number> = {}
+  for (const card of cards.value) if (card.source === 'block') out[card.blockId] = card.order
   return out
 })
 const intlLocale = computed(() => (props.locale === 'en' ? 'en-US' : 'zh-CN'))
-// In-conversation interaction pages (T-0097): v2 `open_form` directives carrying a
-// server interaction id. `InteractionInlineCard` itself decides whether the page is
-// configured `display: "inline"`; drawer pages render nothing here and keep their
-// existing drawer behaviour.
-const inlineForms = computed(() => {
-  const state = store.value.state
-  const out: Array<{ key: string; interactionId: string; pageId?: string; run: MovoUiRun | null }> = []
-  const seen = new Set<string>()
-  for (const id of state.order || []) {
-    const item = state.items?.[id]
-    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-    const directive = readUiDirective(item.payload, item)
-    if (!directive || directive.type !== 'open_form') continue
-    const interactionId = directive.interactionId ? String(directive.interactionId) : ''
-    if (!interactionId || seen.has(interactionId)) continue
-    seen.add(interactionId)
-    out.push({
-      key: `${item.id}:${interactionId}`,
-      interactionId,
-      pageId: directive.pageId ? String(directive.pageId) : undefined,
-      run: normalizeUiRun(directive.run),
-    })
-  }
-  return out
-})
-// Custom HTML components (T-0099 §2.3, t12): completed tool directives whose
-// `payload.ui.type` starts with `custom.` and carries a `componentId`.
-// `custom.*` without componentId stays unknown and is ignored.
-const customComponents = computed(() => {
-  const state = store.value.state
-  const out: Array<{ key: string; componentId: string; title: string; dataRef?: string; data?: any; run: MovoUiRun | null }> = []
-  const seen = new Set<string>()
-  for (const id of state.order || []) {
-    const item = state.items?.[id]
-    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-    const directive = readUiDirective(item.payload, item)
-    if (!directive || !isCustomComponentDirective(directive)) continue
-    const componentId = String(directive.componentId).trim()
-    const dataRef = typeof directive.dataRef === 'string' && directive.dataRef ? directive.dataRef : undefined
-    const dedupeKey = `${componentId}:${dataRef || item.id}`
-    if (seen.has(dedupeKey)) continue
-    seen.add(dedupeKey)
-    out.push({
-      key: `${item.id}:${componentId}`,
-      componentId,
-      title: directive.title ? String(directive.title) : '',
-      dataRef,
-      data: !dataRef && directive.data !== undefined ? directive.data : undefined,
-      run: normalizeUiRun(directive.run),
-    })
-  }
-  return out
-})
 provide(imageEditingKey, computed(() => imageEditingContext(props.sessionId, props.message)))
 const artifactPaths = computed(() => {
   const state = store.value.state
@@ -162,21 +94,9 @@ const artifactPaths = computed(() => {
       @resolve-permission="(requestId, decision) => emit('resolve-permission', requestId, decision)"
     />
   </div>
-  <A2uiBlock
-    v-if="a2uiPayloads.length"
-    :payloads="a2uiPayloads"
-    :locale="intlLocale"
-    @action="prompt => emit('a2ui-action', prompt)"
-  />
-  <JobCards :store="store" :auth-token="authToken" :session-id="sessionId" />
-  <!-- MOVO business blocks (protocol v1): fetched by blockId, polled while non-terminal. -->
-  <ChatBlocks
-    :store="store"
-    :auth-token="authToken"
-    :session-id="sessionId"
-    @prompt="text => emit('interaction-continuation', text)"
-    @open-artifact="p => emit('artifact-doc-open', p.artifactId)"
-  />
+  <!-- The assistant's answer text always comes first; every card (blocks,
+       job cards, artifacts, inline forms …) follows it so "下方卡片" matches
+       what the user actually sees. -->
   <AssistantMarkdown
     v-if="answer.text"
     class="assistant-content"
@@ -189,10 +109,32 @@ const artifactPaths = computed(() => {
     @image-preview="emit('image-preview', $event)"
     @open-citation="emit('open-citation', $event)"
   />
-  <div v-if="artifactCards.length" class="movo-artifact-cards" data-movo-artifact-cards>
+  <JobCards :store="store" :auth-token="authToken" :session-id="sessionId" />
+  <div v-if="cards.length" class="movo-card-stream" data-movo-card-stream>
+    <!-- Standard blocks (MOVO protocol v1): fetched by blockId, polled while non-terminal.
+         With item-order the host lays its children out as flex items with the message position. -->
+    <ChatBlocks
+      :store="store"
+      :auth-token="authToken"
+      :session-id="sessionId"
+      :message-id="message.message_id"
+      :live="live"
+      :item-order="blockOrder"
+      @prompt="text => emit('interaction-continuation', text)"
+      @open-artifact="p => emit('artifact-doc-open', p.artifactId)"
+    />
+    <A2uiSurface
+      v-for="card in a2uiCards"
+      :key="card.key"
+      :style="{ order: card.order }"
+      :payload="card.payload"
+      :locale="intlLocale"
+      @action="prompt => emit('a2ui-action', prompt)"
+    />
     <ArtifactCard
       v-for="card in artifactCards"
       :key="card.key"
+      :style="{ order: card.order }"
       :artifact-id="card.artifactId"
       :title="card.title"
       :version="card.version"
@@ -203,24 +145,23 @@ const artifactPaths = computed(() => {
       :auth-token="authToken"
       @open="id => emit('artifact-doc-open', id)"
     />
-  </div>
-  <div v-if="inlineForms.length" class="movo-inline-forms" data-movo-inline-forms>
     <InteractionInlineCard
-      v-for="form in inlineForms"
-      :key="form.key"
-      :interaction-id="form.interactionId"
-      :page-id="form.pageId"
+      v-for="card in inlineForms"
+      :key="card.key"
+      :style="{ order: card.order }"
+      :interaction-id="card.interactionId"
+      :page-id="card.pageId"
       :auth-token="authToken"
       :session-id="sessionId"
-      :run="form.run"
+      :run="card.run"
       @send-continuation="text => emit('interaction-continuation', text)"
     />
-  </div>
-  <!-- T-0099 custom HTML components: opaque iframe + component bridge; actions are sent as [组件操作] user messages through the existing chat send path (ChatWindow's @a2ui-action handler). -->
-  <div v-if="customComponents.length" class="movo-custom-components" data-movo-custom-components>
+    <!-- Custom HTML components: opaque iframe + component bridge; the platform
+         shell owns frame/header/state, the iframe only renders the body. -->
     <CustomComponentCard
       v-for="card in customComponents"
       :key="card.key"
+      :style="{ order: card.order }"
       :component-id="card.componentId"
       :title="card.title"
       :data-ref="card.dataRef"
@@ -270,3 +211,14 @@ const artifactPaths = computed(() => {
   </div>
   <AssistantMessageActions :message="message" :locale="locale" :live="live" />
 </template>
+<style scoped>
+/* The unified card stream. ChatBlocks switches its own list to display:contents
+ * (movo-blocks--ordered) so every card — block, A2UI, component, form, artifact —
+ * is a flex item ordered by its position in the assistant message. */
+.movo-card-stream {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+}
+</style>

@@ -90,7 +90,7 @@ def test_builtin_packs_compile_to_create_payload_ready_agents_without_warnings()
         if pack.mode == "composed":
             assert compiled["baseAgents"]
         else:
-            assert compiled["baseAgents"] == [] and "完全自定义流程" in compiled["agent"]["instructions"]
+            assert compiled["baseAgents"] == []
         agent = compiled["agent"]
         assert agent["key"] == pack.agentKey
         assert agent["name"] == pack.agentName
@@ -102,11 +102,11 @@ def test_builtin_packs_compile_to_create_payload_ready_agents_without_warnings()
         assert agent["toolAllowlist"]
         assert len(agent["instructions"]) <= 20000
         assert "## 统一交互规范" in agent["instructions"]
-        if pack.mode == "composed":
-            assert "## 基础 Agent 契约" in agent["instructions"]
-        else:
-            assert "## 自定义角色契约" in agent["instructions"]
-        assert "## 业务流程" in agent["instructions"]
+        # Runtime prompt: one business sub-agent with its own stages. Authoring
+        # concepts (base agents / business packs) must not leak into it.
+        assert "基础 Agent" not in agent["instructions"]
+        assert "业务包" not in agent["instructions"]
+        assert "## 工作流程" in agent["instructions"]
         assert "不要编造" in agent["instructions"]
         assert "全局验收" in agent["instructions"]
         # Generated output is accepted by the existing business-agent create model.
@@ -123,8 +123,8 @@ def test_image_design_pack_composes_intake_and_visual_with_precise_stage_tools()
     assert pack is not None
     compiled = compile_pack(pack)
     assert compiled["baseAgents"] == [
-        {"id": "intake", "name": "需求官", "version": "1.0.0"},
-        {"id": "visual", "name": "视觉官", "version": "1.0.0"},
+        {"id": "intake", "name": "需求官", "version": "1.1.0"},
+        {"id": "visual", "name": "视觉官", "version": "1.1.0"},
     ]
     assert compiled["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart"]
     assert compiled["ui"]["standardBlocks"] == ["config-drawer", "image"]
@@ -176,7 +176,7 @@ def test_builtin_custom_research_brief_pack_runs_without_any_base_agent():
     assert all(stage["baseAgent"] == "" for stage in stages)
     assert stages[0]["gate"]["blockType"] == "config-drawer"
     assert stages[1]["gate"]["blockType"] == "confirm"
-    assert "## 自定义角色契约" in agent["instructions"] and "## 基础 Agent 契约" not in agent["instructions"]
+    assert "基础 Agent" not in agent["instructions"] and "## 工作流程" in agent["instructions"]
     assert agent["entry"]["businessPack"]["mode"] == "custom"
     validated = business_agents.BusinessAgentPayload(**agent)
     assert validated.entry["businessPack"]["packId"] == "research-brief"
@@ -418,8 +418,8 @@ def test_custom_mode_allows_no_base_agent_but_keeps_standard_blocks_and_gates():
     assert stages[0]["role"] == "法务审阅官" and stages[0]["baseAgent"] == ""
     assert stages[1]["role"] == "交付专员" and stages[1]["baseAgent"] == ""
     text = agent["instructions"]
-    assert "完全自定义流程" in text
-    assert "## 自定义角色契约" in text and "## 基础 Agent 契约" not in text
+    assert "基础 Agent" not in text and "业务包" not in text
+    assert "## 工作流程" in text
     assert "法务审阅官" in text and "交付专员" in text
     assert "custom_legal_check" in text and "custom_legal_export" in text
     assert "actionKeys" not in text

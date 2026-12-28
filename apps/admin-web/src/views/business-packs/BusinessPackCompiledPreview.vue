@@ -79,6 +79,20 @@
         </div>
       </section>
 
+      <section v-if="compiled.agent.entry?.routing?.enabled || (compiled.agent.entry?.capabilities || []).length" class="preview-section">
+        <div class="section-label">通用对话入口与快捷能力（只在配置与新建会话页展示，运行时它就是这一个业务子 Agent）</div>
+        <div class="muted-line">
+          通用对话自动路由：{{ compiled.agent.entry?.routing?.enabled ? '开启' : '关闭' }}
+          <template v-if="(compiled.agent.entry?.routing?.keywords || []).length">
+            · 关键词：{{ (compiled.agent.entry?.routing?.keywords || []).join('、') }}
+          </template>
+        </div>
+        <div v-if="(compiled.agent.entry?.capabilities || []).length" class="tag-cloud">
+          <span v-for="item in compiled.agent.entry?.capabilities || []" :key="item.title" class="mini-chip block" :title="item.prompt">{{ item.title }}</span>
+        </div>
+        <div v-if="!(compiled.agent.entry?.capabilities || []).length" class="muted-line">还没有快捷能力卡片；可在左侧「通用对话路由与快捷能力」里填写。</div>
+      </section>
+
       <section class="preview-section">
         <div class="section-label">{{ t('businessPacks.preview.tools') }}</div>
         <div class="tag-cloud">
@@ -89,7 +103,24 @@
 
       <section class="preview-section">
         <div class="section-label">{{ t('businessPacks.preview.instructions') }}</div>
+        <div class="section-note">下面这段是系统写给 AI 模型看的执行规范，里面的英文（config-drawer、actionKey 等）是卡片和按钮的内部名字，<strong>不需要你读懂或手写</strong>：只要在左边用中文写清业务要求、选好卡片，系统会自动把它翻译成这段规范。业务 Agent 实际运行用的就是这段最终指令，不存在另一份「未编译」的提示词。</div>
         <pre class="instructions-preview">{{ compiled.agent.instructions }}</pre>
+      </section>
+
+      <section class="preview-section">
+        <div class="section-label">绑定的 UI 组件（来自 UI 组件库）</div>
+        <div v-if="(compiled.ui.uiComponents || []).length" class="tag-cloud">
+          <span v-for="item in compiled.ui.uiComponents" :key="item.key" class="mini-chip block">{{ item.title || item.name }} · {{ item.key }} · {{ item.kind }}</span>
+        </div>
+        <div v-else class="muted-line">未绑定 UI 组件。可在上方「UI 组件与业务子 Agent 绑定」里选择；应用后会成为业务 Agent 的 pages 快照。</div>
+      </section>
+
+      <section class="preview-section">
+        <div class="section-label">可委派的业务子 Agent</div>
+        <div v-if="(compiled.ui.subAgents || []).length" class="tag-cloud">
+          <span v-for="item in compiled.ui.subAgents" :key="item.key" class="mini-chip tool">{{ item.name }} · delegate_to_{{ item.key }}</span>
+        </div>
+        <div v-else class="muted-line">未绑定业务子 Agent。绑定后会为其生成 delegate_to_&lt;key&gt; 专用委托工具并加入工具白名单。</div>
       </section>
     </template>
 

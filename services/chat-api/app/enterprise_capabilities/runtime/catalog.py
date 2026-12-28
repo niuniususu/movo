@@ -41,6 +41,7 @@ from app.business_pack_runtime.service import (
 from app.enterprise_capabilities.roadbook.service import roadbook_generate_input_schema
 from app.enterprise_capabilities.roadbook.itinerary_ingest import roadbook_extract_plan_input_schema
 from app.enterprise_capabilities.roadbook.fulfillment import roadbook_fulfillment_input_schema
+from app.enterprise_capabilities.roadbook.booking import roadbook_booking_input_schema
 from app.enterprise_capabilities.bid.service import (
     bid_start_input_schema,
     bid_section_input_schema,
@@ -541,6 +542,19 @@ class InternalCapabilityCatalog:
                     "Returns requirements, offers, items, totals, failures, note and artifact (assetId/version). Never present mock offers as live availability; do not place orders or take payments. If a supplier fails, report the failures and still use the other offers."
                 ),
                 input_schema=roadbook_fulfillment_input_schema(),
+                risk_level="write", timeout_ms=60_000, idempotent=False,
+            ),
+            _definition(
+                capability_ref="roadbook.booking@v1", tool_name="roadbook_booking", domain="ui",
+                display_name="路书行前预订（模拟）",
+                description=(
+                    "Offer mock booking choices right after a roadbook was generated, then render a done receipt. "
+                    "Call op='options' with the confirmed planBlockId (and optional roadbookAssetId) AFTER roadbook_generate succeeded: it derives traffic / train / ticket / hotel requirements from the confirmed itinerary, prices them with LOCAL MOCK offers only, and renders a pending standard choice block (multiple) with followUpPrompt. "
+                    "Tell the user the roadbook is ready and they can pick which items to book on the card; wait for its [块提交]. "
+                    "After the user submitted that choice block, call op='book' with blockId = the submitted choice block id; it renders a terminal result-receipt block (state=done) listing the mock booking references, totals and the explicit mock disclaimer. "
+                    "Everything is MOCK: never claim real availability, payment, ticketing or supplier contact; never place real orders; never create the receipt yourself without a submitted choice."
+                ),
+                input_schema=roadbook_booking_input_schema(),
                 risk_level="write", timeout_ms=60_000, idempotent=False,
             ),
             _definition(

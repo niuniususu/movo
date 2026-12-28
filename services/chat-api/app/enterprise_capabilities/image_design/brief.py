@@ -192,10 +192,18 @@ def drawer_fields(category: dict[str, Any], fields: dict[str, Any], style_hint: 
     return out
 
 
-def drawer_steps(category: dict[str, Any], template_id: str, fields: dict[str, Any], options: dict[str, Any], style_hint: str = "") -> list[dict[str, Any]]:
+def drawer_steps(
+    category: dict[str, Any],
+    template_id: str,
+    fields: dict[str, Any],
+    options: dict[str, Any],
+    style_hint: str = "",
+    extra_templates: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     recommended = template_id or recommended_template_id(category)
     items: list[dict[str, Any]] = []
-    for template in list_templates(str(category["id"])):
+    gallery = [*(extra_templates or []), *list_templates(str(category["id"]))]
+    for template in gallery:
         is_recommended = template["id"] == recommended
         description = " · ".join(part for part in [str(template.get("mood") or ""), str(template.get("description") or "")] if part)
         items.append({
@@ -204,7 +212,7 @@ def drawer_steps(category: dict[str, Any], template_id: str, fields: dict[str, A
             "description": description,
             "previewUrl": template.get("previewUrl", ""),
             "recommended": is_recommended,
-            "badge": "推荐" if is_recommended else "",
+            "badge": ("参考图提炼" if template.get("isReferenceDerived") else "推荐") if is_recommended else "",
         })
     noun = str(category.get("artifactNoun") or "海报")
     category_name = str(category.get("name") or category["id"])

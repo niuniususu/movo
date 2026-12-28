@@ -29,6 +29,7 @@ const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'select-session', id: string): void
   (e: 'jump-turn', index: number): void
+  (e: 'new-chat'): void
 }>()
 
 const tab = ref<'sessions' | 'turns'>('sessions')
@@ -73,6 +74,11 @@ function chooseSession(id: string): void {
   emit('update:show', false)
 }
 
+function startNewChat(): void {
+  emit('update:show', false)
+  emit('new-chat')
+}
+
 interface TurnEntry { index: number; no: number; label: string; time: string; submitted: boolean }
 const turns = computed<TurnEntry[]>(() => {
   const out: TurnEntry[] = []
@@ -110,6 +116,14 @@ function chooseTurn(index: number): void {
   >
     <n-drawer-content title="对话历史" closable body-content-style="padding: 0; overflow: hidden;">
       <div class="chd" data-conversation-history>
+        <div class="chd-new-wrap">
+          <button type="button" class="chd-new" data-history-new-chat @click="startNewChat">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            <span>新建会话</span>
+          </button>
+        </div>
         <div class="chd-tabs" role="tablist">
           <button type="button" role="tab" class="chd-tab" :class="{ 'is-active': tab === 'sessions' }" :aria-selected="tab === 'sessions'" data-history-tab="sessions" @click="tab = 'sessions'">历史会话</button>
           <button type="button" role="tab" class="chd-tab" :class="{ 'is-active': tab === 'turns' }" :aria-selected="tab === 'turns'" data-history-tab="turns" @click="tab = 'turns'">本对话<span class="chd-count">{{ turns.length }}</span></button>
@@ -162,6 +176,10 @@ function chooseTurn(index: number): void {
 
 <style scoped>
 .chd { height: calc(100vh - 64px); display: flex; flex-direction: column; background: #fff; color: #0f172a; font-size: 13px; }
+.chd-new-wrap { flex: none; padding: 12px 12px 0; }
+.chd-new { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 38px; padding: 0 12px; border: 1px solid #2563eb; border-radius: 10px; background: #2563eb; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s; }
+.chd-new:hover { background: #1d4ed8; border-color: #1d4ed8; }
+.chd-new:focus-visible { outline: 2px solid rgba(37, 99, 235, .45); outline-offset: 2px; }
 .chd-tabs { display: flex; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid #e2e8f0; flex: none; }
 .chd-tab { border: 0; background: transparent; padding: 8px 10px 9px; font: inherit; font-size: 13px; color: #64748b; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .chd-tab.is-active { color: #2563eb; border-bottom-color: #2563eb; font-weight: 600; }

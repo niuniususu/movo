@@ -133,9 +133,18 @@ class ScriptPluginExecutor(BaseExecutor):
             user_id = str(get_request_context().get("user_id") or "anonymous")
 
         task_scope = task_id if container_backend_enabled() and task_id else ""
-        with script_workspace(task_scope, digest=skill_bundle.digest if skill_bundle else "") as work_dir:
-            call_id = uuid4().hex if task_scope else ""
-            call_dir = work_dir / "calls" / call_id if task_scope else work_dir
+        # Local mode (no container backend): keep the conversation's work dir so
+        # intermediate files survive across script calls; each call still gets
+        # its own call dir for inputs/outputs.
+        local_scope = (
+            ""
+            if container_backend_enabled()
+            else str((inputs.output_spec or {}).get("script_workspace_scope") or "").strip()
+        )
+        with script_workspace(task_scope, digest=skill_bundle.digest if skill_bundle else "", scope_key=local_scope) as work_dir:
+            local_persistent = bool(local_scope) and not container_backend_enabled()
+            call_id = uuid4().hex if (task_scope or local_persistent) else ""
+            call_dir = work_dir / "calls" / call_id if (task_scope or local_persistent) else work_dir
             call_dir.mkdir(parents=True, exist_ok=True)
             if task_scope:
                 call_dir.chmod(0o777)
@@ -147,8 +156,8 @@ class ScriptPluginExecutor(BaseExecutor):
                 skill_dir = stage_skill_bundle(skill_bundle, work_dir) if skill_bundle else None
             if task_scope and (work_dir.parent / "personal-space-key").is_file():
                 reserve_clean_task(work_dir.parent, skill_digest)
-            input_dir = call_dir / "inputs" if task_scope else work_dir / "inputs"
-            output_dir = call_dir / "out" if task_scope else work_dir / "out"
+            input_dir = call_dir / "inputs" if (task_scope or local_persistent) else work_dir / "inputs"
+            output_dir = call_dir / "out" if (task_scope or local_persistent) else work_dir / "out"
             input_dir.mkdir(parents=True, exist_ok=True)
             output_dir.mkdir(parents=True, exist_ok=True)
             if container_backend_enabled():

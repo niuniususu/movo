@@ -46,6 +46,7 @@ async def get_block_catalog(
 @router.get("/movo-ui/blocks")
 async def list_blocks(
     conversationId: str = Query(default=""),
+    messageId: str = Query(default=""),
     principal: ApiPrincipal = Depends(require_api_principal),
 ) -> dict[str, Any]:
     """All blocks of one conversation, scoped to the caller's tenant/user."""
@@ -57,7 +58,11 @@ async def list_blocks(
             detail={"code": "invalid_conversation_id", "message": "conversationId is required"},
         )
     try:
-        blocks = await block_hub.list_blocks(conversation_id, principal=principal)
+        blocks = await block_hub.list_blocks(
+            conversation_id,
+            principal=principal,
+            **({"message_id": messageId.strip()} if messageId.strip() else {}),
+        )
     except block_hub.BlockError as exc:
         raise _http_error(exc)
     return {"blocks": blocks}

@@ -107,6 +107,8 @@ export type PendingRuntimeDocument = {
 export type ChatRuntimePane = {
   key: string
   sessionId: string | null
+  /** Business sub-agent explicitly chosen for this pane (e.g. a new-chat capability card). Empty = auto route by intent. */
+  agentKey: string
   messages: RuntimeMessage[]
   running: boolean
   stopping: boolean
@@ -251,6 +253,7 @@ function createPane(input: { key?: string; sessionId: string | null; messages?: 
   return {
     key: input.key || nextLocalKey(),
     sessionId: input.sessionId,
+    agentKey: '',
     messages: normalizeMessages(input.messages),
     running: Boolean(input.running),
     stopping: false,
@@ -303,6 +306,12 @@ function findPaneByKey(key: string) {
 
 function findPaneBySessionId(sessionId: string) {
   return state.panes.find((pane) => pane.sessionId === sessionId) || null
+}
+
+/** Bind a local/empty pane to a business sub-agent chosen from the capability launcher. */
+function setPaneAgentKey(key: string, agentKey: string): void {
+  const pane = findPaneByKey(key)
+  if (pane) pane.agentKey = String(agentKey || '').trim()
 }
 
 function activePane() {
@@ -864,6 +873,12 @@ async function sendMessage(key: string, input: SendInput, callbacks: RuntimeCall
     return false
   }
 
+  // A capability-card click binds the pane to one business sub-agent for its
+  // first turn only. Later turns fall back to intent routing + the server-side
+  // conversation binding, so natural follow-ups stay in the flow while an
+  // explicit new request can switch to another business agent.
+  const explicitAgentKey = input.agentKey || pane.agentKey
+  if (!input.agentKey && pane.agentKey) pane.agentKey = ''
   pane.localPostPending = true
   pane.localPostMessageId = null
   pane.preHeader = createPreHeaderBufferState<SessionLiveExecutionEvent>()
@@ -874,7 +889,7 @@ async function sendMessage(key: string, input: SendInput, callbacks: RuntimeCall
         reasoningLevel: input.reasoningLevel,
         knowledgeQaEnabled: input.knowledgeQaEnabled,
         timezone: input.timezone,
-        ...(input.agentKey ? { agentKey: input.agentKey } : {}),
+        ...(explicitAgentKey ? { agentKey: explicitAgentKey } : {}),
         ...(input.toolAuth ? { toolAuth: input.toolAuth } : {}),
         messages: pane.messages.slice(0, -1).map((m) => ({
           role: m.role,
@@ -1314,6 +1329,7 @@ export function useChatRuntimeStore(callbacks: RuntimeCallbacks = {}) {
     sessionIsUnread,
     clearUnread,
     setPanePreviewExpanded,
+    setPaneAgentKey,
     beginExternalTurn,
     sendMessage: (key: string, input: SendInput) => sendMessage(key, input, callbacks),
     stopGeneration,

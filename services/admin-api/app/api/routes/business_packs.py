@@ -22,18 +22,21 @@ from app.business_packs import (
     list_packs,
     pack_summary,
 )
-from app.business_packs.models import STANDARD_BLOCKS, CompileRequest
+from app.business_packs.models import STANDARD_BLOCKS, BusinessPackSpec, CompileRequest, PackCloneRequest
+from app.business_packs.ui_capabilities import ui_capabilities
 from app.business_packs.models import BaseAgentSpec
 from app.business_packs import registry as base_agent_registry
 from app.core.db import get_db
 
 router = APIRouter()
 PACK_RUNS = "movo_business_pack_runs"
-DIFF_AGENT_FIELDS = ("name", "description", "instructions", "toolAllowlist", "pages", "flows", "uiBindings")
+UI_COMPONENTS = "ui_components"
+DIFF_AGENT_FIELDS = ("name", "description", "instructions", "toolAllowlist", "pages", "flows", "uiBindings", "subAgents")
 
 
 class ApplyDraftRequest(CompileRequest):
     publish: bool = Field(default=False, description="Publish after creating or updating the draft.")
+    confirmOverwrite: bool = Field(default=False, description="Confirm overwriting an active or non-pack-managed Agent.")
 
 
 class BaseAgentDuplicateRequest(BaseModel):
@@ -50,9 +53,51 @@ async def _registry(current_user: dict) -> list[BaseAgentSpec]:
     return await base_agent_registry.get_registry(get_db(), _main_id(current_user))
 
 
-def _compiled(pack: Any, base_agents: list[BaseAgentSpec] | None = None) -> dict[str, Any]:
+async def _ui_component_map(current_user: dict) -> dict[str, dict[str, Any]]:
+    """Tenant UI component library keyed by component key (page id)."""
+    rows = await get_db()[UI_COMPONENTS].find({"main_id": _main_id(current_user)}).to_list(length=500)
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        key = str(row.get("key") or "")
+        if not key:
+            continue
+        out[key] = {
+            "key": key,
+            "name": str(row.get("name") or row.get("title") or key),
+            "title": str(row.get("title") or row.get("name") or key),
+            "description": str(row.get("description") or ""),
+            "kind": str(row.get("kind") or "form"),
+            "display": str(row.get("display") or "inline"),
+            "schema": row.get("schema") if isinstance(row.get("schema"), dict) else {},
+            "actions": list(row.get("actions") or []),
+            "html": str(row.get("html") or ""),
+            "ttlSeconds": row.get("ttlSeconds") if isinstance(row.get("ttlSeconds"), int) else None,
+            "version": int(row.get("version") or 1),
+        }
+    return out
+
+
+async def _sub_agent_map(current_user: dict) -> dict[str, dict[str, Any]]:
+    rows = await business_agents.list_agents(current_user)
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        key = str(row.get("key") or "")
+        if key:
+            out[key] = {"key": key, "name": row.get("name") or key, "description": row.get("description") or ""}
+    return out
+
+
+async def _compiled(pack: Any, current_user: dict, base_agents: list[BaseAgentSpec] | None = None) -> dict[str, Any]:
+    registry = base_agents if base_agents is not None else await _registry(current_user)
     try:
-        return compile_pack(pack, base_agents=base_agents)
+        return compile_pack(
+            pack,
+            base_agents=registry,
+            ui_components=await _ui_component_map(current_user),
+            sub_agents=await _sub_agent_map(current_user),
+        )
     except PackCompileError as exc:
         raise HTTPException(
             status_code=400,
@@ -64,31 +109,140 @@ def _existing_agent(rows: list[dict[str, Any]], key: str) -> dict[str, Any] | No
     return next((item for item in rows if item.get("key") == key), None)
 
 
-async def _apply_compiled(compiled: dict[str, Any], current_user: dict, *, publish: bool) -> dict[str, Any]:
+def _dedupe(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
+
+
+def _pack_meta(agent: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(agent, dict):
+        return {}
+    entry = agent.get("entry") if isinstance(agent.get("entry"), dict) else {}
+    meta = entry.get("businessPack") if isinstance(entry.get("businessPack"), dict) else {}
+    return meta
+
+
+def _is_busy(agent: dict[str, Any]) -> bool:
+    return str(agent.get("status") or "draft") == "active" or int(agent.get("publishedVersion") or 0) > 0
+
+
+def _conflict_info(existing: dict[str, Any], compiled: dict[str, Any]) -> dict[str, Any] | None:
+    """Return conflict details when apply would overwrite a live or foreign Agent."""
+    previous = _pack_meta(existing)
+    same_pack = str(previous.get("packId") or "") == str(compiled["packId"])
+    if same_pack and not _is_busy(existing):
+        return None
+    reasons: list[str] = []
+    if not same_pack and previous.get("packId"):
+        reasons.append(f"目标 Agent 由另一个业务包 {previous.get('packId')} 管理")
+    elif not same_pack:
+        reasons.append("目标 Agent 不是由业务包生成的，手工配置的指令与工具会被业务包覆盖")
+    if _is_busy(existing):
+        reasons.append(f"目标 Agent 当前在线（状态 {existing.get('status') or 'draft'}，已发布 v{int(existing.get('publishedVersion') or 0)}）")
+    return {
+        "code": "agent_key_conflict",
+        "message": "；".join(reasons) + "。确认覆盖后才能应用。",
+        "reasons": reasons,
+        "agentId": existing.get("id"),
+        "agentKey": existing.get("key") or compiled["agent"]["key"],
+        "agentName": existing.get("name") or compiled["agent"]["name"],
+        "agentStatus": existing.get("status") or "draft",
+        "publishedVersion": int(existing.get("publishedVersion") or 0),
+        "existingPackId": str(previous.get("packId") or ""),
+        "packId": compiled["packId"],
+    }
+
+
+def _merge_with_existing(compiled: dict[str, Any], existing: dict[str, Any] | None) -> dict[str, Any]:
+    """Fields to write, without destroying operator bindings.
+
+    * prompts / name / compiled tools are owned by the pack
+    * tools added manually beyond the previous pack compile are preserved
+    * pages not managed by the pack are preserved; pack-managed pages refresh
+    * flows / uiBindings / other sub-agent bindings are preserved
+    """
     agent_cfg = compiled["agent"]
-    existing = _existing_agent(await business_agents.list_agents(current_user), agent_cfg["key"])
-    fields = {
+    new_meta = dict(agent_cfg["entry"]["businessPack"])
+    compiled_entry = {
+        key: value for key, value in (agent_cfg.get("entry") or {}).items()
+        if key != "businessPack"
+    }
+    fields: dict[str, Any] = {
         "name": agent_cfg["name"],
         "description": agent_cfg["description"],
         "instructions": agent_cfg["instructions"],
-        "toolAllowlist": agent_cfg["toolAllowlist"],
-        "pages": [],
+        "toolAllowlist": list(agent_cfg["toolAllowlist"]),
+        "pages": list(agent_cfg.get("pages") or []),
         "flows": [],
         "uiBindings": [],
-        "entry": {
-            **(existing.get("entry") if existing and isinstance(existing.get("entry"), dict) else {}),
-            **agent_cfg["entry"],
-        },
+        "subAgents": list(agent_cfg.get("subAgents") or []),
     }
+    preserved = {"manualTools": [], "pages": 0, "flows": 0, "uiBindings": 0, "subAgents": 0}
+    if existing is None:
+        fields["entry"] = {**compiled_entry, "businessPack": new_meta}
+        return {"fields": fields, "preserved": preserved}
+    previous = _pack_meta(existing)
+    old_allow = [str(item) for item in (existing.get("toolAllowlist") or []) if str(item).strip()]
+    previous_compiled = previous.get("compiledToolAllowlist")
+    if not isinstance(previous_compiled, list):
+        previous_compiled = [str(item) for item in (previous.get("toolAllowlist") or [])] if previous else None
+    if previous_compiled is not None:
+        manual_tools = [tool for tool in old_allow if tool not in set(str(x) for x in previous_compiled)]
+    else:
+        # Taking over a hand-built agent: keep every tool the pack does not own.
+        manual_tools = [tool for tool in old_allow if tool not in set(fields["toolAllowlist"])]
+    fields["toolAllowlist"] = _dedupe(fields["toolAllowlist"] + manual_tools)
+    preserved["manualTools"] = manual_tools
+
+    compiled_pages = list(fields["pages"])
+    compiled_ids = {str(page.get("id") or "") for page in compiled_pages}
+    managed_prev = {str(item) for item in (previous.get("uiComponents") or [])} if previous else set()
+    kept_pages = [
+        page for page in (existing.get("pages") or [])
+        if isinstance(page, dict) and str(page.get("id") or "") not in compiled_ids
+        and str(page.get("id") or "") not in managed_prev
+    ]
+    fields["pages"] = compiled_pages + kept_pages
+    preserved["pages"] = len(kept_pages)
+
+    fields["flows"] = list(existing.get("flows") or [])
+    fields["uiBindings"] = list(existing.get("uiBindings") or [])
+    preserved["flows"] = len(fields["flows"])
+    preserved["uiBindings"] = len(fields["uiBindings"])
+
+    existing_subs = [item for item in (existing.get("subAgents") or []) if isinstance(item, dict) and item.get("key")]
+    merged_subs: dict[str, dict[str, Any]] = {str(item.get("key")): dict(item) for item in existing_subs}
+    for item in fields["subAgents"]:
+        merged_subs[str(item.get("key"))] = dict(item)
+    fields["subAgents"] = list(merged_subs.values())
+    packed_sub_keys = {str(i.get("key")) for i in (agent_cfg.get("subAgents") or [])}
+    preserved["subAgents"] = len([key for key in merged_subs if key not in packed_sub_keys])
+
+    # Operator-owned entry keys win; pack-provided presentation/routing keys
+    # seed values the agent does not have yet, so an apply also enables the
+    # default capability entries + intent routing for pack-built agents.
+    entry = {**compiled_entry, **(dict(existing.get("entry") or {}) if isinstance(existing.get("entry"), dict) else {})}
+    entry["businessPack"] = new_meta
+    fields["entry"] = entry
+    return {"fields": fields, "preserved": preserved}
+
+
+async def _apply_compiled(compiled: dict[str, Any], current_user: dict, *, publish: bool, confirm_overwrite: bool = False) -> dict[str, Any]:
+    agent_cfg = compiled["agent"]
+    existing = _existing_agent(await business_agents.list_agents(current_user), agent_cfg["key"])
+    conflict = _conflict_info(existing, compiled) if existing else None
+    if conflict and not confirm_overwrite:
+        raise HTTPException(status_code=409, detail=conflict)
+    merged = _merge_with_existing(compiled, existing)
+    fields = dict(merged["fields"])
     if existing:
+        entry = fields.pop("entry")
         saved = await business_agents.update_agent(
-            existing["id"], business_agents.BusinessAgentPatch(**fields), current_user,
+            existing["id"], business_agents.BusinessAgentPatch(**fields, entry=entry), current_user,
         )
         created = False
     else:
-        saved = await business_agents.create_agent(
-            business_agents.BusinessAgentPayload(**agent_cfg), current_user,
-        )
+        payload = {**agent_cfg, **fields}
+        saved = await business_agents.create_agent(business_agents.BusinessAgentPayload(**payload), current_user)
         created = True
     published_version = int(saved.get("publishedVersion") or 0)
     if publish:
@@ -104,6 +258,8 @@ async def _apply_compiled(compiled: dict[str, Any], current_user: dict, *, publi
         "packVersion": compiled["packVersion"],
         "fingerprint": compiled["fingerprint"],
         "warnings": compiled["warnings"],
+        "overwritten": bool(existing is not None and conflict),
+        "preserved": merged["preserved"],
         "agent": saved,
     }
 
@@ -159,6 +315,10 @@ async def update_base_agent(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if saved is None:
         raise HTTPException(status_code=404, detail="base agent not found")
+    usage = _base_agent_usage(agent_id, list_packs(), await business_agents.list_agents(current_user))
+    saved["affectedPacks"] = usage["packs"]
+    saved["affectedAgentKeys"] = usage["agents"]
+    saved["needsRecompile"] = bool(usage["packs"] or usage["agents"])
     return saved
 
 
@@ -201,6 +361,16 @@ async def delete_base_agent(
     db = get_db()
     main_id = _main_id(current_user)
     usage = _base_agent_usage(agent_id, list_packs(), await business_agents.list_agents(current_user))
+    if usage["packs"] or usage["agents"]:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "base_agent_in_use",
+                "message": "该基础 Agent 仍被业务包或业务 Agent 引用，不能删除。请先修改或删除引用它的业务包 / 业务 Agent。",
+                "packs": usage["packs"],
+                "agents": usage["agents"],
+            },
+        )
     removed = await base_agent_registry.delete_record(db, main_id, agent_id)
     if removed is None:
         raise HTTPException(status_code=404, detail="base agent not found")
@@ -219,6 +389,9 @@ async def business_pack_catalog(
         "baseAgents": await base_agent_registry.list_records(get_db(), _main_id(current_user)),
         "packs": packs,
         "standardBlocks": list(STANDARD_BLOCKS),
+        # Unified capability catalog: standard blocks + A2UI (rendered/unsupported)
+        # + renderer protocols, shared by admin pickers and prompt authoring.
+        "uiCapabilities": ui_capabilities(),
     }
 
 
@@ -257,7 +430,7 @@ async def compile_business_pack(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     if pack is None:
         raise HTTPException(status_code=404, detail="business pack not found")
-    return _compiled(pack, await _registry(current_user))
+    return await _compiled(pack, current_user)
 
 
 @router.post("/compile")
@@ -265,7 +438,7 @@ async def compile_business_pack_draft(
     payload: CompileRequest,
     current_user: dict = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
-    return _compiled(payload.pack, await _registry(current_user))
+    return await _compiled(payload.pack, current_user)
 
 
 @router.post("/diff")
@@ -274,10 +447,13 @@ async def diff_business_pack_draft(
     current_user: dict = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     """Compare a compiled manifest with the current Agent draft, preserving bindings."""
-    compiled = _compiled(payload.pack, await _registry(current_user))
+    compiled = await _compiled(payload.pack, current_user)
     agent_cfg = compiled["agent"]
     existing = _existing_agent(await business_agents.list_agents(current_user), agent_cfg["key"])
     changes: list[dict[str, Any]] = []
+    conflict = _conflict_info(existing, compiled) if existing else None
+    merged = _merge_with_existing(compiled, existing)
+    target = merged["fields"]
     before_meta = ((existing.get("entry") or {}).get("businessPack")) if existing and isinstance(existing.get("entry"), dict) else None
     if existing is None:
         for field in DIFF_AGENT_FIELDS:
@@ -286,10 +462,10 @@ async def diff_business_pack_draft(
     else:
         for field in DIFF_AGENT_FIELDS:
             before = existing.get(field)
-            after = agent_cfg.get(field)
+            after = target.get(field)
             if before != after:
                 changes.append({"field": field, "before": before, "after": after})
-        after_meta = agent_cfg["entry"].get("businessPack")
+        after_meta = target["entry"].get("businessPack")
         if before_meta != after_meta:
             changes.append({"field": "entry.businessPack", "before": before_meta, "after": after_meta})
     return {
@@ -307,6 +483,17 @@ async def diff_business_pack_draft(
         "fingerprint": compiled["fingerprint"],
         "draftFingerprint": str(before_meta.get("fingerprint") or "") if isinstance(before_meta, dict) else "",
         "warnings": compiled["warnings"],
+        "willOverwriteActive": bool(conflict),
+        "conflict": conflict,
+        "packManaged": str((before_meta or {}).get("packId") or "") == str(compiled["packId"]) if isinstance(before_meta, dict) else False,
+        "preserved": merged["preserved"],
+        "targetPreview": {
+            "toolAllowlist": target.get("toolAllowlist") or [],
+            "pages": [str(page.get("id") or "") for page in (target.get("pages") or []) if isinstance(page, dict)],
+            "subAgents": [str(item.get("key") or "") for item in (target.get("subAgents") or []) if isinstance(item, dict)],
+            "flows": len(target.get("flows") or []),
+            "uiBindings": len(target.get("uiBindings") or []),
+        },
     }
 
 
@@ -316,14 +503,15 @@ async def apply_business_pack_draft(
     current_user: dict = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     """Compile and apply an operator-edited manifest. Draft by default; publish explicitly."""
-    compiled = _compiled(payload.pack, await _registry(current_user))
-    return await _apply_compiled(compiled, current_user, publish=payload.publish)
+    compiled = await _compiled(payload.pack, current_user)
+    return await _apply_compiled(compiled, current_user, publish=payload.publish, confirm_overwrite=payload.confirmOverwrite)
 
 
 @router.post("/packs/{pack_id}/apply")
 async def apply_business_pack(
     pack_id: str,
     publish: bool = Query(default=False, description="Publish after creating/updating the draft."),
+    confirmOverwrite: bool = Query(default=False, description="Confirm overwriting an active or non-pack-managed Agent."),
     current_user: dict = Depends(get_current_admin_user),
 ) -> dict[str, Any]:
     """Create or update one business agent from a compiled pack.
@@ -338,8 +526,41 @@ async def apply_business_pack(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     if pack is None:
         raise HTTPException(status_code=404, detail="business pack not found")
-    compiled = _compiled(pack, await _registry(current_user))
-    return await _apply_compiled(compiled, current_user, publish=publish)
+    compiled = await _compiled(pack, current_user)
+    return await _apply_compiled(compiled, current_user, publish=publish, confirm_overwrite=confirmOverwrite)
+
+
+@router.post("/packs/{pack_id}/clone")
+async def clone_business_pack(
+    pack_id: str,
+    payload: PackCloneRequest,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Clone a built-in pack manifest under a new identity (not persisted).
+
+    The returned manifest can be edited in the workbench and applied through
+    POST /apply-draft, mirroring the "clone a template, then edit manifest"
+    flow of marketplace agent packs. Nothing is written until the operator
+    explicitly applies it.
+    """
+    try:
+        pack = get_pack(pack_id)
+    except PackDefinitionError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if pack is None:
+        raise HTTPException(status_code=404, detail="business pack not found")
+    clone = pack.model_copy(update={
+        "id": payload.id,
+        "name": payload.name,
+        "agentKey": payload.agentKey,
+        "agentName": payload.agentName,
+        "version": payload.version,
+    })
+    try:
+        _ = BusinessPackSpec.model_validate(clone.model_dump())
+    except Exception as exc:  # noqa: BLE001 - pydantic validation error
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"sourceId": pack_id, "pack": clone.model_dump()}
 
 
 @router.get("/runtime/{agent_key}")

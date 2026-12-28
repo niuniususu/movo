@@ -101,8 +101,14 @@ async def resolve_active_pack(context: Any) -> tuple[str, dict[str, Any] | None,
     """
     agent_key = ""
     turn = context.turn_context if isinstance(getattr(context, "turn_context", None), dict) else {}
+    explicit_turn = ("agent_key" in turn) or ("agentKey" in turn)
     agent_key = str(turn.get("agent_key") or turn.get("agentKey") or "").strip()
-    if not agent_key:
+    if not explicit_turn:
+        # Older turn records did not carry the active agent. They still fall
+        # back to the conversation's last bound agent for compatibility. A
+        # current turn always carries ``agent_key`` (possibly empty for the
+        # generic assistant), so a generic turn inside a previously
+        # agent-bound conversation is NOT treated as that agent's pack turn.
         try:
             binding = await conversation_agent(str(context.tenant_id or ""), str(context.conversation_id or ""))
         except Exception as exc:  # noqa: BLE001 - non-pack agents must keep working without the pack store
@@ -232,7 +238,6 @@ def _stage_view(stage: dict[str, Any]) -> dict[str, Any]:
         "id": str(stage.get("id") or ""),
         "title": str(stage.get("title") or ""),
         "role": str(stage.get("role") or ""),
-        "baseAgent": str(stage.get("baseAgent") or ""),
         "tools": [str(item) for item in stage.get("tools") or []],
         "uiBlocks": [str(item) for item in stage.get("uiBlocks") or []],
         "gate": stage.get("gate") if isinstance(stage.get("gate"), dict) else None,
@@ -250,10 +255,6 @@ def _snapshot(meta: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
     return {
         "success": True,
         "ok": True,
-        "packId": str(meta.get("packId") or ""),
-        "packVersion": str(meta.get("packVersion") or ""),
-        "mode": str(meta.get("mode") or "composed"),
-        "fingerprint": str(meta.get("fingerprint") or ""),
         "stageIndex": index,
         "totalStages": len(stages),
         "currentStage": current,
@@ -275,7 +276,7 @@ def _stage_blocked(code: str, message: str, stage: dict[str, Any], tool_name: st
         "currentStage": {"id": str(stage.get("id") or ""), "title": str(stage.get("title") or "")},
         "allowedTools": allowed_tools,
         "allowedUiBlocks": allowed_blocks,
-        "next": "这是业务包的运行时阶段闸门：请严格按当前阶段继续。未收到匹配的 [块提交] 前不要调用下一阶段工具；用户要继续上一个结果时留在当前阶段，用户要开始全新任务时先调用 business_pack_restart。",
+        "next": "当前流程有阶段闸门：请严格按当前阶段继续。未收到匹配的 [块提交] 前不要调用下一阶段工具；用户要继续上一个结果时留在当前阶段，用户要开始全新任务时先调用 business_pack_restart。",
     }
 
 
@@ -381,7 +382,107 @@ async def restart_run(context: Any) -> dict[str, Any]:
         return _runtime_failure(RUNTIME_ERROR, f"业务包新一轮运行启动失败（{type(exc).__name__}）。")
 
 
+async def rewind_for_resubmitted_block(block: dict[str, Any], *, now: datetime | None = None) -> bool:
+    """Rewind the owning agent's pack run when an edited block invalidates work.
+
+    Editing an already-submitted config-drawer / itinerary-plan replaces its
+    response. For downstream stages this usually means "do the next step again"
+    (a poster is regenerated, a roadbook is regenerated from the edited plan).
+    Some flows, however, use a non-gating config block early on (the roadbook
+    config drawer) and the next step is to *plan again* from the new values.
+    In that case the run must go back to the earliest stage that can render the
+    edited block; otherwise the guard would block the required planning tool
+    because the run had already advanced to the generation stage.
+    """
+    tenant_id = str(block.get("main_id") or "")
+    conversation_id = str(block.get("conversationId") or block.get("session_id") or "")
+    if not tenant_id or not conversation_id:
+        return False
+    agent_key = str(block.get("agent_key") or "").strip()
+    if not agent_key:
+        try:
+            binding = await conversation_agent(tenant_id, conversation_id)
+        except Exception:  # noqa: BLE001 - rewind is best effort
+            return False
+        agent_key = str((binding or {}).get("agent_key") or "").strip()
+    if not agent_key:
+        return False
+    agent = await load_published_agent(tenant_id, agent_key)
+    if not isinstance(agent, dict):
+        return False
+    entry = agent.get("entry") if isinstance(agent.get("entry"), dict) else {}
+    meta = entry.get("businessPack") if isinstance(entry, dict) else None
+    if not isinstance(meta, dict) or meta.get("schemaVersion") != PACK_SCHEMA_VERSION:
+        return False
+    stages = [stage for stage in (meta.get("stages") or []) if isinstance(stage, dict)]
+    if not stages:
+        return False
+    block_type = str(block.get("type") or "")
+    if not block_type:
+        return False
+    response = block.get("response") if isinstance(block.get("response"), dict) else {}
+    action = str(response.get("actionKey") or "")
+
+    coll = get_db()[RUNS_COLLECTION]
+    run_id = f"{tenant_id}:{conversation_id}:{agent_key}"
+    run = await coll.find_one({"_id": run_id})
+    if not isinstance(run, dict):
+        return False
+    if run.get("main_id") != tenant_id or str(run.get("fingerprint") or "") != str(meta.get("fingerprint") or ""):
+        return False
+    try:
+        index = max(0, min(int(run.get("currentStageIndex") or 0), len(stages) - 1))
+    except (TypeError, ValueError):
+        index = 0
+    gate_index: int | None = None
+    for position, stage in enumerate(stages):
+        gate = stage.get("gate") if isinstance(stage.get("gate"), dict) else None
+        if gate and str(gate.get("blockType") or "") == block_type:
+            gate_index = position
+            break
+    target: int | None = None
+    if gate_index is not None:
+        gate = stages[gate_index].get("gate") or {}
+        allowed = [str(item) for item in gate.get("actionKeys") or []]
+        passes_gate = not allowed or action in allowed
+        # Confirming/submitting again keeps the flow at its current stage so
+        # the next step runs again with the edited values. A non-passing
+        # action (for example "revise") goes back to the stage that owns it.
+        if not passes_gate and index > gate_index:
+            target = gate_index
+    else:
+        owner = next(
+            (
+                position
+                for position, stage in enumerate(stages)
+                if block_type in [str(item) for item in stage.get("uiBlocks") or []]
+            ),
+            None,
+        )
+        if owner is not None and index > owner:
+            target = owner
+    if target is None or target >= index:
+        return False
+    moment = now or _utc_now()
+    completed = [item for item in (run.get("completedStages") or []) if isinstance(item, dict)][:target]
+    await coll.update_one(
+        {"_id": run_id},
+        {"$set": {
+            "currentStageIndex": target,
+            "completedStages": completed,
+            "stageStartedAt": _iso(moment),
+            "updatedAt": _iso(moment),
+        }},
+    )
+    logger.info(
+        "business pack run rewound after resubmitted block run=%s block=%s type=%s from=%s to=%s",
+        run_id, str(block.get("id") or block.get("_id") or ""), block_type, index, target,
+    )
+    return True
+
+
 __all__ = [
     "RUNS_COLLECTION", "RUNTIME_TOOL_NAMES", "PackRuntimeError",
     "resolve_active_pack", "enforce_capability", "status_snapshot", "restart_run",
+    "rewind_for_resubmitted_block",
 ]

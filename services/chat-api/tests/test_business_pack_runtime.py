@@ -149,7 +149,9 @@ async def test_pack_stage_allows_only_current_tools_and_advances_after_gate(monk
     assert back["code"] == guard.STAGE_BLOCKED and back["currentStage"]["id"] == "generate-image"
 
     status = await guard.status_snapshot(_context("business_pack_status"))
-    assert status["success"] is True and status["stageIndex"] == 1 and status["mode"] == "composed"
+    assert status["success"] is True and status["stageIndex"] == 1
+    # Runtime status is model-facing: authoring concepts stay out of it.
+    assert "mode" not in status and "packId" not in status and "baseAgent" not in status["currentStage"]
     assert status["completedStages"][0]["blockId"] == "drawer-1"
 
     state["blocks"] = []  # previous confirmation belongs to the old run
@@ -215,7 +217,7 @@ async def test_fully_custom_pack_runtime_enforces_its_own_roles_tools_and_gate(m
     run = next(iter(db.runs.docs.values()))
     assert run["currentStageIndex"] == 1 and run["completedStages"][0]["stageId"] == "legal-review"
     status = await guard.status_snapshot(_context("business_pack_status"))
-    assert status["mode"] == "custom" and status["currentStage"]["role"] == "交付专员"
+    assert "mode" not in status and status["currentStage"]["role"] == "交付专员"
 
 
 @pytest.mark.anyio
@@ -241,4 +243,3 @@ async def test_initial_binding_lookup_failure_is_backward_compatible_noop(monkey
     state["binding_fails"] = True
     assert await guard.enforce_capability("image_design.prepare@v1", {}, _context("image_design_prepare")) is None
     assert db.runs.docs == {}
-

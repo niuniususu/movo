@@ -235,11 +235,17 @@
                 <!-- 提示词与模型 -->
                 <div v-else-if="activeSection === 'prompt'" class="config-section" data-section-body="prompt">
                   <div class="field-block">
+                    <n-alert v-if="packMeta" type="info" :bordered="false" class="pack-prompt-alert">
+                      <strong>提示词由业务包生成，是唯一生效版本。</strong>
+                      当前 Agent 由业务包「{{ packMeta.packId }}」v{{ packMeta.packVersion }}（{{ packMeta.mode === 'custom' ? '自定义流程' : '基础 Agent 组合' }}）管理：这里的提示词就是运行时的最终系统提示词，没有另一份「未编译」提示词。要改提示词，请到业务包工作台修改阶段指令 / 业务约束后重新「应用并发布」。
+                      <a class="pack-prompt-link" href="#" @click.prevent="goPackWorkbench">去业务包工作台 →</a>
+                    </n-alert>
                     <n-form-item :label="t('businessAgents.form.instructions')">
                       <n-input
                         v-model:value="form.instructions"
                         class="config-instructions-input"
                         type="textarea"
+                        :readonly="!!packMeta"
                         :autosize="{ minRows: 12, maxRows: 26 }"
                         maxlength="20000"
                         show-count
@@ -1117,6 +1123,11 @@ const versionsVisible = ref(false);
 const pending = ref<ConfirmState | null>(null);
 const activeSection = ref<SectionKey>('basic');
 const agent = ref<BusinessAgent | null>(null);
+const packMeta = computed<any>(() => {
+  const entry = (agent.value as any)?.entry;
+  const meta = entry && typeof entry === 'object' ? entry.businessPack : null;
+  return meta && typeof meta === 'object' && meta.packId ? meta : null;
+});
 const agents = ref<BusinessAgent[]>([]);
 const baseSnapshot = ref('');
 
@@ -1280,6 +1291,10 @@ function fillForm(detail: BusinessAgent): void {
   aiFlow.result = null;
   aiFlow.confirmApply = false;
   formError.value = '';
+}
+
+function goPackWorkbench(): void {
+  void router.push({ name: 'BusinessPacks' });
 }
 
 function applyAgent(detail: BusinessAgent): void {
@@ -3089,6 +3104,8 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.75;
 }
+.pack-prompt-alert { margin-bottom: 10px; border-radius: 10px; font-size: 12px; line-height: 1.7; }
+.pack-prompt-link { margin-left: 6px; color: #3157d5; font-weight: 600; }
 .mono-input :deep(textarea) {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;

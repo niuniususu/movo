@@ -189,6 +189,12 @@ class DshChatService:
             "knowledge_base_ids": list(dict.fromkeys(str(item) for item in list(knowledge_base_ids or []) if str(item))),
             "images": self._safe_attachments(images),
             "documents": self._safe_attachments(documents),
+            # The business sub-agent selected for THIS turn ("" for the generic
+            # assistant). Kept in the server-side turn context only — it is
+            # never sent to the kernel/model — but every capability call of this
+            # turn can read it, so blocks/state belong to the agent that
+            # actually produced them even when the conversation switches agents.
+            "agent_key": str(agent_key or ""),
             # Server-only original request used to exclude the active user row
             # when a capability semantically selects prior-turn evidence. The
             # DSH Host allowlist deliberately filters this field.

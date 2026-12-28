@@ -28,6 +28,7 @@ import { useChatFilePreview } from './chat/useChatFilePreview'
 import { useAgentPresentation } from './chat/useAgentPresentation'
 import { useAuthoritativeMessages } from './chat/useAuthoritativeMessages'
 import PromptGuidePanel from './chat/PromptGuidePanel.vue'
+import CapabilityLauncher from './chat/CapabilityLauncher.vue'
 import { usePromptGuide } from './chat/usePromptGuide'
 import PresentationEditor from './PresentationEditor.vue'
 import EvidenceDrawer from './execution/EvidenceDrawer.vue'
@@ -143,9 +144,11 @@ const emit = defineEmits<{
   (e: 'open-tools'): void
   (e: 'open-knowledge'): void
   (e: 'send', payload: { text: string; images: File[]; documents: PendingDocument[]; knowledgeQaEnabled: boolean; knowledgeReferences?: KnowledgeReference[]; selectedSkillId?: string; modelId?: string; onReasoningSession?: (id: string) => void; reasoningLevel?: string; onRejected?: () => void }): void
+  (e: 'use-capability', payload: { agentKey: string; prompt: string }): void
   (e: 'stop'): void
   (e: 'refresh-session'): void
   (e: 'select-session', id: string): void
+  (e: 'new-chat'): void
   (e: 'approval-decided'): void
   (e: 'choose-code-workspace'): void
   (e: 'start-local-code-task'): void
@@ -436,6 +439,7 @@ useChatWindowLifecycle({
       @image-preview="(src, alt) => openImagePreview(src, alt)"
       @select-session="id => emit('select-session', id)"
       @jump-turn="index => scrollToTurn(index)"
+      @new-chat="emit('new-chat')"
     />
     <!-- T-0096: editable HTML artifact drawer (路书). Opened from in-conversation
          cards or the 产出物 drawer; comment batches are sent through the same
@@ -445,6 +449,7 @@ useChatWindowLifecycle({
       :messages="displayMessages"
       :session-id="props.sessionId"
       :auth-token="props.authToken"
+      :active="props.active"
       @send-continuation="text => emit('send', { text, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
     />
     <!-- T8: transient concurrent-send notice, in-flow at the top of the
@@ -511,7 +516,7 @@ useChatWindowLifecycle({
           <div 
             class="relative max-w-[85%] rounded-2xl bg-transparent transition-all duration-200"
             :class="msg.role === 'assistant'
-              ? 'py-4 text-gray-900'
+              ? 'w-full py-4 text-gray-900'
               : isOwnMessage(msg) ? 'p-4 text-slate-800' : 'text-slate-800'"
           >
             <AssistantMessageBody
@@ -540,7 +545,7 @@ useChatWindowLifecycle({
               @open-evidence="openLatestEvidenceDrawer(msg)"
               @open-citation="openCitation(msg, $event)"
               @a2ui-action="prompt => emit('send', { text: prompt, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
-              @artifact-doc-open="artifactId => requestOpenArtifact(artifactId)"
+              @artifact-doc-open="artifactId => requestOpenArtifact(artifactId, props.sessionId)"
               @interaction-continuation="text => emit('send', { text, images: [], documents: [], knowledgeQaEnabled: false, modelId: selectedModelId || undefined })"
             />
             <UserMessageContent
@@ -652,6 +657,13 @@ useChatWindowLifecycle({
         @document-preview="item => { if (desktopActiveTab?.kind === 'side') emit('close-code-panel'); filePreview.showPending(item) }"
         @knowledge-source="setKnowledgeSourceSummary"
       >
+        <template #capabilities>
+          <CapabilityLauncher
+            v-if="isNewSessionView && !props.agentKey"
+            :disabled="isLoading || Boolean(props.foreignRun) || Boolean(props.foreignRunFinished)"
+            @use="payload => emit('use-capability', { agentKey: payload.agentKey, prompt: payload.prompt })"
+          />
+        </template>
         <template #model-actions>
           <CodePermissionPicker v-if="(capabilities.codeExecution && (props.codeWorkspace || props.codeSession)) || (useNativeBrowserWorkspace && (allowBrowser || allowCode))"
             :model-value="props.codePermissionMode || 'ask'" :disabled="isLoading || props.codeWorkspaceBusy"

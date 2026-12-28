@@ -8,16 +8,32 @@ from __future__ import annotations
 
 from .models import BaseAgentSpec
 
+# Every base agent may use the common standards baseline; role-specific blocks
+# are added on top. The union of all base agents covers all 50 standard blocks.
+_BASELINE_BLOCKS: tuple[str, ...] = (
+    "markdown", "file", "timeline", "tabs", "collapse", "subtasks", "stages",
+    "running", "error", "quota", "tool-trace", "resume", "empty", "suggestions",
+    "result-receipt", "ai-label", "task",
+)
+
+
+def _blocks(*extra: str) -> list[str]:
+    return [*_BASELINE_BLOCKS, *extra]
+
+
 _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="intake",
         name="需求官",
-        version="1.0.0",
+        version="1.1.0",
         description="把文本、文档、图片等多入口输入归并为可确认的结构化需求。",
         responsibility="提取并整理需求、标出缺项与来源，用标准确认抽屉让用户核对。",
         tools=["ui_block", "intake_extract_brief"],
         capabilities=["ui.block@v1", "intake.extract_brief@v1"],
-        uiBlocks=["task", "config-drawer", "clarify", "confirm"],
+        uiBlocks=_blocks(
+            "config-drawer", "clarify", "confirm", "form", "slots", "auth",
+            "feedback", "wizard", "choice",
+        ),
         inputContract={
             "type": "object",
             "properties": {
@@ -52,12 +68,15 @@ _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="visual",
         name="视觉官",
-        version="1.0.0",
+        version="1.1.0",
         description="把已整理的需求转成视觉方向、模板与真实生成的图片交付物。",
         responsibility="选择分类/风格/模板，确认文案与规格，调用统一生图模块并登记资产。",
         tools=["ui_block", "image_design_prepare", "image_design_generate"],
         capabilities=["ui.block@v1", "image_design.prepare@v1", "image_design.generate@v1"],
-        uiBlocks=["task", "config-drawer", "image"],
+        uiBlocks=_blocks(
+            "config-drawer", "image", "choice", "live-preview", "partial-failure",
+            "feedback", "link-card", "action-entry", "action-panel",
+        ),
         inputContract={
             "type": "object",
             "properties": {
@@ -89,12 +108,16 @@ _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="planner",
         name="规划官",
-        version="1.0.0",
+        version="1.1.0",
         description="按业务 schema 生成结构化计划、大纲或行程，并交给用户确认或修改。",
         responsibility="把需求转成可核对的结构化计划，暴露假设和未决问题，等待确认闸门。",
         tools=["ui_block"],
         capabilities=["ui.block@v1"],
-        uiBlocks=["task", "config-drawer", "itinerary-plan", "outline-plan", "confirm", "risk-list", "checklist"],
+        uiBlocks=_blocks(
+            "config-drawer", "itinerary-plan", "outline-plan", "confirm",
+            "risk-list", "checklist", "choice", "compare-table", "table",
+            "link-card", "wizard",
+        ),
         inputContract={
             "type": "object",
             "properties": {
@@ -124,12 +147,16 @@ _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="research",
         name="研究官",
-        version="1.0.0",
+        version="1.1.0",
         description="围绕问题检索网页、知识库和上传资料，形成可引用的证据包与不确定性说明。",
         responsibility="先取证再回答，记录来源、时间和范围，区分事实、推断与空白。",
         tools=["ui_block", "external_search", "web_collect", "progressive_research", "knowledge_search", "knowledge_read_document"],
         capabilities=["ui.block@v1", "research.search_web@v1", "research.collect_url@v1", "research.progressive@v1", "knowledge.search@v1", "knowledge.read_document@v1"],
-        uiBlocks=["task", "table", "citations", "link-card", "checklist", "risk-list"],
+        uiBlocks=_blocks(
+            "table", "citations", "link-card", "checklist", "risk-list",
+            "compare-table", "chart", "metrics", "partial-failure", "feedback",
+            "code",
+        ),
         inputContract={
             "type": "object",
             "properties": {
@@ -159,12 +186,17 @@ _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="document",
         name="文档官",
-        version="1.0.0",
+        version="1.1.0",
         description="把已确认的计划、证据与素材组装成可编辑交付物，并管理版本、导出与回执。",
         responsibility="调用文档/表格/演示生成与导出能力，保持结构化产物、版本和可编辑入口。",
         tools=["ui_block", "artifact_export", "presentation_create", "table_generate", "document_transform", "document_fill_form"],
         capabilities=["ui.block@v1", "artifact.export@v1", "presentation.create@v1", "artifact.table_generate@v1", "document.transform@v1", "document.fill_form@v1"],
-        uiBlocks=["task", "table", "checklist", "artifact", "artifact-editor", "deliverables", "revision-request", "receipt", "export-menu"],
+        uiBlocks=_blocks(
+            "table", "checklist", "artifact", "artifact-editor", "deliverables",
+            "revision-request", "receipt", "export-menu", "versions",
+            "choice", "action-entry", "action-panel",
+            "link-card",
+        ),
         inputContract={
             "type": "object",
             "properties": {
@@ -197,12 +229,15 @@ _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="reviewer",
         name="质检官",
-        version="1.0.0",
+        version="1.1.0",
         description="按验收标准逐项检查需求、计划、文档或生成结果，给出通过/退回结论与问题清单。",
         responsibility="独立核对完整性、事实依据、格式与一致性，输出阻塞项和可执行修复建议。",
         tools=["ui_block", "document_review_source", "review_check"],
         capabilities=["ui.block@v1", "document.review_source@v1", "review.check@v1"],
-        uiBlocks=["task", "checklist", "risk-list", "table", "compare-table", "receipt"],
+        uiBlocks=_blocks(
+            "checklist", "risk-list", "table", "compare-table", "receipt",
+            "comments", "versions", "feedback", "choice", "confirm",
+        ),
         inputContract={
             "type": "object",
             "properties": {
@@ -235,12 +270,16 @@ _BASE_AGENTS: tuple[BaseAgentSpec, ...] = (
     BaseAgentSpec(
         id="trade",
         name="交易官",
-        version="1.0.0",
+        version="1.1.0",
         description="把已确认需求映射为供应商查询、报价 Offer、比较和待预定清单。",
         responsibility="通过插件、MCP 或供应商工具获取报价后，用通用比较器比较带来源和时效的 Offer，区分查询与下单确认。",
         tools=["ui_block", "trade_compare_offers"],
         capabilities=["ui.block@v1", "trade.compare_offers@v1"],
-        uiBlocks=["task", "table", "checklist", "confirm", "choice", "risk-list"],
+        uiBlocks=_blocks(
+            "table", "checklist", "confirm", "choice", "risk-list",
+            "compare-table", "metrics", "receipt", "action-entry",
+            "action-panel", "live-preview", "link-card",
+        ),
         inputContract={
             "type": "object",
             "properties": {

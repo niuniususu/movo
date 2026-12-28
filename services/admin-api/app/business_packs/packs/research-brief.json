@@ -122,5 +122,32 @@
   },
   "examples": [
     "帮我调研 2027 年春季露营装备的社交媒体趋势，重点看轻量椅子，最后出一份带来源的简报。"
-  ]
+  ],
+  "presentation": {
+    "displayName": "调研简报官",
+    "profession": "主题调研与来源标注",
+    "displayDescription": "先确认调研范围，检索并标注来源，再生成可编辑调研简报。",
+    "avatar": "🔎",
+    "examplePrompts": [
+      "帮我调研 2027 年春季露营装备的社交媒体趋势，重点看轻量椅子，最后出一份带来源的简报。"
+    ]
+  },
+  "uiKit": {
+    "name": "research-brief-kit",
+    "theme": "default",
+    "blocks": [
+      "config-drawer",
+      "task",
+      "table",
+      "citations",
+      "confirm",
+      "live-preview",
+      "artifact",
+      "receipt"
+    ],
+    "copy": {
+      "flowTitle": "调研简报",
+      "taskCardTitle": "调研进度"
+    }
+  }
 }

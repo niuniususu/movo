@@ -274,6 +274,7 @@ async def run_design_generation(
         return {
             "success": False, "ok": False, "code": "image_generation_failed",
             "blockId": image_block_id, "message": message,
+            "__movo_ui": {"v": 2, "type": "block", "blockId": image_block_id},
             "next": "生图失败已在卡片上提示并可重试；用一两句话如实告知用户失败原因，不要编造图片。",
         }
     model_name = str(images[0].get("model") or "").strip()[:80]
@@ -320,9 +321,11 @@ async def run_design_generation(
         return {
             "success": False, "ok": False, "code": "block_write_failed", "blockId": image_block_id,
             "imageUrl": primary["src"], "message": f"{noun}已生成但结果卡片更新失败：{werr}"[:500],
+            "__movo_ui": {"v": 2, "type": "block", "blockId": image_block_id},
         }
     return {
         "success": True, "ok": True, "blockId": image_block_id, "imageUrl": primary["src"],
+        "__movo_ui": {"v": 2, "type": "block", "blockId": image_block_id},
         "images": [item["src"] for item in images], "generatedCount": len(images), "failedCount": len(failures),
         "objectPath": primary.get("objectPath", ""), "categoryId": str(category.get("id") or ""),
         "categoryName": str(category.get("name") or ""), "templateId": template["id"],

@@ -2,12 +2,15 @@
   "schemaVersion": 1,
   "id": "travel-roadbook",
   "name": "旅行路书",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "把用户需求或上传的行程文档整理成结构化行程，确认后生成可编辑路书，并可继续生成行前采购清单。",
   "mode": "composed",
   "agentKey": "travel-roadbook",
   "agentName": "路书规划师",
   "agentDescription": "把出行想法或上传的行程文档变成可确认的逐日行程，确认后生成可编辑 HTML 路书。",
+  "subAgents": [
+    "web-scout"
+  ],
   "stages": [
     {
       "id": "plan-itinerary",
@@ -31,7 +34,7 @@
         ],
         "description": "用户确认行程规划的 confirm 动作后才进入路书生成；提交 revise 表示还要修改，不是确认"
       },
-      "instructions": "用户上传行程文档、截图或表格时，调用 roadbook_extract_plan，传 uploadKey 或 sourceArtifactId；工具会把平台解析结果转成待确认的 itinerary-plan。若工具返回 parse_pending / parse_failed / parse_unsupported 或 chat_model_unavailable，按返回如实告知并等待重试或让用户补充，不要凭空编造行程。用户只口述需求时，用 ui_block 渲染标准 config-drawer（模板 rb-journal / rb-route / rb-film 与目的地、出发日期、天数、人数、预算档、节奏、交通、兴趣、补充说明），提交后基于已确认字段制作结构化 itinerary-plan 并用 ui_block 展示，不能编造文档未提供的事实。无论哪个入口，都必须等用户在 itinerary-plan 上提交 confirm；提交 revise 时按意见修改并重新展示，不能把它当确认。",
+      "instructions": "用户上传行程文档、截图或表格时，调用 roadbook_extract_plan，传 uploadKey 或 sourceArtifactId；工具会把平台解析结果转成待确认的 itinerary-plan。若工具返回 parse_pending / parse_failed / parse_unsupported 或 chat_model_unavailable，按返回如实告知并等待重试或让用户补充，不要凭空编造行程。用户只口述需求时，必须先用 ui_block 渲染标准 config-drawer，且 payload 必须使用下面的标准 steps 结构（不要自创 fields/schema/templateOptions 顶层结构，不要用 choice 替代配置抽屉）：{\"entryLabel\":\"路书配置\",\"followUpPrompt\":\"我已确认路书配置，请先给出行程规划供我确认，不要直接生成路书。\",\"steps\":[{\"id\":\"template\",\"kind\":\"template-gallery\",\"title\":\"选择模板\",\"items\":[{\"id\":\"rb-journal\",\"name\":\"手账拼贴\",\"description\":\"奶油黄手账风\",\"recommended\":true},{\"id\":\"rb-route\",\"name\":\"路线图攻略\"},{\"id\":\"rb-film\",\"name\":\"胶片杂志\"}]},{\"id\":\"config\",\"kind\":\"form\",\"title\":\"确认行程需求\",\"submitLabel\":\"确认并生成路书\",\"fields\":[{\"name\":\"destination\",\"label\":\"目的地\",\"type\":\"text\",\"required\":true,\"value\":\"...\"},{\"name\":\"startDate\",\"label\":\"出发日期\",\"type\":\"text\",\"required\":true,\"value\":\"2027-03-18\"},{\"name\":\"days\",\"label\":\"天数\",\"type\":\"number\",\"required\":true,\"value\":5},{\"name\":\"travelers\",\"label\":\"出行人数\",\"type\":\"text\",\"value\":\"2\"},{\"name\":\"budget\",\"label\":\"预算档\",\"type\":\"select\",\"value\":\"舒适\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"经济\",\"label\":\"经济\"},{\"value\":\"舒适\",\"label\":\"舒适\"},{\"value\":\"品质\",\"label\":\"品质\"}]},{\"name\":\"interests\",\"label\":\"兴趣偏好（逗号分隔）\",\"type\":\"text\",\"value\":\"自然风光,人文历史\"},{\"name\":\"pace\",\"label\":\"行程节奏\",\"type\":\"select\",\"value\":\"轻松\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"轻松\",\"label\":\"轻松\"},{\"value\":\"适中\",\"label\":\"适中\"},{\"value\":\"紧凑\",\"label\":\"紧凑\"}]},{\"name\":\"transport\",\"label\":\"交通方式\",\"type\":\"select\",\"value\":\"待定\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"高铁\",\"label\":\"高铁\"},{\"value\":\"飞机\",\"label\":\"飞机\"},{\"value\":\"自驾\",\"label\":\"自驾\"},{\"value\":\"包车\",\"label\":\"包车\"},{\"value\":\"公共交通\",\"label\":\"公共交通\"}]},{\"name\":\"notes\",\"label\":\"补充说明\",\"type\":\"textarea\",\"value\":\"...\"}]}]}。各字段 value 用已从用户原话填好的值。用户提交该 config-drawer 后，基于已确认字段制作结构化 itinerary-plan 并用 ui_block 展示，不能编造文档未提供的事实。无论哪个入口，都必须等用户在 itinerary-plan 上提交 confirm；提交 revise 时按意见修改并重新展示，不能把它当确认。",
       "inputs": [
         "request-text",
         "uploadKey or sourceArtifactId",
@@ -49,7 +52,8 @@
       "tools": [
         "ui_block",
         "roadbook_generate",
-        "roadbook_fulfillment"
+        "roadbook_fulfillment",
+        "roadbook_booking"
       ],
       "uiBlocks": [
         "task",
@@ -58,15 +62,19 @@
         "deliverables",
         "receipt",
         "checklist",
-        "table"
+        "table",
+        "choice",
+        "result-receipt"
       ],
-      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。用户提出行前采购/预算清单需求时，再调用 roadbook_fulfillment 生成费用与待预定清单并关联行程；用标准 table/checklist 或工具返回卡片展示，标注来源、币种、查询时间、有效期与是否 mock。不得真实下单或支付；需要时单独说明并交给人工确认。",
+      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，紧接着调用 roadbook_booking（op=options，带 planBlockId 和 roadbookAssetId），它会按已确认行程渲染一张标准 choice 预订选项卡（交通 / 门票 / 酒店，mock 报价）；用一两句话告诉用户路书已完成，并请用户在卡片上勾选想预订的项目后提交。用户提交该 choice 卡（[块提交]）后，调用 roadbook_booking（op=book，blockId 填该选项卡的 blockId）生成完成态 result-receipt 回执，并如实说明这是模拟预订、未扣款未出票。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。",
       "inputs": [
         "confirmed itinerary-plan planBlockId",
         "optional drawerBlockId"
       ],
       "outputs": [
         "editable HTML roadbook artifact",
+        "pending booking choice block (mock)",
+        "done mock booking receipt",
         "shopping-list deliverable when requested"
       ]
     }
@@ -92,18 +100,84 @@
     ],
     "outputs": [
       "editable-html-roadbook",
+      "mock-booking-choice",
+      "mock-booking-receipt",
       "shopping-list"
     ],
     "capabilities": [
       "roadbook.extract_plan@v1",
       "roadbook.generate@v1",
-      "roadbook.fulfillment@v1"
+      "roadbook.fulfillment@v1",
+      "roadbook.booking@v1"
     ],
     "suppliers": "mock|mcp"
+  },
+  "routing": {
+    "enabled": true,
+    "keywords": [
+      "路书",
+      "行程规划",
+      "行程单",
+      "行程安排",
+      "旅行计划",
+      "旅游计划",
+      "旅行攻略",
+      "旅游攻略",
+      "出行计划",
+      "出行方案",
+      "自驾游",
+      "自由行"
+    ],
+    "capabilities": [
+      {
+        "title": "云南 5 天 4 晚路书",
+        "description": "从杭州出发，预算舒适、节奏轻松；先确认行程规划，再生成可编辑路书。",
+        "prompt": "帮我规划一次云南旅行：从杭州出发，2027年3月18日出发，5天4晚，2人同行，预算舒适，节奏轻松。先让我确认行程规划，再生成一份可编辑的路书。"
+      },
+      {
+        "title": "上传行程单生成路书",
+        "description": "上传已有的行程单、截图或表格，整理成可编辑的 HTML 路书。",
+        "prompt": "这是我上传的云南行程单，请帮我整理成一份可编辑的路书，并给我行前准备清单。"
+      },
+      {
+        "title": "亲子自驾 4 天行程",
+        "description": "带孩子的短途自驾游：先给行程规划，确认后再生成路书。",
+        "prompt": "帮我规划一次周末亲子自驾游：从杭州出发，4天3晚，2大1小，节奏轻松，想去自然风光和亲子体验多的地方。先给出行程规划让我确认，再生成路书。"
+      }
+    ]
   },
   "examples": [
     "我想去云南玩 5 天，先帮我排一个行程规划。",
     "这是我们的云南行程单，帮我做一份可编辑路书。",
     "按已确认的行程生成本地路书，并整理酒店和门票的待预定清单。"
-  ]
+  ],
+  "presentation": {
+    "displayName": "旅行路书规划师",
+    "profession": "行程规划与路书制作",
+    "displayDescription": "把出行想法或上传的行程变成可确认的逐日行程，确认后生成可编辑路书。",
+    "avatar": "🧭",
+    "examplePrompts": [
+      "帮我规划一次云南旅行：从杭州出发，2027年3月18日出发，5天4晚，2人同行，预算舒适，节奏轻松。先让我确认行程规划，再生成一份可编辑的路书。",
+      "这是我上传的云南行程单，请帮我整理成一份可编辑的路书，并给我行前准备清单。",
+      "帮我规划一次周末亲子自驾游：从杭州出发，4天3晚，2大1小，节奏轻松，想去自然风光和亲子体验多的地方。先给出行程规划让我确认，再生成路书。"
+    ]
+  },
+  "uiKit": {
+    "name": "roadbook-kit",
+    "theme": "default",
+    "blocks": [
+      "task",
+      "config-drawer",
+      "itinerary-plan",
+      "artifact",
+      "deliverables",
+      "table",
+      "checklist"
+    ],
+    "copy": {
+      "flowTitle": "路书制作",
+      "taskCardTitle": "生成进度",
+      "receiptTitle": "路书已生成"
+    }
+  }
 }

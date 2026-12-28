@@ -17,10 +17,20 @@ STAGE_PATTERN = r"^[a-z][a-z0-9-]{1,31}$"
 VERSION_PATTERN = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$"
 TOOL_PATTERN = r"^[A-Za-z][A-Za-z0-9_]{0,127}$"
 BLOCK_PATTERN = r"^[a-z][a-z0-9-]{1,47}$"
+CAPABILITY_PATTERN = r"^component:[a-z][a-z0-9_-]{1,47}$"
+UI_TOKEN_PATTERN = r"^(?:[a-z][a-z0-9-]{1,47}|component:[a-z][a-z0-9_-]{1,47})$"
 MAX_INSTRUCTIONS = 20000
 
 ToolName = Annotated[str, Field(pattern=TOOL_PATTERN)]
 BlockName = Annotated[str, Field(pattern=BLOCK_PATTERN)]
+# A uiBlocks entry is either a standard block type or a renderer capability:
+# "a2ui" (an A2UI surface) / "component:<key>" (a bound UI-library component).
+UiBlockToken = Annotated[str, Field(pattern=UI_TOKEN_PATTERN)]
+
+
+def is_ui_capability_token(token: str) -> bool:
+    """True for non-block UI capabilities that may ride in stage uiBlocks."""
+    return token == "a2ui" or bool(re.fullmatch(CAPABILITY_PATTERN, token))
 
 # Shared standard block vocabulary. It mirrors services/chat-api/app/movo_ui/blocks.py.
 # Packs may only select from this list, which keeps every business Agent on the
@@ -47,7 +57,7 @@ class BaseAgentSpec(BaseModel):
     responsibility: str = Field(min_length=1, max_length=500)
     tools: list[ToolName] = Field(default_factory=list, max_length=40)
     capabilities: list[str] = Field(default_factory=list, max_length=40)
-    uiBlocks: list[BlockName] = Field(default_factory=list, max_length=30)
+    uiBlocks: list[UiBlockToken] = Field(default_factory=list, max_length=30)
     inputContract: dict[str, Any]
     outputContract: dict[str, Any]
     instructions: str = Field(min_length=1, max_length=4000)
@@ -79,6 +89,46 @@ class StageGate(BaseModel):
         return value
 
 
+class PackCapability(BaseModel):
+    """One prepared entry shown on the new-conversation page.
+
+    It is only presentation metadata: clicking the entry starts a normal turn
+    for the pack's business agent with ``prompt`` as the first user message.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=60)
+    description: str = Field(default="", max_length=200)
+    prompt: str = Field(min_length=1, max_length=2000)
+
+
+class PackRouting(BaseModel):
+    """Intent-routing contract for the default chat page.
+
+    ``enabled`` opts the compiled business agent into automatic handoff from the
+    generic assistant.  ``keywords`` are strong signals; the compiler also
+    ships the agent description and the prepared capability prompts so a new
+    agent needs no chat-api code change to become routable.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    keywords: list[str] = Field(default_factory=list, max_length=60)
+    capabilities: list[PackCapability] = Field(default_factory=list, max_length=12)
+
+    @field_validator("keywords")
+    @classmethod
+    def _clean_keywords(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            text = str(item or "").strip()
+            if text and text not in cleaned:
+                cleaned.append(text)
+        return cleaned
+
+
 class PackStage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -88,7 +138,7 @@ class PackStage(BaseModel):
     role: str = Field(default="", max_length=80)
     goal: str = Field(min_length=1, max_length=1200)
     tools: list[ToolName] = Field(default_factory=list, max_length=30)
-    uiBlocks: list[BlockName] = Field(default_factory=list, max_length=15)
+    uiBlocks: list[UiBlockToken] = Field(default_factory=list, max_length=15)
     gate: StageGate | None = None
     instructions: str = Field(default="", max_length=7000)
     inputs: list[str] = Field(default_factory=list, max_length=20)
@@ -99,6 +149,61 @@ class PackStage(BaseModel):
     def _unique(cls, value: list[str]) -> list[str]:
         if len(value) != len(set(value)):
             raise ValueError("items must be unique")
+        return value
+
+
+class PackPresentation(BaseModel):
+    """Marketplace-style presentation of a business pack (WorkBuddy plugin.json style).
+
+    Purely presentational: display name, role label, a short pitch, avatar and
+    example prompts shown on the new-conversation page / pack catalog. They are
+    compiled into the agent entry so the chat runtime can render them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    displayName: str = Field(default="", max_length=80)
+    profession: str = Field(default="", max_length=80)
+    displayDescription: str = Field(default="", max_length=500)
+    avatar: str = Field(default="", max_length=500)
+    examplePrompts: list[str] = Field(default_factory=list, max_length=10)
+
+
+class PackUiKit(BaseModel):
+    """Declarative UI recipe for a business pack.
+
+    WorkBuddy-style "manifest is the product": the kit names the theme preset,
+    the standard-block palette, bound library components and default copy in
+    one place. The compiler validates it and emits it into the agent entry and
+    the runtime pack so the operator config, prompts and runtime share one
+    source instead of hand-writing UI capabilities into instructions.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="", max_length=60)
+    theme: str = Field(default="", max_length=60)
+    blocks: list[BlockName] = Field(default_factory=list, max_length=30)
+    components: list[str] = Field(default_factory=list, max_length=20)
+    copy: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("blocks", "components")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("items must be unique")
+        return value
+
+    @field_validator("copy")
+    @classmethod
+    def _bounded_copy(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 40:
+            raise ValueError("copy allows at most 40 entries")
+        for key, text in value.items():
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,47}", key):
+                raise ValueError("copy keys must be simple identifiers")
+            if not isinstance(text, str) or len(text) > 200:
+                raise ValueError("copy values must be strings of at most 200 characters")
         return value
 
 
@@ -115,9 +220,17 @@ class BusinessPackSpec(BaseModel):
     agentDescription: str = Field(default="", max_length=2000)
     mode: Literal["composed", "custom"] = "composed"
     stages: list[PackStage] = Field(min_length=1, max_length=20)
+    # UI components and business sub-agents are bound at the pack level, the same
+    # way an operator would bind them on the business Agent configuration page.
+    # Keys reference the tenant's UI component library / business Agents.
+    uiComponents: list[str] = Field(default_factory=list, max_length=20)
+    subAgents: list[str] = Field(default_factory=list, max_length=20)
     constraints: list[str] = Field(default_factory=list, max_length=30)
     domain: dict[str, Any] = Field(default_factory=dict)
     examples: list[str] = Field(default_factory=list, max_length=10)
+    routing: PackRouting = Field(default_factory=PackRouting)
+    presentation: PackPresentation = Field(default_factory=PackPresentation)
+    uiKit: PackUiKit = Field(default_factory=PackUiKit)
 
     @field_validator("stages")
     @classmethod
@@ -126,6 +239,25 @@ class BusinessPackSpec(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("stage ids must be unique")
         return value
+
+    @field_validator("uiComponents", "subAgents")
+    @classmethod
+    def _unique_bindings(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("items must be unique")
+        return value
+
+
+class PackCloneRequest(BaseModel):
+    """Identity of a cloned pack manifest (WorkBuddy: clone a template, then edit)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(pattern=SLUG_PATTERN)
+    name: str = Field(min_length=1, max_length=120)
+    agentKey: str = Field(pattern=KEY_PATTERN)
+    agentName: str = Field(min_length=1, max_length=120)
+    version: str = Field(pattern=VERSION_PATTERN)
 
 
 class CompileRequest(BaseModel):

@@ -108,17 +108,25 @@ export function noteArtifactMeta(input: {
 export interface ArtifactOpenRequest {
   artifactId: string
   seq: number
+  /** Conversation that asked for the drawer; only that pane's host opens it. */
+  sessionId?: string
 }
 
 export const artifactOpenRequest = ref<ArtifactOpenRequest | null>(null)
 let openSeq = 0
 
-/** Ask the chat pane to open the ArtifactDrawer for `artifactId`. */
-export function requestOpenArtifact(artifactId: string): void {
+/**
+ * Ask the chat pane that owns `sessionId` to open the ArtifactDrawer for
+ * `artifactId`. Several panes stay mounted (v-show) at the same time, each with
+ * its own ArtifactDrawerHost: without a scope every host would open a drawer
+ * and closing one would reveal the next layer.
+ */
+export function requestOpenArtifact(artifactId: string, sessionId?: string): void {
   const id = cleanText(artifactId)
   if (!id) return
   openSeq += 1
-  artifactOpenRequest.value = { artifactId: id, seq: openSeq }
+  const scope = cleanText(sessionId)
+  artifactOpenRequest.value = { artifactId: id, seq: openSeq, ...(scope ? { sessionId: scope } : {}) }
 }
 
 /* ------------------------------------------------------------------ */

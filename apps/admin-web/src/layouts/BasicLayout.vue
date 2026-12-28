@@ -397,8 +397,21 @@ html.dark .brand-name {
   display: none !important;
 }
 
+/* The shell is an absolute n-layout, so the document itself never scrolls:
+   naive-ui makes the inner .n-layout-scroll-container scroll vertically by
+   deriving overflow-y from overflow-x:hidden. Do not force overflow:hidden on
+   the inner static layout again — that clipped every page taller than the
+   viewport. Keep the header stuck to the top while the page moves, and leave
+   the content wrapper overflow visible so position:sticky children (workbench
+   rail / inspector) stick to the shell's scroll container, not to the
+   non-scrolling content box. */
+:deep(.n-layout-content.n-layout--static-positioned),
+:deep(.n-layout-content.n-layout--static-positioned > .n-layout-scroll-container) {
+  overflow: visible;
+}
 .shell-header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -610,11 +623,6 @@ html.dark .profile-text {
   color: #5f736d;
   font-size: 12px;
   background: rgba(255,255,255,0.64);
-}
-
-:deep(.n-layout.n-layout--static-positioned),
-:deep(.n-layout.n-layout--static-positioned > .n-layout-scroll-container) {
-  overflow: hidden !important;
 }
 
 /* Dark mode layout adjustments. */

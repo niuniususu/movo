@@ -58,8 +58,8 @@ param(
     [string]$LocalTag = 'local',
     [string]$NodePath = $env:MOVO_NODE_PATH,
     [string]$PnpmPath = $env:MOVO_PNPM_PATH,
-    [ValidateSet('chat-api', 'admin-api', 'runtime-host')]
-    [string[]]$Services = @('chat-api', 'admin-api', 'runtime-host'),
+    [ValidateSet('chat-api', 'admin-api', 'runtime-host', 'document-parser')]
+    [string[]]$Services = @('chat-api', 'admin-api', 'runtime-host', 'document-parser'),
     [switch]$SkipFrontend,
     [switch]$SkipInstall,
     [switch]$SkipUp,
@@ -82,11 +82,13 @@ $ServiceSpecs = [ordered]@{
         LayoutDir        = 'app'
         GuardDir         = 'services/chat-api'
         # dsh/ is handled by the runtime-host service (or reported separately).
-        # tests/ is not part of the runtime image (Dockerfile copies app/ only).
+        # tests/ and scripts/ (one-off maintenance scripts, e.g.
+        # scripts/backfill_legacy_assets.py) are not part of the runtime image
+        # (Dockerfile copies app/ only).
         # requirements.txt is not copied by the overlay (app/ only): extra Python
         # deps (e.g. redis==5.0.8) are installed by chat-api.Dockerfile at image
         # build time, so it must not trip the outside-SourceDir guard.
-        ExcludeFromGuard = @('services/chat-api/dsh/', 'services/chat-api/tests/', 'services/chat-api/requirements.txt')
+        ExcludeFromGuard = @('services/chat-api/dsh/', 'services/chat-api/tests/', 'services/chat-api/scripts/', 'services/chat-api/requirements.txt')
     }
     'admin-api' = @{
         ImageName        = 'admin-api'
@@ -95,7 +97,10 @@ $ServiceSpecs = [ordered]@{
         LayoutDir        = 'app'
         GuardDir         = 'services/admin-api'
         # tests/ is not part of the runtime image (Dockerfile copies app/ only).
-        ExcludeFromGuard = @('services/admin-api/tests/')
+        # requirements.txt adds the optional `xhs` collector (lazy-imported by
+        # app/hot_notes/provider.py); like chat-api it is not copied by the
+        # overlay, so it must not trip the outside-SourceDir guard.
+        ExcludeFromGuard = @('services/admin-api/tests/', 'services/admin-api/requirements.txt')
     }
     'runtime-host' = @{
         ImageName        = 'dsh-runtime-host'
@@ -107,6 +112,16 @@ $ServiceSpecs = [ordered]@{
         # overlay); editing or adding a runtime-host unit test must not require
         # a full image rebuild.
         ExcludeFromGuard = @('services/chat-api/dsh/runtime-host/tests/')
+    }
+    'document-parser' = @{
+        ImageName        = 'document-parser'
+        ComposeName      = 'document-api'
+        SourceDir        = 'services/document-parser/app'
+        LayoutDir        = 'app'
+        GuardDir         = 'services/document-parser'
+        # tests/ is not part of the runtime image; .env.example is docs only;
+        # requirements.txt only adds httpx (already in the base image).
+        ExcludeFromGuard = @('services/document-parser/tests/', 'services/document-parser/requirements.txt', 'services/document-parser/.env.example')
     }
 }
 
@@ -224,7 +239,7 @@ function Build-BackendOverlay {
     # repo (deploy/local-overlay/vendor, pinned by SHA256SUMS). They must be in
     # the docker build context next to the staged app/ delta.
     $vendorSrc = Join-Path $PSScriptRoot 'vendor'
-    if ($Name -eq 'chat-api' -and (Test-Path -LiteralPath $vendorSrc)) {
+    if (@('chat-api', 'admin-api', 'document-parser') -contains $Name -and (Test-Path -LiteralPath $vendorSrc)) {
         $vendorDst = Join-Path $stage 'vendor'
         Copy-Item -LiteralPath $vendorSrc -Destination $vendorDst -Recurse -Force
         $vendorCount = @(Get-ChildItem -LiteralPath $vendorDst -File).Count
@@ -232,7 +247,7 @@ function Build-BackendOverlay {
     }
 
     $baseImage = Resolve-BaseImage $latestTag
-    $head = (Invoke-Git @('rev-parse', 'HEAD'))[0]
+    $head = @(Invoke-Git @('rev-parse', 'HEAD'))[0]
     $manifest = @(
         "service: $Name"
         "base_ref: $BaseRef"

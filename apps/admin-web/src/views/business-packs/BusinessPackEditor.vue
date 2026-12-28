@@ -128,12 +128,15 @@
                 <span class="field-label">{{ t('businessPacks.editor.uiBlocks') }}</span>
                 <n-select
                   :value="stage.uiBlocks"
-                  :options="blockOptions"
+                  :options="blockOptionsFor(stage)"
                   multiple filterable clearable
                   :max-tag-count="4"
                   :placeholder="t('businessPacks.editor.uiBlocksPlaceholder')"
                   @update:value="value => setBlocks(stage, value)"
                 />
+                <span v-if="disallowedBlocks(stage).length" class="field-hint block-hint">
+                  当前基础 Agent 未开放：{{ disallowedBlocks(stage).join('、') }}（基础 Agent 的可用标准块已决定业务包的上限，可到「基础 Agent 库」补充）
+                </span>
               </label>
             </div>
 
@@ -180,6 +183,69 @@
 
       <button type="button" class="add-stage-line" @click="addStage">＋ {{ t('businessPacks.editor.addStage') }}</button>
     </section>
+
+    <section class="editor-section bindings-section">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">03 · BINDINGS</div>
+          <h2 class="section-title">UI 组件与业务子 Agent 绑定</h2>
+        </div>
+      </div>
+      <p class="section-help">UI 组件库里的自定义组件与已存在的业务 Agent 可以随本业务包一起绑定到生成的业务 Agent 上：组件会成为该 Agent 的交互页面快照；子 Agent 会获得 delegate_to_&lt;key&gt; 专用工具并可被委派。</p>
+      <div class="field-grid two bindings-grid">
+        <label class="field">
+          <span class="field-label">UI 组件库（自定义组件）</span>
+          <n-select
+            :value="pack.uiComponents || []"
+            :options="uiComponentOptions"
+            multiple filterable clearable
+            :max-tag-count="3"
+            placeholder="选择要绑定到业务 Agent 的 UI 组件"
+            @update:value="value => setBindings('uiComponents', value)"
+          />
+        </label>
+        <label class="field">
+          <span class="field-label">业务子 Agent（可委派的下属 Agent）</span>
+          <n-select
+            :value="pack.subAgents || []"
+            :options="subAgentSelectOptions"
+            multiple filterable clearable
+            :max-tag-count="3"
+            placeholder="选择可被该业务 Agent 调用的业务子 Agent"
+            @update:value="value => setBindings('subAgents', value)"
+          />
+        </label>
+      </div>
+    </section>
+
+    <section class="editor-section routing-section">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">04 · DISCOVERY</div>
+          <h2 class="section-title">通用对话路由与快捷能力</h2>
+        </div>
+      </div>
+      <p class="section-help">开启后，通用对话会按关键词、Agent 名称、描述与快捷任务判断用户意图并转交给本 Agent；快捷能力会展示在新建会话页，点击即可带上预设任务直接开始，不需要用户先想好怎么说。编译 / 应用后会写入 Agent 的入口配置（entry.routing / entry.capabilities）。</p>
+      <div class="routing-toggle">
+        <span>允许通用对话自动路由到本 Agent</span>
+        <n-switch :value="!!pack.routing?.enabled" @update:value="setRoutingEnabled" />
+      </div>
+      <div class="field-grid">
+        <label class="field span-2">
+          <span class="field-label">意图关键词（逗号、顿号或换行分隔）</span>
+          <n-input v-model:value="routingKeywordsText" placeholder="路书，行程规划，旅行攻略" />
+        </label>
+        <label class="field span-2">
+          <span class="field-label">快捷能力（每行一条：标题 || 描述 || 点击后发送的任务提示词）</span>
+          <n-input
+            v-model:value="routingCapabilitiesText"
+            type="textarea"
+            :autosize="{ minRows: 3, maxRows: 10 }"
+            placeholder="云南 5 天 4 晚路书 || 先确认行程规划，再生成可编辑路书 || 帮我规划一次云南旅行…"
+          />
+        </label>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -194,12 +260,51 @@ import type {
   BusinessPackSpec,
   BusinessPackStage,
 } from '@/api/business-packs';
+import type { UiComponent } from '@/api/ui-components';
 
 const props = defineProps<{
   baseAgents: BaseAgentContract[];
   standardBlocks: string[];
+  uiComponents?: UiComponent[];
+  subAgents?: Array<{ key: string; name: string; description: string }>;
 }>();
 const pack = defineModel<BusinessPackSpec>('pack', { required: true });
+
+function ensureRouting() {
+  if (!pack.value.routing) pack.value.routing = { enabled: false, keywords: [], capabilities: [] };
+  if (!Array.isArray(pack.value.routing.keywords)) pack.value.routing.keywords = [];
+  if (!Array.isArray(pack.value.routing.capabilities)) pack.value.routing.capabilities = [];
+  return pack.value.routing;
+}
+const routingKeywordsText = computed({
+  get: () => (pack.value.routing?.keywords || []).join('，'),
+  set: (value: string) => {
+    const seen = new Set<string>();
+    ensureRouting().keywords = String(value || '')
+      .split(/[,，、\n]/)
+      .map(item => item.trim())
+      .filter(item => item && !seen.has(item) && (seen.add(item), true));
+  },
+});
+const routingCapabilitiesText = computed({
+  get: () => (pack.value.routing?.capabilities || [])
+    .map(item => [item.title || '', item.description || '', item.prompt || ''].join(' || '))
+    .join('\n'),
+  set: (value: string) => {
+    ensureRouting().capabilities = String(value || '')
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const parts = line.split('||').map(part => part.trim());
+        return { title: parts[0] || '', description: parts[1] || '', prompt: parts[2] || parts[1] || '' };
+      })
+      .filter(item => item.title && item.prompt);
+  },
+});
+function setRoutingEnabled(value: boolean) {
+  ensureRouting().enabled = Boolean(value);
+}
 const expanded = ref<string | null>(null);
 const emit = defineEmits<{ (event: 'active-stage', id: string | null): void }>();
 const { locale } = useLocale();
@@ -209,10 +314,14 @@ const baseAgentOptions = computed(() => props.baseAgents.map((agent) => ({
   label: agent.name + ' · ' + agent.id + (agent.source === 'custom' ? ' · ' + t('baseAgents.source.custom') : ''),
   value: agent.id,
 })));
-const blockOptions = computed(() => props.standardBlocks.map((block) => {
-  const title = blockDisplayName(block);
-  return { label: title === block ? block : `${title} · ${block}`, value: block };
-}));
+const uiComponentOptions = computed(() => (props.uiComponents || []).map((item) => ({
+  label: `${item.title || item.name} · ${item.key} · ${item.kind}`,
+  value: item.key,
+})));
+const subAgentSelectOptions = computed(() => (props.subAgents || []).map((item) => ({
+  label: `${item.name} · ${item.key}`,
+  value: item.key,
+})));
 const extraTools = EXTRA_TOOL_NAMES;
 
 watch(() => pack.value.id, () => {
@@ -270,6 +379,37 @@ function resolvedBlocks(stage: BusinessPackStage): string[] {
   return [];
 }
 
+function allowedBaseBlocks(stage: BusinessPackStage): string[] {
+  if (pack.value.mode !== 'composed' || !stage.baseAgent) return [];
+  return baseAgentMap.value.get(stage.baseAgent)?.uiBlocks || [];
+}
+
+function disallowedBlocks(stage: BusinessPackStage): string[] {
+  const allowed = allowedBaseBlocks(stage);
+  if (!allowed.length) return [];
+  const allow = new Set(allowed);
+  return (stage.uiBlocks || []).filter((block) => !allow.has(block));
+}
+
+function blockOptionsFor(stage: BusinessPackStage) {
+  const allowed = allowedBaseBlocks(stage);
+  const allow = new Set(allowed);
+  return props.standardBlocks.map((block) => {
+    const title = blockDisplayName(block);
+    const disallowed = allowed.length > 0 && !allow.has(block);
+    return {
+      label: (title === block ? block : `${title} · ${block}`) + (disallowed ? '（基础 Agent 未开放）' : ''),
+      value: block,
+      disabled: disallowed,
+    };
+  });
+}
+
+function setBindings(field: 'uiComponents' | 'subAgents', value: any): void {
+  const clean = Array.from(new Set((value || []).map((item: any) => String(item).trim()).filter(Boolean)));
+  (pack.value as any)[field] = clean;
+}
+
 function effectiveToolCount(stage: BusinessPackStage): number {
   if (stage.tools.length) return stage.tools.length;
   if (pack.value.mode === 'composed' && stage.baseAgent) {
@@ -311,14 +451,22 @@ function toggleGate(stage: BusinessPackStage): void {
   stage.gate = {
     type: 'block-submitted',
     blockType,
-    actionKeys: [blockType === 'confirm' ? 'confirm' : 'submit'],
+    actionKeys: defaultGateActions(blockType),
     description: '',
   };
+}
+
+/** Buttons a user actually clicks on each standard card; auto-filled so operators
+ * never have to know action-key vocabulary like ``submit`` / ``confirm``. */
+function defaultGateActions(blockType: string): string[] {
+  if (blockType === 'confirm' || blockType === 'itinerary-plan' || blockType === 'outline-plan') return ['confirm'];
+  return ['submit'];
 }
 
 function setGateBlock(stage: BusinessPackStage, value: any): void {
   if (!stage.gate) return;
   stage.gate.blockType = value;
+  stage.gate.actionKeys = defaultGateActions(String(value || ''));
 }
 
 function setGateActions(stage: BusinessPackStage, value: any): void {
@@ -414,4 +562,8 @@ function moveStage(index: number, delta: number): void {
 .instructions-field { margin-top: 1px; }
 .add-stage-line { margin-top: 10px; width: 100%; border: 1px dashed #b9c8df; border-radius: 10px; background: #f8faff; color: #496088; padding: 9px; font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
 .add-stage-line:hover { border-color: #6c8cd0; background: #f1f6ff; color: #294a8f; }
+.bindings-grid { margin-top: 8px; }
+.routing-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 11px; font-weight: 680; color: #374b6c; }
+.routing-section .field-grid { margin-top: 4px; }
+.block-hint { display: block; margin-top: 5px; color: #a36b18; font-size: 10px; line-height: 1.5; }
 </style>

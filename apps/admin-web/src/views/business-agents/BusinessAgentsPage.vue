@@ -47,6 +47,8 @@
       @changed="handleVersionChanged"
     />
 
+    <BusinessAgentPreviewDrawer v-model:show="previewVisible" :agent="previewAgent" />
+
     <n-modal
       :show="!!pending"
       preset="dialog"
@@ -97,6 +99,7 @@ import { t, useLocale } from '@/composables/i18n';
 import { formatAdminDateTime } from '@/composables/adminTimezone';
 import BusinessAgentCreateModal from './BusinessAgentCreateModal.vue';
 import BusinessAgentVersionsDrawer from './BusinessAgentVersionsDrawer.vue';
+import BusinessAgentPreviewDrawer from './BusinessAgentPreviewDrawer.vue';
 
 type ConfirmKind = 'publish' | 'disable' | 'enable' | 'delete';
 interface ConfirmState {
@@ -117,6 +120,8 @@ let requestSequence = 0;
 const createVisible = ref(false);
 const versionsVisible = ref(false);
 const versionsAgent = ref<BusinessAgent | null>(null);
+const previewVisible = ref(false);
+const previewAgent = ref<BusinessAgent | null>(null);
 const pending = ref<ConfirmState | null>(null);
 const confirmBusy = ref(false);
 
@@ -189,6 +194,11 @@ function handlePipeline(row: BusinessAgent): void {
 function openVersions(row: BusinessAgent): void {
   versionsAgent.value = row;
   versionsVisible.value = true;
+}
+
+function openPreview(row: BusinessAgent): void {
+  previewAgent.value = row;
+  previewVisible.value = true;
 }
 
 function ask(kind: ConfirmKind, agent: BusinessAgent): void {
@@ -327,6 +337,7 @@ const columns = computed<DataTableColumns<BusinessAgent>>(() => {
       fixed: 'right',
       render: (row) =>
         h('div', { class: 'business-agents-actions' }, [
+          actionButton('预览配置', 'default', () => openPreview(row)),
           actionButton(t('businessAgents.action.configure'), 'primary', () => handleConfigure(row), true),
           actionButton(t('businessAgents.action.pipeline'), 'primary', () => handlePipeline(row)),
           actionButton(t('businessAgents.action.versions'), 'default', () => openVersions(row)),

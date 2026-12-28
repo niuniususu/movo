@@ -12,8 +12,9 @@
  *    through the existing chat `send` path. Cancelling uses `POST /cancel`, and
  *    409 expired/cancelled/already states are shown from the server record.
  *    Legacy v1 `open_form` (no interactionId) keeps the local fallback path.
- *  - `产出物` drawer: regular artifacts + server-side job artifacts
- *    (`GET /job-artifacts?sessionId=`, durable across reloads/restarts).
+ *  - `文件与成果` drawer: user uploads + generated images + regular artifacts +
+ *    server-side job artifacts (`GET /job-artifacts?sessionId=`, durable across
+ *    reloads/restarts).
  *  - `对话历史` drawer: past sessions + this conversation's turn outline.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -38,7 +39,11 @@ import { visibleAnswerArtifacts } from '../../features/execution-v3/domain/artif
 import { withoutCodeChangeArtifacts } from '../chat/codeChangeArtifacts'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import InteractionDrawer from './InteractionDrawer.vue'
-import ConversationArtifactsDrawer, { type ConversationArtifactEntry } from './ConversationArtifactsDrawer.vue'
+import ConversationArtifactsDrawer, {
+  type ConversationArtifactEntry,
+  type ConversationImageEntry,
+  type ConversationUploadEntry,
+} from './ConversationArtifactsDrawer.vue'
 import ConversationHistoryDrawer from './ConversationHistoryDrawer.vue'
 import { noteUnknownUiDirective, normalizeUiRun, readUiDirective } from './movoUi'
 import type { MovoUiRun } from './movoUi'
@@ -46,6 +51,8 @@ import { jobResultRevision } from './jobResults'
 import { listArtifacts, type ArtifactSummary } from '../../api/artifactDocs'
 import { collectArtifactDirectives } from '../artifact/artifactStore'
 import { clearInteractionRecords, interactionRecords, mergeInteractionRecords } from './interactionStore'
+import { listMovoBlocks } from '../../api/movoUiBlocks'
+import type { BlockEnvelope } from '../../blocks/types'
 
 const props = defineProps<{
   messages: any[]
@@ -63,6 +70,7 @@ const emit = defineEmits<{
   (e: 'image-preview', src: string, alt: string): void
   (e: 'select-session', id: string): void
   (e: 'jump-turn', index: number): void
+  (e: 'new-chat'): void
 }>()
 
 interface OpenFormDirective { key: string; pageId: string; interactionId?: string; data: Record<string, any>; run?: MovoUiRun | null }
@@ -86,6 +94,9 @@ const artifactsLoading = ref(false)
 /** Editable HTML documents / 路书 of this conversation (T-0096, server-side list). */
 const artifactDocs = ref<ArtifactSummary[]>([])
 let docsSeq = 0
+/** Standard `image` blocks of this conversation (e.g. generated poster images). */
+const imageBlocks = ref<BlockEnvelope[]>([])
+let imageBlockSeq = 0
 
 const pageCache = new Map<string, InteractionPage>()
 const handled = new Set<string>()
@@ -636,16 +647,18 @@ watch(() => [props.sessionId, props.agentKey, props.authToken] as const, ([sessi
     notice.value = ''
     jobArtifacts.value = []
     artifactDocs.value = []
+    imageBlocks.value = []
   }
   previousSessionId = sessionId
   void refreshPages()
   void refreshPending({ autoOpen: true })
   void refreshArtifacts()
   void refreshArtifactDocs()
+  void refreshImageBlocks()
 }, { immediate: true })
 
 /* ------------------------------------------------------------------ */
-/* Standard 对话产出物: message artifacts + server job artifacts       */
+/* Standard 文件与成果: uploads, generated images, artifacts, jobs, docs */
 /* ------------------------------------------------------------------ */
 
 const artifactEntries = computed<ConversationArtifactEntry[]>(() => {
@@ -663,6 +676,152 @@ const artifactEntries = computed<ConversationArtifactEntry[]>(() => {
   })
   return out
 })
+
+/** Files the user uploaded in this conversation (images + documents). */
+const uploadEntries = computed<ConversationUploadEntry[]>(() => {
+  const out: ConversationUploadEntry[] = []
+  ;(props.messages || []).forEach((msg, index) => {
+    if (!msg || msg.role !== 'user') return
+    const ts = Date.parse(String(msg.created_at || '')) || 0
+    const documents = Array.isArray(msg.documents) ? msg.documents : []
+    documents.forEach((doc: any, i: number) => {
+      if (!doc || typeof doc !== 'object') return
+      const id = String(doc.id || doc.object_path || doc.url || doc.filename || `upload-doc-${index}-${i}`)
+      const artifact: ArtifactItem = {
+        id,
+        ts,
+        kind: String(doc.type || 'file'),
+        url: doc.url,
+        signed_url: doc.signed_url,
+        object_path: doc.object_path,
+        filename: doc.filename,
+        title: doc.title || doc.filename,
+        content_type: doc.content_type,
+        size: doc.size,
+        bundle: doc.bundle,
+      }
+      out.push({
+        key: `doc:${index}:${id}`,
+        artifact,
+        message: msg,
+        index,
+        isImage: false,
+        src: '',
+        name: String(doc.title || doc.filename || doc.filename || '上传文档'),
+      })
+    })
+    const images = Array.isArray(msg.images) ? msg.images : []
+    images.forEach((img: any, i: number) => {
+      if (!img || typeof img !== 'object') return
+      const src = String(img.signed_url || img.url || '')
+      const id = String(img.object_path || img.url || img.filename || `upload-image-${index}-${i}`)
+      const artifact: ArtifactItem = {
+        id,
+        ts,
+        kind: 'image',
+        url: img.url,
+        signed_url: img.signed_url,
+        object_path: img.object_path,
+        filename: img.filename,
+        title: img.filename || img.title,
+        content_type: img.content_type,
+        size: img.size,
+      }
+      out.push({
+        key: `img:${index}:${id}`,
+        artifact,
+        message: msg,
+        index,
+        isImage: true,
+        src,
+        name: String(img.filename || img.title || '上传图片'),
+      })
+    })
+  })
+  return out
+})
+
+/** Poster / image-design outputs: image blocks hold the generated pictures. */
+const generatedImages = computed<ConversationImageEntry[]>(() => {
+  const out: ConversationImageEntry[] = []
+  for (const block of imageBlocks.value) {
+    if (!block || block.type !== 'image') continue
+    const state = String(block.state || '')
+    if (state === 'failed' || state === 'error' || state === 'cancelled' || state === 'expired') continue
+    const payload: Record<string, any> = block.payload || {}
+    const rawList: any[] = Array.isArray(payload.images) && payload.images.length
+      ? payload.images
+      : payload.src ? [{ src: payload.src, alt: payload.alt, caption: payload.caption }] : []
+    const baseTitle = String(payload.alt || (block.meta && block.meta.title) || '生成图片')
+    rawList.forEach((item: any, i: number) => {
+      const src = typeof item === 'string' ? item : String((item && (item.src || item.url)) || '')
+      if (!src) return
+      const alt = (item && typeof item === 'object' && item.alt) || baseTitle
+      out.push({
+        key: `${block.id}:${i}`,
+        src,
+        title: String(alt),
+        subtitle: String((block.meta && block.meta.title) || ''),
+        blockId: block.id,
+      })
+    })
+  }
+  return out
+})
+
+async function refreshImageBlocks(): Promise<void> {
+  const sid = props.sessionId
+  if (!sid) { imageBlocks.value = []; return }
+  const seq = ++imageBlockSeq
+  try {
+    const blocks = await listMovoBlocks(sid, props.authToken)
+    if (seq !== imageBlockSeq || props.sessionId !== sid) return
+    imageBlocks.value = blocks.filter((item) => item && item.type === 'image')
+  } catch {
+    // Keep whatever was loaded before; the drawer retries while open.
+  }
+}
+
+/** Refresh when an image block directive first appears in any message. */
+const imageBlockSignature = computed(() => {
+  const parts: string[] = []
+  try {
+    for (const msg of props.messages || []) {
+      if (!msg || msg.role !== 'assistant') continue
+      let store: ReturnType<typeof ensureMessageExecutionV3>
+      try { store = ensureMessageExecutionV3(msg) } catch { continue }
+      const state = store.state
+      for (const id of state.order || []) {
+        const item = state.items?.[id]
+        if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
+        let directive: any = null
+        try { directive = readUiDirective(item.payload, item) } catch { directive = null }
+        const extras: any[] = item.payload && typeof item.payload === 'object' && Array.isArray((item.payload as any).uiBlocks)
+          ? (item.payload as any).uiBlocks
+          : []
+        for (const candidate of [directive, ...extras]) {
+          if (!candidate || typeof candidate !== 'object' || candidate.type !== 'block') continue
+          if (String(candidate.blockType || '') !== 'image') continue
+          parts.push(`${String(candidate.blockId || '')}:${String(candidate.state || '')}`)
+        }
+      }
+    }
+  } catch {
+    // signature is only a refresh trigger; never break the host
+  }
+  return parts.join('|')
+})
+
+watch(imageBlockSignature, () => { void refreshImageBlocks() })
+
+function onUploadOpen(entry: ConversationUploadEntry): void {
+  if (!entry) return
+  if (entry.isImage && entry.src) {
+    emit('image-preview', entry.src, entry.name)
+    return
+  }
+  emit('artifact-open', entry.artifact, entry.message, entry.index)
+}
 
 async function refreshArtifacts(): Promise<void> {
   const sid = props.sessionId
@@ -713,10 +872,12 @@ watch(artifactsOpen, (open) => {
   if (!open) return
   void refreshArtifacts()
   void refreshArtifactDocs()
+  void refreshImageBlocks()
   artifactsPoll = window.setInterval(() => {
     if (artifactsOpen.value) {
       void refreshArtifacts()
       void refreshArtifactDocs()
+      void refreshImageBlocks()
     }
   }, 2500)
 })
@@ -730,7 +891,10 @@ watch(show, (value, previous) => {
   }
 })
 
-const toolCount = computed(() => artifactEntries.value.length + jobArtifacts.value.length + artifactDocs.value.length)
+const toolCount = computed(() =>
+  artifactEntries.value.length + jobArtifacts.value.length + artifactDocs.value.length
+  + uploadEntries.value.length + generatedImages.value.length,
+)
 
 onMounted(() => {
   clockTimer = window.setInterval(tick, 1000)
@@ -769,14 +933,14 @@ onUnmounted(() => {
     <button
       type="button"
       class="movo-interaction-bar__btn movo-interaction-bar__btn--tool"
-      title="查看本对话的产出物"
+      title="查看本对话的文件与成果（含你上传的文件和对话生成的图片、文档）"
       data-conversation-tool="artifacts"
       @click="artifactsOpen = true"
     >
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M21 8v13H3V8" /><path d="M1 3h22v5H1z" /><path d="M10 12h4" />
       </svg>
-      <span>产出物</span>
+      <span>文件与成果</span>
       <span v-if="toolCount" class="movo-interaction-bar__count">{{ toolCount }}</span>
     </button>
     <button
@@ -816,10 +980,14 @@ onUnmounted(() => {
     :entries="artifactEntries"
     :jobs="jobArtifacts"
     :docs="artifactDocs"
+    :uploads="uploadEntries"
+    :images="generatedImages"
+    :session-id="props.sessionId"
     :loading="artifactsLoading"
     @artifact-open="entry => emit('artifact-open', entry.artifact, entry.message, entry.index)"
     @artifact-download="artifact => emit('artifact-download', artifact)"
     @image-preview="(src, alt) => emit('image-preview', src, alt)"
+    @upload-open="onUploadOpen"
   />
   <ConversationHistoryDrawer
     v-model:show="historyOpen"
@@ -830,6 +998,7 @@ onUnmounted(() => {
     :auth-token="props.authToken"
     @select-session="id => emit('select-session', id)"
     @jump-turn="index => emit('jump-turn', index)"
+    @new-chat="() => { historyOpen = false; emit('new-chat') }"
   />
 </template>
 

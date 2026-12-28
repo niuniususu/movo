@@ -1,4 +1,4 @@
-﻿/* ============================================================================
+/* ============================================================================
  * MOVO user-web · A2UI surface renderer
  * ----------------------------------------------------------------------------
  * All colours come from the theme variables (--mv-* tokens, which already carry
@@ -84,70 +84,23 @@ html.theme-dark .a2ui-scope {
 .a2ui-block {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin: 10px 0 6px;
+  gap: 10px;
+  margin: 0;
   max-width: 100%;
   min-width: 0;
 }
 
+/* Frame, header and state badge are owned by MovoCardShell (the root gets the
+ * a2ui-scope class so the --a2-* aliases still resolve for the body). Keep
+ * only the surface-internal layout here. */
 .a2ui-surface {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  padding: 16px 18px 18px;
-  background: var(--a2-bg);
-  border: 1px solid var(--a2-border);
-  border-radius: var(--a2-radius-lg);
-  box-shadow: var(--a2-shadow);
 }
 
 .a2ui-surface--compact {
-  padding: 12px 14px 14px;
   box-shadow: none;
-}
-
-.a2ui-surface__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--a2-border);
-}
-
-.a2ui-surface__mark {
-  flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--a2-brand-soft);
-  color: var(--a2-brand);
-}
-
-.a2ui-surface__title {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: var(--a2-text-strong);
-}
-
-.a2ui-surface__tag {
-  flex: 0 0 auto;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--a2-muted);
-  border: 1px solid var(--a2-border);
-  border-radius: 999px;
-  padding: 1px 7px;
-  line-height: 1.5;
 }
 
 .a2ui-surface__body + .a2ui-surface__body {

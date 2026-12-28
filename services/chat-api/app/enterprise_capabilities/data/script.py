@@ -80,6 +80,12 @@ async def run_script(arguments: dict[str, Any], context: CapabilityExecutionCont
         context.message_id, context.tenant_id, context.user_id, context.conversation_id,
     )
     inputs.output_spec["personal_conversation_key"] = conversation_key
+    # Local (non-container) executors share one workspace per conversation so
+    # intermediate files written by one run_script call are visible to the next.
+    if context.conversation_id:
+        inputs.output_spec["script_workspace_scope"] = (
+            f"{context.tenant_id}:{context.user_id}:{context.conversation_id}"
+        )
     async for event, produced in ScriptPluginExecutor().execute(
         runtime=None, task_id=context.message_id, run_id=context.action_id,
         node=node, inputs=inputs,

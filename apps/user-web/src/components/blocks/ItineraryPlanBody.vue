@@ -36,6 +36,15 @@ const reviseLabel = computed(() => asString(payload.value.reviseLabel).trim() ||
 const feedbackPlaceholder = computed(() => asString(payload.value.feedbackPlaceholder).trim() || '哪里需要调整？…')
 const followUpPrompt = computed(() => asString(payload.value.followUpPrompt).trim() || '我已确认行程规划，请按此计划生成路书。')
 const revisePrompt = computed(() => asString(payload.value.revisePrompt).trim() || '我提交了行程规划的修改意见，请按意见调整后重新给出行程规划。')
+/**
+ * Prompt sent when an already-confirmed plan is edited and confirmed again.
+ * It must read as an explicit "regenerate now": otherwise the agent may treat
+ * a similar plan as the same version and skip `roadbook_generate`.
+ */
+const resubmitPrompt = computed(() =>
+  asString(payload.value.resubmitPrompt).trim()
+  || '我已修改并重新确认行程规划（同一张行程规划块的本次提交，改版内容见 [块提交] 的 values.plan/trip）。请立即调用 roadbook_generate，planBlockId 使用本块，按本次提交的行程重新生成一版路书；这是用户明确的重提交，必须生成新版本，不要再次询问，也不要因为与上一版相似而跳过。',
+)
 
 // ---------------- state / response ----------------
 const response = computed<Record<string, any> | null>(() => {
@@ -45,8 +54,22 @@ const response = computed<Record<string, any> | null>(() => {
 const hasResponse = computed(() => response.value !== null)
 const responseActionKey = computed(() => asString(response.value && response.value.actionKey).trim())
 const responseFeedback = computed(() => asString(asRecord(response.value && response.value.values).feedback).trim())
-/** 只有 pending（或空 state 且没有 response）才可交互；其它状态一律只读。 */
+const responseValues = computed(() => asRecord(response.value && response.value.values))
+const savedPlan = computed(() => asRecord(responseValues.value.plan))
+const savedTrip = computed(() => asRecord(responseValues.value.trip))
+/** 只有 pending（或空 state 且没有 response）才可交互；其它状态默认只读。 */
 const isInteractive = computed(() => (rawState.value === '' || rawState.value === 'pending') && !hasResponse.value)
+/**
+ * A confirmed itinerary can be reopened for editing: the user adjusts days /
+ * trip fields and confirms again to regenerate the roadbook. Revise feedback
+ * cards and expired/cancelled cards stay read-only.
+ */
+const canReedit = computed(() =>
+  hasResponse.value
+  && responseActionKey.value === 'confirm'
+  && !['expired', 'cancelled'].includes(rawState.value),
+)
+const canModify = computed(() => isInteractive.value || canReedit.value)
 
 type ReceiptTone = 'info' | 'positive' | 'warning' | 'critical' | 'neutral'
 interface PlanReceipt {
@@ -72,7 +95,7 @@ const receipt = computed<PlanReceipt>(() => {
   }
   if (key === 'confirm') {
     if (state === 'done') return { text: '已完成', feedback: '', tone: 'positive', icon: '✅' }
-    return { text: '已确认行程 · 路书生成结果见下方产出物卡片', feedback: '', tone: 'positive', icon: '✅' }
+    return { text: '已确认行程 · 路书生成结果见下方卡片', feedback: '', tone: 'positive', icon: '✅' }
   }
   if (state === 'done') return { text: '已完成', feedback: '', tone: 'positive', icon: '✅' }
   if (state === 'running') return { text: 'Agent 正在处理行程规划…', feedback: '', tone: 'info', icon: '⏳' }
@@ -85,7 +108,11 @@ function textList(value: unknown): string[] {
   return asArray(value).map((item) => asString(item).trim()).filter((item) => item !== '')
 }
 
-const trip = computed(() => asRecord(payload.value.trip))
+const trip = computed(() => {
+  if (Object.keys(savedTrip.value).length) return savedTrip.value
+  const fromPayload = asRecord(payload.value.trip)
+  return Object.keys(fromPayload).length ? fromPayload : asRecord(asRecord(payload.value.plan).trip)
+})
 interface TripChip { key: string; label: string; value: string }
 const tripChips = computed<TripChip[]>(() => {
   const t = trip.value
@@ -112,6 +139,7 @@ const tripChips = computed<TripChip[]>(() => {
 
 // ---------------- plan / days ----------------
 const plan = computed<Record<string, any> | null>(() => {
+  if (Object.keys(savedPlan.value).length && Array.isArray(savedPlan.value.days)) return savedPlan.value
   const raw = payload.value.plan
   return isRecord(raw) ? raw : null
 })
@@ -349,8 +377,10 @@ function newDraftItem(): PlanDraftItem {
 
 /** Build a fresh editable draft from the CURRENT payload (re-entering edit never reuses an old draft). */
 function buildDraftFromPayload(): PlanDraft {
-  const planRaw = asRecord(payload.value.plan)
-  const tripRaw = isRecord(payload.value.trip) ? payload.value.trip : asRecord(planRaw.trip)
+  // Reopening a confirmed plan starts from what the user submitted last time
+  // (response.values.plan / trip), not from the agent's original payload.
+  const planRaw = asRecord(plan.value)
+  const tripRaw = asRecord(trip.value)
   const draftDays: PlanDraftDay[] = asArray(planRaw.days).filter(isRecord).map((rawDay) => {
     const items: PlanDraftItem[] = []
     for (const rawItem of asArray(rawDay.items)) {
@@ -381,7 +411,7 @@ function buildDraftFromPayload(): PlanDraft {
   const daysText = typeof rawDays === 'number' && Number.isFinite(rawDays) ? String(rawDays) : asString(rawDays).trim()
   // 真实路书规划卡把标题放在 payload.plan.title；顶部 payload.title 可能不存在。
   // 两者任一有值就允许在编辑器里修改标题。
-  const rawTitle = asString(payload.value.title)
+  const rawTitle = asString(savedPlan.value.title) || asString(payload.value.title)
   const planTitle = asString(planRaw.title)
   const hasTitle = (Object.prototype.hasOwnProperty.call(payload.value, 'title')
       && payload.value.title !== null
@@ -426,7 +456,7 @@ const editing = ref(false)
 const draft = ref<PlanDraft | null>(null)
 const editError = ref('')
 const editErrorId = `${feedbackId}-edit-error`
-const isEditing = computed(() => editing.value && isInteractive.value && draft.value !== null)
+const isEditing = computed(() => editing.value && canModify.value && draft.value !== null)
 
 function editFieldId(field: string): string { return `${feedbackId}-edit-${field}` }
 function editDayFieldId(dayIndex: number, field: string): string { return `${feedbackId}-edit-day-${dayIndex}-${field}` }
@@ -443,7 +473,7 @@ function onEditInput(): void {
 }
 
 function startEdit(): void {
-  if (!isInteractive.value) return
+  if (!canModify.value) return
   draft.value = buildDraftFromPayload()
   editError.value = ''
   editing.value = true
@@ -512,8 +542,8 @@ function buildEditedValues(): { plan: Record<string, any>; trip: Record<string, 
     }
   }
 
-  const planRaw = asRecord(payload.value.plan)
-  const tripRaw = isRecord(payload.value.trip) ? payload.value.trip : asRecord(planRaw.trip)
+  const planRaw = asRecord(plan.value)
+  const tripRaw = asRecord(trip.value)
 
   const editedDays = d.days.map((day, di) => {
     const dayBase = isRecord(day.origin) ? cloneJson(day.origin) : {}
@@ -569,7 +599,7 @@ function buildEditedValues(): { plan: Record<string, any>; trip: Record<string, 
 }
 
 function onSaveEdit(): void {
-  if (!editing.value || !isInteractive.value) return
+  if (!editing.value || !canModify.value) return
   const built = buildEditedValues()
   if (!built) return
   editError.value = ''
@@ -577,13 +607,13 @@ function onSaveEdit(): void {
   emit('submit', {
     actionKey: 'confirm',
     values: { decision: 'confirm', plan: built.plan, trip: built.trip },
-    prompt: followUpPrompt.value,
+    prompt: canReedit.value ? resubmitPrompt.value : followUpPrompt.value,
   })
 }
 
-// A response arriving (or any other transition to read-only) always leaves edit mode.
-watch(isInteractive, (interactive) => {
-  if (!interactive && editing.value) clearEditState()
+// A transition to a state that can no longer be edited always leaves edit mode.
+watch(canModify, (can) => {
+  if (!can && editing.value) clearEditState()
 })
 </script>
 
@@ -939,6 +969,10 @@ watch(isInteractive, (interactive) => {
           <button type="button" class="plan-btn" data-plan-revise @click="onRevise">{{ reviseLabel }}</button>
           <button type="button" class="plan-btn plan-btn--primary" data-plan-confirm @click="onConfirm">{{ confirmLabel }}</button>
         </div>
+      </div>
+      <!-- 已确认的行程可以重新打开编辑并再次确认，用于修改后重新生成路书 -->
+      <div v-else-if="canReedit && !isEditing" class="plan-actions plan-actions--submitted" data-plan-actions-saved>
+        <button type="button" class="plan-btn plan-btn--primary" data-plan-reedit @click="startEdit">修改行程</button>
       </div>
       </template>
   </div>

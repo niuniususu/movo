@@ -44,6 +44,7 @@ def get_pack(pack_id: str) -> BusinessPackSpec | None:
 
 
 def pack_summary(pack: BusinessPackSpec) -> dict:
+    presentation = pack.presentation
     return {
         "id": pack.id,
         "name": pack.name,
@@ -54,4 +55,18 @@ def pack_summary(pack: BusinessPackSpec) -> dict:
         "mode": pack.mode,
         "stages": len(pack.stages),
         "baseAgents": list(dict.fromkeys(stage.baseAgent for stage in pack.stages)),
+        # WorkBuddy-style marketplace card fields (display only).
+        "displayName": presentation.displayName or pack.name,
+        "profession": presentation.profession,
+        "displayDescription": presentation.displayDescription or pack.description,
+        "avatar": presentation.avatar,
+        "examplePrompts": list(presentation.examplePrompts) or list(pack.examples),
+        # Declarative UI recipe: the kit name/theme plus the block palette and
+        # bound library components the pack compiles against.
+        "uiKit": {
+            "name": pack.uiKit.name,
+            "theme": pack.uiKit.theme,
+            "blocks": list(pack.uiKit.blocks),
+            "components": list(pack.uiKit.components),
+        },
     }

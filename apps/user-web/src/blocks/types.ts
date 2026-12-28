@@ -73,6 +73,8 @@ export interface BlockEnvelope {
   updatedAt?: string
   createdAt?: string
   conversationId?: string
+  /** Assistant message that produced (or most recently updated) this block. */
+  messageId?: string
 }
 
 export interface BlockActionContext {

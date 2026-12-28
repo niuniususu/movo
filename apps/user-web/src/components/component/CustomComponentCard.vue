@@ -28,7 +28,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { fetchComponentPage, fetchComponentPayload } from '../../api/uiComponents'
 import type { ComponentPage } from '../../api/uiComponents'
 import { injectComponentBridge, validateComponentAction } from './componentBridge'
-import StepBadge from './StepBadge.vue'
+import MovoCardShell from '../blocks/MovoCardShell.vue'
 import type { MovoUiRun } from '../interaction/movoUi'
 
 const props = withDefaults(defineProps<{
@@ -77,6 +77,7 @@ let windowBound = false
 
 const effectiveTitle = computed(() => String(props.title || '').trim() || '组件')
 const srcdoc = computed(() => (page.value ? injectComponentBridge(page.value.html, props.componentId) : ''))
+const shellState = computed(() => (loading.value ? 'running' : error.value ? 'failed' : 'done'))
 const stateAttr = computed(() => {
   if (loading.value) return 'loading'
   if (error.value) return 'error'
@@ -235,39 +236,22 @@ watch(() => [props.componentId, props.dataRef] as const, () => {
 })
 </script>
 
+
 <template>
-  <div
+  <MovoCardShell
     class="movo-component-card"
+    :title="effectiveTitle"
+    :state="shellState"
+    :run="run"
+    :collapsible="true"
+    :collapsed="collapsed"
     data-movo-component-card
     :data-component-id="componentId"
     :data-component-state="stateAttr"
     :data-component-collapsed="collapsed ? 'true' : 'false'"
+    @update:collapsed="value => (collapsed = value)"
   >
-    <div class="movo-component-card__head">
-      <button
-        type="button"
-        class="movo-component-card__toggle"
-        data-component-toggle
-        :aria-expanded="collapsed ? 'false' : 'true'"
-        :title="collapsed ? '展开组件' : '收起组件'"
-        @click="collapsed = !collapsed"
-      >
-        <svg class="movo-component-card__chevron" :class="{ 'is-collapsed': collapsed }" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-        <span class="movo-component-card__glyph" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="16" rx="3" />
-            <path d="M3 9h18M8 14h8" />
-          </svg>
-        </span>
-        <span class="movo-component-card__title" data-component-title :title="effectiveTitle">{{ effectiveTitle }}</span>
-        <StepBadge :run="run" />
-        <span class="movo-component-card__spacer" />
-        <span class="movo-component-card__toggle-hint">{{ collapsed ? '展开' : '收起' }}</span>
-      </button>
-    </div>
-    <div v-show="!collapsed" class="movo-component-card__body">
+    <div class="movo-component-card__body">
       <div v-if="loading" class="movo-component-card__state" data-component-loading>正在加载组件…</div>
       <div v-else-if="error" class="movo-component-card__state movo-component-card__state--error" data-component-error role="alert">
         <span>{{ error }}</span>
@@ -288,99 +272,47 @@ watch(() => [props.componentId, props.dataRef] as const, () => {
       />
       <div v-if="notice" class="movo-component-card__notice" data-component-notice role="alert">{{ notice }}</div>
     </div>
-  </div>
+  </MovoCardShell>
 </template>
 
 <style scoped>
-.movo-component-card {
-  margin: 12px 0 4px;
-  max-width: 640px;
-  border: 1px solid #dbe3ee;
-  border-radius: 14px;
-  overflow: hidden;
-  background: #fff;
-  color: #0f172a;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 10px 28px -18px rgba(15, 23, 42, .25);
-}
-.movo-component-card__head {
-  display: flex;
-  align-items: center;
-  background: #f8fafc;
-  border-bottom: 1px solid #e2e8f0;
-}
-.movo-component-card[data-component-collapsed="true"] .movo-component-card__head { border-bottom-color: transparent; }
-.movo-component-card__toggle {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border: 0;
-  background: transparent;
-  color: #334155;
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.movo-component-card__toggle:hover { background: #f1f5f9; }
-.movo-component-card__chevron { flex: none; color: #64748b; transition: transform .15s ease; }
-.movo-component-card__chevron.is-collapsed { transform: rotate(-90deg); }
-.movo-component-card__glyph {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: #eef2ff;
-  color: #4f46e5;
-}
-.movo-component-card__title {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #1e293b;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.movo-component-card__spacer { flex: 1; }
-.movo-component-card__toggle-hint { flex: none; color: #94a3b8; font-size: 11.5px; }
-.movo-component-card__body { background: #fff; }
+/* Frame, header, collapse affordance and state badge come from MovoCardShell.
+ * Only body-specific styles live here; every colour is a theme token. */
+.movo-component-card__body { min-width: 0; }
 .movo-component-card__state {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 14px 16px;
-  color: #64748b;
+  color: var(--m-muted, #6b7280);
   font-size: 12.5px;
+  line-height: 1.5;
 }
-.movo-component-card__state--error { color: #b91c1c; }
+.movo-component-card__state--error { color: var(--m-danger, #b91c1c); }
 .movo-component-card__retry {
   flex: none;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--m-border, #e5e7eb);
   border-radius: 8px;
-  background: #fff;
-  color: #334155;
+  background: var(--m-bg, #fff);
+  color: var(--m-text, #111827);
   padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
 }
-.movo-component-card__retry:hover { background: #f1f5f9; }
+.movo-component-card__retry:hover { border-color: var(--m-primary, #2563eb); color: var(--m-primary, #2563eb); }
 .movo-component-card__frame {
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: transparent;
 }
 .movo-component-card__notice {
-  padding: 8px 14px;
-  border-top: 1px solid #fecaca;
-  background: #fef2f2;
-  color: #b91c1c;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--m-danger-border, #fecaca);
+  border-radius: 8px;
+  background: var(--m-danger-soft, #fef2f2);
+  color: var(--m-danger, #b91c1c);
   font-size: 12.5px;
   font-weight: 600;
   word-break: break-word;

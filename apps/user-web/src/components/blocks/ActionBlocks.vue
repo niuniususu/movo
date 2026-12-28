@@ -539,7 +539,8 @@ onBeforeUnmount(() => {
   border-radius: 0;
   background: transparent;
 }
-.ab-modal__body :deep(.movo-block > .movo-block__head) {
+.ab-modal__body :deep(.movo-block > .movo-block__head),
+.ab-modal__body :deep(.movo-block > .movo-card__head) {
   display: none;
 }
 .ab-error {

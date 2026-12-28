@@ -22,6 +22,13 @@ from .plugins import MongoPluginCatalog, filter_plugins_for_agent, plugin_versio
 
 logger = logging.getLogger(__name__)
 
+#: Legacy DSH plugins whose tools only work inside their original agent-bound
+#: interaction pages. In the default chat they are dead ends (the travel form
+#: page is no longer bound by any agent; the poster mock endpoint is gone), so
+#: the generic assistant must not see them. Business agents that bind these
+#: plugin ids keep their tools unchanged.
+LEGACY_DEFAULT_CHAT_PLUGINS: frozenset[str] = frozenset({"movo-travel-tools", "movo-poster-mock-tools"})
+
 #: Wire contract shared with the generic ``call_business_agent`` capability
 #: (business_agent.invoke@v1): ``{"success": bool, ...}``.
 _BUSINESS_AGENT_OUTPUT_SCHEMA: dict[str, Any] = {
@@ -96,6 +103,41 @@ class ModelProfileCompiler:
             return filter_plugins_for_agent(enabled, agent)
 
         (tools, skill_profile), plugins = await asyncio.gather(compile_tools_and_skills(), load_plugins())
+        if agent is None:
+            # Default chat (no business agent): legacy travel/poster plugins are
+            # dead ends now that the standard-block business agents own those
+            # flows. Roadbook/poster requests are routed to those agents; the
+            # generic assistant must not call travel_plan_form / poster_*.
+            plugins = tuple(
+                plugin for plugin in plugins
+                if str(plugin.get("name") or "") not in LEGACY_DEFAULT_CHAT_PLUGINS
+            )
+        if agent is not None:
+            # An Agent with an explicit tool allowlist must not see unrelated
+            # plugin tools. Keep only plugins that are bound explicitly or
+            # provide at least one tool named in the allowlist.
+            allowed_names = {str(name) for name in (agent.get("tool_allowlist") or []) if str(name).strip()}
+            if allowed_names:
+                bound_plugin_ids = {str(item) for item in (agent.get("plugin_ids") or []) if str(item).strip()}
+
+                def _plugin_tool_names(plugin: dict[str, Any]) -> set[str]:
+                    names: set[str] = {str(name) for name in (plugin.get("tool_names") or [])}
+                    for key in ("deferred_tool_contracts", "tool_contracts", "tools"):
+                        for contract in plugin.get(key) or []:
+                            if isinstance(contract, dict):
+                                for field in ("name", "tool_name", "function_name"):
+                                    if contract.get(field):
+                                        names.add(str(contract[field]))
+                            elif isinstance(contract, str):
+                                names.add(contract)
+                    return names
+
+                def _plugin_visible(plugin: dict[str, Any]) -> bool:
+                    if str(plugin.get("installation_id") or "") in bound_plugin_ids:
+                        return True
+                    return bool(_plugin_tool_names(plugin) & allowed_names)
+
+                plugins = tuple(plugin for plugin in plugins if _plugin_visible(plugin))
         on_demand = bool(user_id) and await uses_on_demand_runtime()
         selected_plugin = None
         if selected_plugin_id:
@@ -110,6 +152,21 @@ class ModelProfileCompiler:
         plugins = tuple({key: value for key, value in plugin.items()
                          if key not in {"standalone_ui_candidate", "deferred_tool_contracts"}}
                         for plugin in plugins)
+        # A plugin registers its tools in the DSH runtime's single tool registry,
+        # and so does the gateway tool bridge for every built-in capability in
+        # ``tools``. The registry rejects a second registration of the same
+        # name, which used to surface as "tool ... is already registered" at
+        # session start. When an explicitly bound plugin provides a tool, the
+        # plugin's definition wins: drop the same-named built-in descriptor.
+        plugin_tool_names: set[str] = set()
+        for plugin in plugins:
+            plugin_tool_names.update(str(name) for name in (plugin.get("tool_names") or []) if str(name).strip())
+        if plugin_tool_names:
+            builtin_names = {tool.name for tool in tools}
+            shadowed = sorted(builtin_names & plugin_tool_names)
+            if shadowed:
+                logger.warning("runtime profile: plugin tools shadow built-in tools: %s", ", ".join(shadowed))
+                tools = tuple(tool for tool in tools if tool.name not in plugin_tool_names)
         presentation = await self._agent_presentation_resolver(tenant_id) if self._agent_presentation_resolver else None
         output_limit = int((instance.get("settings") or {}).get("max_output_tokens") or 0)
         capacity = resolve_capacity(instance["model_name"], instance.get("max_context_tokens"), output_limit)
@@ -282,7 +339,10 @@ class ModelProfileCompiler:
             return ""
         text = str(agent.get("instructions") or "").strip()
         subs = [item for item in (agent.get("sub_agents") or []) if isinstance(item, dict) and item.get("key")]
-        if subs:
+        # Business-pack prompts are compiled with the same roster section, so
+        # the stored prompt already is the final runtime prompt. Only legacy
+        # hand-written agents need the roster appended here.
+        if subs and "## 可调用的业务子 Agent" not in text:
             roster = "\n".join(
                 f"- {item.get('key')}（工具 {delegate_tool_name(str(item.get('key')))}）："
                 f"{str(item.get('description') or '').strip()}"

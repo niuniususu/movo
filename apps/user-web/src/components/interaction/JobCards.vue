@@ -150,7 +150,7 @@ function togglePreview(jobId: string): void {
 }
 function openArtifactOf(jobId: string): void {
   const artifactId = states[jobId]?.detail?.artifactId
-  if (artifactId) requestOpenArtifact(String(artifactId))
+  if (artifactId) requestOpenArtifact(String(artifactId), props.sessionId)
 }
 
 async function start(job: JobDirective): Promise<void> {

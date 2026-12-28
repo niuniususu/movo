@@ -66,6 +66,7 @@ function openDrawer(): void {
   if (open.value) return
   open.value = true
   lockBodyScroll()
+  dispatchDrawerOpened()
   void nextTick(focusPanel)
 }
 
@@ -103,13 +104,28 @@ watch(() => props.closeRequest, (value, oldValue) => {
   if (value > (oldValue || 0) && open.value) closeDrawer()
 })
 
+/* Only one standard-block drawer layer may stay open at a time. */
+const DRAWER_EVENT = 'movo:standard-drawer-opened'
+const drawerInstanceId = `plan:${String((props.block && props.block.id) || '')}`
+function dispatchDrawerOpened(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(DRAWER_EVENT, { detail: { id: drawerInstanceId } }))
+}
+function onOtherDrawerOpened(event: Event): void {
+  const detail = (event as CustomEvent).detail as { id?: string } | undefined
+  if (!detail || detail.id === drawerInstanceId) return
+  if (open.value) closeDrawer()
+}
+
 onMounted(() => {
   if (typeof document !== 'undefined') document.addEventListener('keydown', onDocumentKeydown)
+  if (typeof window !== 'undefined') window.addEventListener(DRAWER_EVENT, onOtherDrawerOpened)
   if (props.openRequest > 0) openDrawer()
 })
 
 onBeforeUnmount(() => {
   if (typeof document !== 'undefined') document.removeEventListener('keydown', onDocumentKeydown)
+  if (typeof window !== 'undefined') window.removeEventListener(DRAWER_EVENT, onOtherDrawerOpened)
   unlockBodyScroll()
 })
 </script>

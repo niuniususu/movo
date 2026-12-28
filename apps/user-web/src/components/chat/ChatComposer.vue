@@ -403,6 +403,7 @@ watch(() => props.allowKnowledge, (allowed) => {
       <div v-if="isNewSessionView" class="composer-welcome-title mb-6 text-center text-4xl font-semibold text-slate-800">
         {{ welcomeTitle }}
       </div>
+      <slot name="capabilities" />
       <ComposerAttachmentPreviews
         :images="pendingImages"
         :documents="pendingDocuments"

@@ -26,6 +26,8 @@ const props = defineProps<{
   messages: any[]
   sessionId?: string
   authToken?: string
+  /** Whether this pane is currently visible; used as a fallback for legacy unscoped requests. */
+  active?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -43,8 +45,24 @@ watch(() => [props.sessionId, props.authToken] as const, ([sessionId, authToken]
 
 watch(artifactOpenRequest, (request) => {
   if (!request || !request.artifactId) return
+  // Several panes stay mounted at once. A request only belongs to the pane
+  // whose conversation asked for it; opening it in every host stacked one
+  // ArtifactDrawer per pane and closing them required one click per layer.
+  if (request.sessionId) {
+    if (String(props.sessionId || '') !== request.sessionId) return
+  }
+  if (props.active === false) return
   activeId.value = request.artifactId
   show.value = true
+})
+
+// A pane that is switched away must not leave its teleported drawer above the
+// newly active conversation.
+watch(() => props.active, (active) => {
+  if (active === false && show.value) {
+    show.value = false
+    activeId.value = null
+  }
 })
 
 const directives = computed(() => collectArtifactDirectives(props.messages || []))

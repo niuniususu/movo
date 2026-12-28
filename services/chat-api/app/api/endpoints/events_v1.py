@@ -25,7 +25,7 @@ from app.api.endpoints.dsh_chat import (
     _accepted_user_message_id,
     _start_chat_completions,
 )
-from app.business_agents import load_published_agent
+from app.business_agents import load_published_agent, routing_candidates, routing_metadata
 from app.core.tenant import resolve_main_id
 
 logger = logging.getLogger(__name__)
@@ -455,6 +455,50 @@ def _public_agent(agent: dict[str, Any]) -> dict[str, Any]:
         "cards": [dict(card) for card in cards if isinstance(card, dict)] if isinstance(cards, list) else [],
         "status": "active",
     }
+
+
+@router.get("/business-agents")
+async def public_business_agent_catalog(
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Routing-enabled business agents + prepared capability entries.
+
+    This is the data behind the new-conversation capability launcher: it only
+    exposes public presentation fields (no instructions, models, tools or
+    knowledge scope) and only agents explicitly opted into default-chat
+    routing. Clicking an entry starts a normal agent-bound turn.
+    """
+    resolved = await _resolve_session_user(authorization if isinstance(authorization, str) else None)
+    tenant_id = resolve_main_id(resolved["main_id"])
+    agents: list[dict[str, Any]] = []
+    for candidate in await routing_candidates(tenant_id):
+        agent = candidate["agent"]
+        meta = candidate["meta"]
+        capabilities = [
+            {
+                "title": str(item.get("title") or "").strip() or str(item.get("prompt") or "")[:24],
+                "description": str(item.get("description") or "").strip(),
+                "prompt": str(item.get("prompt") or "").strip(),
+            }
+            for item in meta["capabilities"]
+        ]
+        if not capabilities:
+            capabilities = [
+                {"title": example[:24], "description": "", "prompt": example}
+                for example in meta["examples"][:4]
+            ]
+        if not capabilities:
+            continue
+        entry = agent.get("entry") if isinstance(agent.get("entry"), dict) else {}
+        agents.append({
+            "key": str(agent.get("key") or ""),
+            "name": str(agent.get("name") or ""),
+            "description": str(agent.get("description") or ""),
+            "icon": str(agent.get("icon") or ""),
+            "welcome": str(entry.get("welcome") or ""),
+            "capabilities": capabilities[:6],
+        })
+    return {"agents": agents}
 
 
 @router.get("/business-agents/{key}")

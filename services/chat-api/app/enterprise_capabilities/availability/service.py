@@ -44,6 +44,13 @@ LOCAL_CAPABILITIES = frozenset({
     "poster.generate@v1",
     "roadbook.generate@v1",
     "bid.start@v1", "bid.section@v1", "bid.finish@v1", "bid.save@v1",
+    # Capabilities implemented in-process by MOVO (no separately configured
+    # provider). Omitting any of these makes unavailable_for_profile drop the
+    # tool from every compiled runtime profile even though the handler exists.
+    "image_design.prepare@v1", "image_design.generate@v1",
+    "intake.extract_brief@v1", "review.check@v1", "trade.compare_offers@v1",
+    "business_pack.status@v1", "business_pack.restart@v1",
+    "roadbook.extract_plan@v1", "roadbook.fulfillment@v1", "roadbook.booking@v1",
 })
 
 

@@ -16,6 +16,13 @@ services:
     image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-admin-api:${MOVO_LOCAL_TAG:-local}
   dsh-runtime-host:
     image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-dsh-runtime-host:${MOVO_LOCAL_TAG:-local}
+  # Document parser: ACR latest + COPY services/document-parser/app delta
+  # (MinerU providers / parser dispatch). Both the API and the celery worker
+  # run this image.
+  document-api:
+    image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-document-parser:${MOVO_LOCAL_TAG:-local}
+  document-worker:
+    image: ${MOVO_LOCAL_IMAGE_PREFIX:-registry.cn-beijing.aliyuncs.com/himovo-cn/movo}-document-parser:${MOVO_LOCAL_TAG:-local}
   # Frontends: ACR latest + COPY apps/<app>/dist -> /usr/share/nginx/html/.
   # The gateway (which proxies to user-web/admin-web) is unchanged.
   user-web:

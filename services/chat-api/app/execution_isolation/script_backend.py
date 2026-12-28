@@ -30,8 +30,22 @@ def task_workspace(message_id: str) -> Path:
 
 
 @contextmanager
-def script_workspace(task_id: str = "", *, digest: str = "") -> Iterator[Path]:
+def script_workspace(task_id: str = "", *, digest: str = "", scope_key: str = "") -> Iterator[Path]:
     if not container_backend_enabled():
+        # Local mode: a conversation-scoped workspace keeps the intermediate
+        # files (e.g. a benchmark's bench.json) available to later script calls
+        # in the same conversation. Without a scope we keep the old one-shot
+        # temporary directory behaviour.
+        if scope_key:
+            root = Path(tempfile.gettempdir()) / "movo_script_workspaces"
+            path = root / hashlib.sha256(scope_key.encode("utf-8")).hexdigest()[:24]
+            path.mkdir(parents=True, exist_ok=True)
+            try:
+                path.chmod(0o777)
+            except OSError:
+                pass
+            yield path
+            return
         with tempfile.TemporaryDirectory(prefix="askai_script_plugin_") as path:
             yield Path(path)
         return

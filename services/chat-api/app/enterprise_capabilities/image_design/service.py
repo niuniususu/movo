@@ -9,6 +9,8 @@ The module knows nothing about travel; poster_generate is the travel-specific ad
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import logging
 import secrets
 import time
@@ -215,6 +217,42 @@ def _combine_style_hint(args: dict[str, Any], llm_proposal: dict[str, Any] | Non
     return text_value("；".join(parts), 500)
 
 
+def _reference_template(
+    category: dict[str, Any], ref_proposals: list[dict[str, Any]], refs: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Distill an uploaded reference image into a reusable, reference-derived template."""
+    for proposal in ref_proposals:
+        if not isinstance(proposal, dict):
+            continue
+        proposal_category = _proposal_category(proposal)
+        if proposal_category and proposal_category["id"] != category["id"]:
+            continue
+        hint = text_value(proposal.get("styleHint"), 300)
+        raw = proposal.get("template") if isinstance(proposal.get("template"), dict) else {}
+        palette = text_value(raw.get("palette"), 300) or hint or "reference palette and contrast"
+        composition = text_value(raw.get("composition"), 300) or hint or "reference composition and layout hierarchy"
+        typography = text_value(raw.get("typography"), 300) or hint or "reference typography and hierarchy"
+        name = text_value(raw.get("name"), 40) or "参考图模板"
+        seed = f"{category['id']}|{hint}|{palette}|{composition}|{typography}".encode("utf-8")
+        preview_url = ""
+        if refs:
+            preview_url = str((refs[0].get("source") or {}).get("url") or "")
+        return {
+            "id": "tpl-ref-" + hashlib.sha1(seed).hexdigest()[:6],
+            "name": name,
+            "mood": "参考图提炼 · 自定义模板",
+            "description": text_value("由上传参考图提炼的专属模板：" + (hint or composition), 280),
+            "palette": palette,
+            "composition": composition,
+            "typography": typography,
+            "compatibleCategories": [category["id"]],
+            "recommendedFor": [category["id"]],
+            "previewUrl": preview_url,
+            "isReferenceDerived": True,
+        }
+    return None
+
+
 def _prepare_sources(
     request: str,
     doc_material: dict[str, Any] | None,
@@ -237,6 +275,113 @@ def _prepare_sources(
     if not sources:
         sources.append({"kind": "category", "label": "业务分类预设", "summary": f"{category['name']} · {category.get('description') or ''}"[:280]})
     return sources[:MAX_SOURCE_COUNT]
+
+
+def _analyze_reference_locally(raw: bytes) -> dict[str, Any] | None:
+    """Deterministic local fallback when no multimodal vision model is configured.
+
+    Extracts dominant palette, aspect ratio and where the image is light vs dark
+    (layout weight) so an uploaded reference still yields a usable template.
+    """
+    try:
+        from PIL import Image
+        from collections import Counter
+
+        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        width, height = image.size
+        if width < 8 or height < 8:
+            return None
+        small = image.resize((96, 96))
+        quantized = small.quantize(colors=6, method=Image.Quantize.MEDIANCUT)
+        palette = quantized.getpalette() or []
+        counts = Counter(quantized.getdata())
+        colors: list[str] = []
+        total = sum(counts.values()) or 1
+        for index, _count in counts.most_common(5):
+            r = palette[index * 3] if index * 3 < len(palette) else 0
+            g = palette[index * 3 + 1] if index * 3 + 1 < len(palette) else 0
+            b = palette[index * 3 + 2] if index * 3 + 2 < len(palette) else 0
+            share = round(100 * counts[index] / total)
+            colors.append(f"#{r:02x}{g:02x}{b:02x}({share}%)")
+        gray = small.convert("L")
+        gw, gh = gray.size
+        pixels = gray.load()
+
+        def mean_region(x0: int, y0: int, x1: int, y1: int) -> float:
+            values = [pixels[x, y] for y in range(y0, y1) for x in range(x0, x1)]
+            return sum(values) / max(1, len(values))
+
+        thirds = [round(mean_region(0, i * gh // 3, gw, (i + 1) * gh // 3)) for i in range(3)]
+        halves = [round(mean_region(0, 0, gw // 2, gh)), round(mean_region(gw // 2, 0, gw, gh))]
+        avg = round(mean_region(0, 0, gw, gh))
+        ratio = width / max(1, height)
+        if ratio < 0.9:
+            orientation = "portrait"
+        elif ratio > 1.1:
+            orientation = "landscape"
+        else:
+            orientation = "square"
+        brightest = max(range(3), key=lambda i: thirds[i])
+        region_name = ["upper third", "middle third", "lower third"][brightest]
+        contrast = "high-contrast" if max(thirds) - min(thirds) > 40 else "balanced"
+        return {
+            "width": width, "height": height, "ratio": round(ratio, 2),
+            "orientation": orientation, "colors": colors, "thirdsLuma": thirds,
+            "halvesLuma": halves, "averageLuma": avg, "brightestRegion": region_name,
+            "contrast": contrast,
+        }
+    except Exception as exc:  # noqa: BLE001 - analysis is best effort
+        logger.warning("image design prepare: local reference analysis failed: %s", str(exc)[:200])
+        return None
+
+
+async def _local_reference_template(category: dict[str, Any], refs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Build a reference-derived template from local image analysis (no vision model needed)."""
+    if not refs:
+        return None
+    path = str(((refs[0].get("vision") or {}).get("object_path") or "")).strip()
+    if not path:
+        return None
+    try:
+        from app.utils.oss_uploader import AliyunOSSUploader
+
+        raw = await asyncio.to_thread(AliyunOSSUploader().read_bytes, path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("image design prepare: local reference read failed: %s", str(exc)[:200])
+        return None
+    analysis = _analyze_reference_locally(raw or b"")
+    if not analysis:
+        return None
+    colors = "、".join(analysis["colors"][:4])
+    palette = (
+        f"reference palette extracted locally: {colors}; overall luma {analysis['averageLuma']} "
+        f"({analysis['contrast']})"
+    )
+    composition = (
+        f"{analysis['orientation']} layout {analysis['width']}x{analysis['height']} (ratio {analysis['ratio']}); "
+        f"luma by third top/middle/bottom = {analysis['thirdsLuma'][0]}/{analysis['thirdsLuma'][1]}/{analysis['thirdsLuma'][2]}, "
+        f"left/right = {analysis['halvesLuma'][0]}/{analysis['halvesLuma'][1]}; brightest region is the {analysis['brightestRegion']}. "
+        "Place the headline and main visual to mirror this light/dark distribution and keep the reference's breathing room."
+    )
+    typography = (
+        "mirror the reference's type hierarchy: high-contrast display headline with compact supporting copy; "
+        "keep text legible on phone screens (local analysis cannot read exact fonts)"
+    )
+    seed = f"{category['id']}|{analysis['colors']}|{analysis['ratio']}|{analysis['thirdsLuma']}".encode("utf-8")
+    return {
+        "id": "tpl-ref-" + hashlib.sha1(seed).hexdigest()[:6],
+        "name": "参考图模板",
+        "mood": "参考图本地提炼 · 配色与版式",
+        "description": f"由上传参考图本地分析提炼的专属模板：主色 {colors}；{analysis['orientation']} 版式；高光重心在 {analysis['brightestRegion']}。",
+        "palette": palette,
+        "composition": composition,
+        "typography": typography,
+        "compatibleCategories": [category["id"]],
+        "recommendedFor": [category["id"]],
+        "previewUrl": str((refs[0].get("source") or {}).get("url") or ""),
+        "isReferenceDerived": True,
+        "analysisSource": "local-palette-layout",
+    }
 
 
 async def image_design_prepare(
@@ -375,10 +520,14 @@ async def image_design_prepare(
         layers.append(llm_proposal.get("fields"))
     fields = merge_derived_fields(category, layers, explicit_fields)
 
+    ref_template = _reference_template(category, ref_proposals, refs)
+    if ref_template is None and refs:
+        ref_template = await _local_reference_template(category, refs)
     try:
-        template, template_notes = _pick_template(category, args, llm_proposal, ref_proposals)
+        picked_template, template_notes = _pick_template(category, args, llm_proposal, ref_proposals)
     except RuntimeError as exc:
         return _failure("invalid_category", str(exc), next="请检查分类预设后重试。")
+    template = ref_template or picked_template
     warnings.extend(template_notes)
     style_hint = _combine_style_hint(args, llm_proposal, ref_proposals)
     options = normalize_options_dict(_raw_options(args))
@@ -388,6 +537,8 @@ async def image_design_prepare(
         category, template, fields, options, style_hint,
         sources=sources, missing=missing, warnings=warnings,
     )
+    if ref_template:
+        snapshot["refTemplate"] = ref_template
     block_id = f"{DEFAULT_DRAWER_PREFIX}{secrets.token_hex(4)}"
     block = {
         "id": block_id,
@@ -401,7 +552,18 @@ async def image_design_prepare(
         "payload": {
             "entryLabel": "设计配置",
             "followUpPrompt": PREPARE_FOLLOW_UP,
-            "steps": drawer_steps(category, template["id"], fields, options, style_hint),
+            # Sent when the user reopens this submitted drawer, changes values
+            # and submits again: regenerate directly from the same drawer
+            # instead of starting a new prepare/confirm round.
+            "resubmitPrompt": (
+                "我已修改设计配置并重新提交（同一张设计确认块的本次提交）。"
+                "请直接调用 image_design_generate，drawerBlockId 使用本次 [块提交] 的 blockId，"
+                "按本次提交的模板、文案和参数重新生成，不要再次调用 image_design_prepare，也不要新建配置块。"
+            ),
+            "steps": drawer_steps(
+                category, template["id"], fields, options, style_hint,
+                extra_templates=[ref_template] if ref_template else None,
+            ),
             "imageDesign": snapshot,
         },
     }
@@ -428,6 +590,7 @@ async def image_design_prepare(
         "categoryName": category["name"],
         "templateId": template["id"],
         "templateName": template["name"],
+        "referenceTemplate": ref_template,
         "fields": fields,
         "options": {key: options[key] for key in ("ratio", "resolution", "count")},
         "missingRequired": snapshot["missingRequired"],
@@ -477,7 +640,18 @@ async def image_design_generate(
     image_block_id = text_value(args.get("imageBlockId"), 64)
     if not image_block_id:
         existing = await _latest_block_of_type(context, ("image",))
-        image_block_id = str((existing or {}).get("id") or "") or DEFAULT_IMAGE_BLOCK_ID
+        # Reuse only a card produced by the SAME assistant message (retries
+        # inside one turn). A new generation turn — including one started by
+        # editing/resubmitting the design config — gets its own image card so
+        # earlier results stay intact and the new card can show live progress.
+        current_message = str(getattr(context, "message_id", "") or "")
+        existing_message = str((existing or {}).get("messageId") or "")
+        reuse = bool(existing) and (not current_message or existing_message == current_message)
+        image_block_id = (
+            str((existing or {}).get("id") or "")
+            if reuse
+            else f"image_design_image_{secrets.token_hex(4)}"
+        )
     if not block_hub.BLOCK_ID_RE.match(image_block_id):
         return _failure("invalid_block_id", "imageBlockId is invalid")
 
@@ -523,7 +697,16 @@ async def image_design_generate(
     template_raw = text_value(values.get("templateId"), 60)
     if not template_raw:
         return _failure("template_required", "确认卡没有选择视觉风格，请重新打开设计配置后选择。", blockId=drawer_id)
-    template = template_strict(category, template_raw)
+    reference_template = marker.get("refTemplate") if isinstance(marker.get("refTemplate"), dict) else None
+    template = None
+    if (
+        isinstance(reference_template, dict)
+        and str(reference_template.get("id") or "") == template_raw
+        and str(category["id"]) in [str(item) for item in (reference_template.get("compatibleCategories") or [])]
+    ):
+        template = reference_template
+    else:
+        template = template_strict(category, template_raw)
     if template is None:
         return _failure(
             "invalid_template",

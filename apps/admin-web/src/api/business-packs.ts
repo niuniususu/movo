@@ -34,9 +34,35 @@ export interface BusinessPackSpec {
   agentDescription: string;
   mode: BusinessPackMode;
   stages: BusinessPackStage[];
+  /** UI component library keys bound to the generated business Agent (pages snapshots). */
+  uiComponents?: string[];
+  /** Business Agent keys bound as callable sub-agents (delegate_to_<key>). */
+  subAgents?: string[];
   constraints: string[];
   domain: Record<string, unknown>;
   examples: string[];
+  /** Default-chat intent routing + one-click capability entries shown on the new-conversation page. */
+  routing?: {
+    enabled?: boolean;
+    keywords?: string[];
+    capabilities?: Array<{ title: string; description?: string; prompt: string }>;
+  };
+  /** WorkBuddy-style marketplace presentation (display name, role, avatar, example prompts). */
+  presentation?: {
+    displayName?: string;
+    profession?: string;
+    displayDescription?: string;
+    avatar?: string;
+    examplePrompts?: string[];
+  };
+  /** Declarative UI recipe compiled into the business Agent entry. */
+  uiKit?: {
+    name?: string;
+    theme?: string;
+    blocks?: string[];
+    components?: string[];
+    copy?: Record<string, string>;
+  };
 }
 
 export interface BaseAgentContract {
@@ -84,12 +110,20 @@ export interface BusinessPackSummary {
   mode?: BusinessPackMode;
   stages: number;
   baseAgents: Array<string | null>;
+  displayName?: string;
+  profession?: string;
+  displayDescription?: string;
+  avatar?: string;
+  examplePrompts?: string[];
+  uiKit?: { name?: string; theme?: string; blocks?: string[]; components?: string[] };
 }
 
 export interface BusinessPackCatalog {
   baseAgents: BaseAgentContract[];
   packs: BusinessPackSummary[];
   standardBlocks: string[];
+  /** Unified capability catalog: standard blocks, A2UI rendered/unsupported lists and renderer protocols. */
+  uiCapabilities?: Record<string, unknown>;
 }
 
 export interface CompiledPublicStage {
@@ -114,6 +148,7 @@ export interface CompiledAgent {
   pages: unknown[];
   flows: unknown[];
   uiBindings: unknown[];
+  subAgents?: Array<{ key: string; name: string; description: string }>;
   entry: {
     businessPack: {
       schemaVersion: number;
@@ -124,6 +159,8 @@ export interface CompiledAgent {
       stages: Array<Record<string, unknown>>;
       [key: string]: unknown;
     };
+    routing?: { enabled?: boolean; keywords?: string[] };
+    capabilities?: Array<{ title: string; description?: string; prompt: string }>;
     [key: string]: unknown;
   };
 }
@@ -141,6 +178,8 @@ export interface CompiledBusinessPack {
     standardBlocks: string[];
     stages: CompiledPublicStage[];
     gates: Array<Record<string, unknown> & { stageId: string }>;
+    uiComponents?: Array<{ key: string; name: string; title: string; kind: string; display: string; description: string }>;
+    subAgents?: Array<{ key: string; name: string; description: string }>;
   };
   warnings: string[];
 }
@@ -166,6 +205,34 @@ export interface BusinessPackDiff {
   fingerprint: string;
   draftFingerprint: string;
   warnings: string[];
+  willOverwriteActive?: boolean;
+  conflict?: {
+    code: string;
+    message: string;
+    reasons: string[];
+    agentId: string;
+    agentKey: string;
+    agentName: string;
+    agentStatus: string;
+    publishedVersion: number;
+    existingPackId: string;
+    packId: string;
+  } | null;
+  packManaged?: boolean;
+  preserved?: {
+    manualTools: string[];
+    pages: number;
+    flows: number;
+    uiBindings: number;
+    subAgents: number;
+  };
+  targetPreview?: {
+    toolAllowlist: string[];
+    pages: string[];
+    subAgents: string[];
+    flows: number;
+    uiBindings: number;
+  };
 }
 
 export interface ApplyDraftResult {
@@ -177,6 +244,14 @@ export interface ApplyDraftResult {
   packVersion: string;
   fingerprint: string;
   warnings: string[];
+  overwritten?: boolean;
+  preserved?: {
+    manualTools: string[];
+    pages: number;
+    flows: number;
+    uiBindings: number;
+    subAgents: number;
+  };
   agent: {
     id: string;
     key: string;
@@ -277,10 +352,14 @@ export async function diffBusinessPackDraft(pack: BusinessPackSpec): Promise<Bus
   return data;
 }
 
-export async function applyBusinessPackDraft(pack: BusinessPackSpec, publish = false): Promise<ApplyDraftResult> {
+export async function applyBusinessPackDraft(
+  pack: BusinessPackSpec,
+  publish = false,
+  confirmOverwrite = false,
+): Promise<ApplyDraftResult> {
   const { data } = await apiClient.post<ApplyDraftResult>(
     '/api/business-packs/apply-draft',
-    { pack, publish },
+    { pack, publish, confirmOverwrite },
     { timeout: 60000 },
   );
   return data;

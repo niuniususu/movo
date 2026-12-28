@@ -283,6 +283,7 @@ async def _start_chat_completions(
     if not text:
         raise HTTPException(status_code=400, detail="A non-empty text message is required")
     output_spec = dict(request.output_spec or {})
+    conversation_id = str(output_spec.get("task_id") or output_spec.get("session_id") or "").strip() or None
     agent: dict[str, Any] | None = None
     if request.agent_key:
         from app.business_agents import load_published_agent
@@ -292,6 +293,15 @@ async def _start_chat_completions(
                 status_code=404,
                 detail={"code": "business_agent_not_found", "message": "业务 Agent 不存在、已停用或尚未发布"},
             )
+    else:
+        # Default chat (no agent specified): hand business requests over to the
+        # matching published business agent so the standard-block flow
+        # (config-drawer → itinerary-plan → artifact → booking choice …) runs
+        # exactly as it does in an agent-bound chat. Standard-block
+        # continuations keep the conversation's bound agent; generic chat
+        # questions still stay with the default assistant.
+        from app.business_agents import auto_route_agent
+        agent = await auto_route_agent(tenant_id, conversation_id, text)
     selected_skill_id = str(output_spec.get("selected_skill_id") or output_spec.get("selectedSkillId") or "").strip()
     if not selected_skill_id and agent:
         selected_skill_id = str(agent.get("default_skill_id") or "").strip()
@@ -309,7 +319,6 @@ async def _start_chat_completions(
         latest.images or latest.documents or latest.knowledge_references
     ):
         raise HTTPException(status_code=400, detail="plugin_command_attachments_not_supported")
-    conversation_id = str(output_spec.get("task_id") or output_spec.get("session_id") or "").strip() or None
     from app.product.operations import govern_chat_selection
     await govern_chat_selection(request, main_id=tenant_id, user_id=user_id,
                                selection=skill_selection, user_message_id=user_message_id)

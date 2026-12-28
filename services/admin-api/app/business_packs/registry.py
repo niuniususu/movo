@@ -21,6 +21,20 @@ COLLECTION = "business_base_agents"
 KIND_AGENT = "agent"
 KIND_META = "meta"
 SPEC_FIELDS = tuple(BaseAgentSpec.model_fields)
+BUILTIN_REV = 2
+
+# v1 built-in uiBlocks (before the shared baseline was introduced). A stored
+# built-in is upgraded only when it still carries exactly the old v1 values, so
+# operator edits are never overwritten.
+_V1_UI_BLOCKS: dict[str, list[str]] = {
+    "intake": ["task", "config-drawer", "clarify", "confirm"],
+    "visual": ["task", "config-drawer", "image"],
+    "planner": ["task", "config-drawer", "itinerary-plan", "outline-plan", "confirm", "risk-list", "checklist"],
+    "research": ["task", "table", "citations", "link-card", "checklist", "risk-list"],
+    "document": ["task", "table", "checklist", "artifact", "artifact-editor", "deliverables", "revision-request", "receipt", "export-menu"],
+    "reviewer": ["task", "checklist", "risk-list", "table", "compare-table", "receipt"],
+    "trade": ["task", "table", "checklist", "confirm", "choice", "risk-list"],
+}
 
 
 def _now() -> str:
@@ -76,14 +90,42 @@ async def _find_doc(db: Any, main_id: str, agent_id: str) -> dict[str, Any] | No
 async def ensure_seeded(db: Any, main_id: str, username: str = "") -> None:
     meta = await db[COLLECTION].find_one({"main_id": main_id, "kind": KIND_META})
     if meta is not None:
+        await _upgrade_builtins(db, main_id, meta)
         return
     for spec in builtin_base_agents():
         if await _find_doc(db, main_id, spec.id) is None:
             await db[COLLECTION].insert_one(_record_doc(spec, main_id=main_id, source="builtin", username=username))
     await db[COLLECTION].insert_one({
         "_id": f"{main_id}:__meta__", "main_id": main_id, "kind": KIND_META,
+        "builtinRev": BUILTIN_REV,
         "created_at": _now(), "updated_at": _now(),
     })
+
+
+async def _upgrade_builtins(db: Any, main_id: str, meta: dict[str, Any]) -> None:
+    """Upgrade untouched v1 built-in contracts to the current defaults once."""
+    if int(meta.get("builtinRev") or 1) >= BUILTIN_REV:
+        return
+    for spec in builtin_base_agents():
+        doc = await _find_doc(db, main_id, spec.id)
+        if not isinstance(doc, dict) or doc.get("source") != "builtin":
+            continue
+        raw_spec = dict(doc.get("spec") or {})
+        if raw_spec.get("uiBlocks") != _V1_UI_BLOCKS.get(spec.id):
+            continue
+        await db[COLLECTION].update_one(
+            {"_id": doc["_id"]},
+            {"$set": {
+                "spec": spec.model_dump(),
+                "revision": int(doc.get("revision") or 1) + 1,
+                "updated_at": _now(),
+                "updated_by": "builtin-upgrade",
+            }},
+        )
+    await db[COLLECTION].update_one(
+        {"_id": meta["_id"]},
+        {"$set": {"builtinRev": BUILTIN_REV, "updated_at": _now()}},
+    )
 
 
 async def list_records(db: Any, main_id: str) -> list[dict[str, Any]]:

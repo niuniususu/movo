@@ -51,6 +51,7 @@ from app.business_pack_runtime.service import business_pack_status, business_pac
 from app.enterprise_capabilities.roadbook import roadbook_generate
 from app.enterprise_capabilities.roadbook.itinerary_ingest import roadbook_extract_plan
 from app.enterprise_capabilities.roadbook.fulfillment import roadbook_fulfillment
+from app.enterprise_capabilities.roadbook.booking import roadbook_booking
 from app.enterprise_capabilities.bid import bid_start, bid_section, bid_finish, bid_save
 from app.enterprise_capabilities.images import generate_images
 from app.enterprise_capabilities.presentation import presentation_create
@@ -346,6 +347,7 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("roadbook.generate@v1", roadbook_generate)
     registry.register("roadbook.extract_plan@v1", roadbook_extract_plan)
     registry.register("roadbook.fulfillment@v1", roadbook_fulfillment)
+    registry.register("roadbook.booking@v1", roadbook_booking)
     registry.register("bid.start@v1", bid_start)
     registry.register("bid.section@v1", bid_section)
     registry.register("bid.finish@v1", bid_finish)

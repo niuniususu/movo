@@ -6,9 +6,13 @@ import type { DocumentInfo } from './types'
 /** Commands supplied by the app coordinator to each visible chat pane. */
 export interface AppChatPaneActions {
   send(key: string, payload: PaneSendPayload): unknown
+  /** One-click start from the new-conversation capability launcher. */
+  useCapability(key: string, payload: { agentKey: string; prompt: string }): unknown
   stop(key: string): unknown
   refreshSession(sessionId: string): unknown
   selectSession(sessionId: string): unknown
+  /** Start a fresh conversation (same action as the sidebar 新建对话 button). */
+  newChat(): unknown
   openSkills(): unknown
   openTools(): unknown
   openKnowledge(): unknown

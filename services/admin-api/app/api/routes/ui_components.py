@@ -29,6 +29,7 @@ from app.api.routes.business_agent_ai import (
     _resolve_chat_model,
 )
 from app.api.time_utils import utc_iso
+from app.business_packs.models import STANDARD_BLOCKS
 from app.core.db import get_db
 
 router = APIRouter()
@@ -96,6 +97,10 @@ def _validate_key(key: Any) -> str:
     text = _text(key, "key", 48, required=True)
     if not KEY_RE.fullmatch(text):
         raise _bad(f"key 必须匹配 {KEY_PATTERN}")
+    if text in STANDARD_BLOCKS:
+        raise _bad(
+            f"key「{text}」与内置标准块重名。标准块由平台统一提供，不需要也不允许用自定义 UI 组件重复实现；请换一个区别于标准块的 key。"
+        )
     return text
 
 

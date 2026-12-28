@@ -491,9 +491,23 @@ const { handleDesktopServerConnected } = useAppStartup({
 
 const chatPaneActions = {
   send: handlePaneSend,
+  useCapability: (key, payload) => {
+    // Explicit agent mode: the user clicked a prepared task on the new-chat
+    // page. Bind the pane to that published business sub-agent, then send the
+    // prepared prompt through the normal turn pipeline (attachments, running
+    // state, stop button, stream recovery all stay identical).
+    chatRuntime.setPaneAgentKey(key, payload.agentKey)
+    return handlePaneSend(key, {
+      text: payload.prompt,
+      images: [],
+      documents: [],
+      knowledgeQaEnabled: false,
+    })
+  },
   stop: handlePaneStop,
   refreshSession: refreshOpenSession,
   selectSession: (id) => selectSession(id),
+  newChat: () => handleSidebarAction('plus'),
   openSkills: openSkillsPage,
   openTools: openToolsPage,
   openKnowledge: openKnowledgePage,

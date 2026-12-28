@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * Standard "对话产出物" drawer: every deliverable of this conversation in one
- * place — regular artifacts produced by tools, server-side job artifacts
- * (`GET /api/job-artifacts?sessionId=`) and editable HTML documents / 路书
- * (`GET /api/artifacts?sessionId=`, T-0096). Everything is durable on the
- * server and survives reloads/restarts.
+ * Standard "文件与成果" drawer: everything this conversation produced OR the
+ * user uploaded — user uploads (images / documents), generated images (image
+ * blocks, e.g. posters), regular artifacts produced by tools, server-side job
+ * artifacts (`GET /api/job-artifacts?sessionId=`) and editable HTML documents
+ * / 路书 (`GET /api/artifacts?sessionId=`, T-0096). Server data is durable and
+ * survives reloads/restarts.
  *
  * `docs` is supplied by InteractionDrawerHost (so the toolbar badge and this
  * drawer always show the same total). When used standalone without the prop
@@ -26,15 +27,41 @@ export interface ConversationArtifactEntry {
   index: number
 }
 
+/** A file the user uploaded in this conversation (image or document). */
+export interface ConversationUploadEntry {
+  key: string
+  artifact: ArtifactItem
+  message: any
+  index: number
+  isImage: boolean
+  src: string
+  name: string
+}
+
+/** One image produced by the conversation (e.g. a generated poster). */
+export interface ConversationImageEntry {
+  key: string
+  src: string
+  title: string
+  subtitle: string
+  blockId: string
+}
+
 const props = withDefaults(defineProps<{
   show: boolean
   entries: ConversationArtifactEntry[]
   jobs: JobArtifactPublic[]
+  uploads?: ConversationUploadEntry[]
+  images?: ConversationImageEntry[]
   loading?: boolean
   /** Server-side editable HTML documents of this conversation (from InteractionDrawerHost). */
   docs?: ArtifactSummary[]
+  /** Conversation that owns this drawer (used to scope the artifact-open request). */
+  sessionId?: string
 }>(), {
   loading: false,
+  uploads: () => [],
+  images: () => [],
 })
 
 const emit = defineEmits<{
@@ -42,6 +69,7 @@ const emit = defineEmits<{
   (e: 'artifact-open', entry: ConversationArtifactEntry): void
   (e: 'artifact-download', artifact: ArtifactItem): void
   (e: 'image-preview', src: string, alt: string): void
+  (e: 'upload-open', entry: ConversationUploadEntry): void
 }>()
 
 const localDocs = ref<ArtifactSummary[]>([])
@@ -50,7 +78,11 @@ let docsTimer: number | undefined
 let docsSeq = 0
 
 const docItems = computed<ArtifactSummary[]>(() => (Array.isArray(props.docs) ? props.docs : localDocs.value))
-const total = computed(() => props.entries.length + props.jobs.length + docItems.value.length)
+const uploadItems = computed<ConversationUploadEntry[]>(() => props.uploads || [])
+const imageItems = computed<ConversationImageEntry[]>(() => props.images || [])
+const total = computed(() =>
+  props.entries.length + props.jobs.length + docItems.value.length + uploadItems.value.length + imageItems.value.length,
+)
 const effectiveLoading = computed(() => Boolean(props.loading) || docsLoading.value)
 
 async function refreshDocs(): Promise<void> {
@@ -140,7 +172,7 @@ function openDoc(doc: ArtifactSummary): void {
   if (!doc || !doc.artifactId) return
   // Close this drawer first, then ask the chat pane to open the ArtifactDrawer.
   emit('update:show', false)
-  requestOpenArtifact(doc.artifactId)
+  requestOpenArtifact(doc.artifactId, props.sessionId || artifactRuntime.sessionId)
 }
 </script>
 
@@ -152,10 +184,10 @@ function openDoc(doc: ArtifactSummary): void {
     class="movo-artifacts-drawer"
     @update:show="(value: boolean) => emit('update:show', value)"
   >
-    <n-drawer-content title="对话产出物" closable body-content-style="padding: 0; overflow: hidden;">
+    <n-drawer-content title="文件与成果" closable body-content-style="padding: 0; overflow: hidden;">
       <div class="cad" data-conversation-artifacts>
         <div v-if="total === 0 && effectiveLoading" class="cad-empty" data-artifacts-loading>
-          <p>正在加载产出物…</p>
+          <p>正在加载文件与成果…</p>
         </div>
         <div v-else-if="total === 0" class="cad-empty" data-artifacts-empty>
           <div class="cad-empty__icon" aria-hidden="true">
@@ -163,14 +195,62 @@ function openDoc(doc: ArtifactSummary): void {
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" />
             </svg>
           </div>
-          <p>本次对话还没有产出物</p>
-          <span>智能体生成的文件、图片和任务结果会汇总到这里。</span>
+          <p>本次对话还没有文件或成果</p>
+          <span>你上传的文件，以及对话生成的图片、文档和结果都会汇总到这里。</span>
         </div>
 
         <template v-else>
-          <p class="cad-summary" data-artifacts-total :data-artifacts-total-count="total">共 {{ total }} 项产出物</p>
+          <p class="cad-summary" data-artifacts-total :data-artifacts-total-count="total">共 {{ total }} 项文件与成果</p>
+          <section v-if="uploadItems.length" class="cad-section" data-artifact-uploads :data-artifact-uploads-count="uploadItems.length">
+            <h4>用户上传</h4>
+            <div
+              v-for="item in uploadItems"
+              :key="item.key"
+              class="cad-row"
+              :data-artifact-upload="item.key"
+              :data-artifact-upload-kind="item.isImage ? 'image' : 'document'"
+            >
+              <button type="button" class="cad-thumb" :title="item.name" @click="emit('upload-open', item)">
+                <img v-if="item.isImage && item.src" :src="item.src" :alt="item.name" loading="lazy" />
+                <svg v-else viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /><path d="M8 13h8M8 17h5" />
+                </svg>
+              </button>
+              <div class="cad-info">
+                <div class="cad-name" :title="item.name">{{ item.name }}</div>
+                <div class="cad-meta"><span>{{ item.isImage ? '上传图片' : '上传文档' }}</span></div>
+              </div>
+              <div class="cad-actions">
+                <button type="button" class="cad-action" @click="emit('upload-open', item)">打开</button>
+              </div>
+            </div>
+          </section>
+          <section v-if="imageItems.length" class="cad-section" data-artifact-images :data-artifact-images-count="imageItems.length">
+            <h4>生成图片</h4>
+            <div
+              v-for="img in imageItems"
+              :key="img.key"
+              class="cad-row cad-row--image"
+              :data-artifact-image="img.blockId"
+              :data-artifact-image-src="img.src"
+            >
+              <button type="button" class="cad-thumb" :title="img.title" @click="emit('image-preview', img.src, img.title)">
+                <img :src="img.src" :alt="img.title" loading="lazy" />
+              </button>
+              <div class="cad-info">
+                <div class="cad-name" :title="img.title">{{ img.title }}</div>
+                <div class="cad-meta">
+                  <span>对话生成</span>
+                  <span v-if="img.subtitle">{{ img.subtitle }}</span>
+                </div>
+              </div>
+              <div class="cad-actions">
+                <button type="button" class="cad-action" @click="emit('image-preview', img.src, img.title)">查看大图</button>
+              </div>
+            </div>
+          </section>
           <section v-if="docItems.length" class="cad-section" data-artifact-docs>
-            <h4>路书文档</h4>
+            <h4>可编辑文档</h4>
             <div
               v-for="doc in docItems"
               :key="doc.artifactId"

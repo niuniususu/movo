@@ -48,6 +48,10 @@ BLOCK_PANEL_KINDS = ("form", "confirm", "choice", "result", "wizard")
 INTERACTION_FAMILY = "interaction"
 # Only a pending interaction block accepts a submission.
 SUBMITTABLE_STATES = ("pending",)
+# Config-like interaction blocks may be reopened after submission: the user
+# edits the same block and submits again (new response replaces the old one).
+# Every other interaction block keeps the single-shot contract.
+RESUBMITTABLE_BLOCK_TYPES = frozenset({"config-drawer", "itinerary-plan"})
 
 # Built-in action keys accepted when a block declares no explicit `actions`.
 DEFAULT_ACTION_KEYS = frozenset({
@@ -583,6 +587,7 @@ def public_block(doc: dict[str, Any]) -> dict[str, Any]:
         "createdAt": iso(doc.get("created_at")),
         "updatedAt": iso(doc.get("updated_at")),
         "conversationId": str(doc.get("conversationId") or doc.get("session_id") or ""),
+        "messageId": str(doc.get("message_id") or ""),
     }
     response = doc.get("response")
     if isinstance(response, dict):
@@ -623,6 +628,7 @@ async def list_blocks(
     main_id: str = "",
     user_id: str | None = None,
     limit: int = 200,
+    message_id: str = "",
 ) -> list[dict[str, Any]]:
     """All visible blocks of one conversation, in creation order."""
     if principal is not None:
@@ -636,6 +642,8 @@ async def list_blocks(
     query: dict[str, Any] = {"main_id": main_id, "conversationId": cid}
     if user_id is not None:
         query["user_id"] = user_id
+    if message_id.strip():
+        query["message_id"] = message_id.strip()
     try:
         cap = max(1, min(int(limit or 200), 500))
     except (TypeError, ValueError):
@@ -833,7 +841,11 @@ async def submit_action(
     if str(doc.get("family") or "") != INTERACTION_FAMILY:
         raise BlockError("block_not_interactive", 409, "only interaction blocks accept action submissions")
     state = str(doc.get("state") or "")
-    if state != "pending":
+    block_type = str(doc.get("type") or "")
+    # Config-like blocks can be edited after submission: resubmitting keeps
+    # state=submitted and replaces response. Everything else remains one-shot.
+    resubmit = state == "submitted" and block_type in RESUBMITTABLE_BLOCK_TYPES
+    if state != "pending" and not resubmit:
         if state == "submitted":
             raise BlockError("block_already_submitted", 409, "block has already been submitted")
         if state == "expired":
@@ -850,13 +862,17 @@ async def submit_action(
     moment = now or _now()
     submitted_at = iso(moment)
     response = {"actionKey": action_key, "values": values, "submittedAt": submitted_at}
-    event: dict[str, Any] = {"type": "submitted", "at": submitted_at, "actionKey": action_key}
+    event: dict[str, Any] = {
+        "type": "resubmitted" if resubmit else "submitted",
+        "at": submitted_at,
+        "actionKey": action_key,
+    }
     if prompt:
         event["prompt"] = prompt
     flt = {
         **query,
         "family": INTERACTION_FAMILY,
-        "state": "pending",
+        "state": state,
         "version": int(doc.get("version") or 0),
     }
     updated = await coll.find_one_and_update(
@@ -874,10 +890,22 @@ async def submit_action(
             raise BlockError("block_not_found", 404, "block not found")
         latest_state = str(latest.get("state") or "")
         if latest_state == "submitted":
+            if resubmit:
+                raise BlockError("block_conflict", 409, "block changed while resubmitting; refresh and try again")
             raise BlockError("block_already_submitted", 409, "block has already been submitted")
         if latest_state == "expired":
             raise BlockError("block_expired", 409, "block has expired")
         raise BlockError("block_conflict", 409, "block changed while submitting; refresh and try again")
+    if resubmit:
+        # A confirmation already advanced the pack run. Let the runtime guard
+        # rewind when this edit invalidates work after the owning stage (for
+        # example a changed roadmap config must re-plan before regenerating).
+        try:
+            from app.business_pack_runtime.guard import rewind_for_resubmitted_block
+
+            await rewind_for_resubmitted_block(updated, now=moment)
+        except Exception:  # noqa: BLE001 - the block update itself already succeeded
+            logger.exception("business pack rewind after resubmit failed block=%s", block_id)
     return public_block(updated)
 
 

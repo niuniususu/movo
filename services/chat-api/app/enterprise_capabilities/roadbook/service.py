@@ -392,35 +392,47 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
     """Render an editable roadbook HTML artifact from a submitted config drawer and a plan."""
     args = arguments if isinstance(arguments, dict) else {}
     drawer_explicit = _text(args.get("drawerBlockId"), 64)
+    drawer_doc: dict[str, Any] | None = None
+    drawer_error: dict[str, Any] | None = None
     if drawer_explicit:
         drawer_doc = await _read_owned_block(drawer_explicit, context)
         if drawer_doc is None:
-            return {"success": False, "ok": False, "code": "config_drawer_not_found",
-                    "message": f"未找到路书配置抽屉块 {drawer_explicit}，请让用户通过右上角入口打开配置抽屉并提交。"}
+            drawer_error = {"success": False, "ok": False, "code": "config_drawer_not_found",
+                            "message": f"未找到路书配置抽屉块 {drawer_explicit}，请让用户通过右上角入口打开配置抽屉并提交。"}
     else:
         drawer_doc = await _latest_block_of_type(context, ("config-drawer",))
-    if drawer_doc is None:
-        return {
+    if drawer_doc is None and not drawer_explicit:
+        # The upload-entry flow (roadbook_extract_plan) goes straight to the
+        # confirmed itinerary-plan without a config drawer; it is allowed to
+        # fall back to fields derived from that confirmed plan below.
+        drawer_error = {
             "success": False, "ok": False, "code": "config_drawer_not_found",
             "message": "本会话还没有路书配置抽屉，不能生成路书。",
             "next": "先调用 ui_block 渲染 config-drawer（模板 + 行程表单），等用户在右上角抽屉提交后再调用 roadbook_generate。",
         }
-    response = drawer_doc.get("response")
-    if not isinstance(response, dict) or not isinstance(response.get("values"), dict):
-        return {
-            "success": False, "ok": False, "code": "config_drawer_not_submitted",
-            "blockId": str(drawer_doc.get("id") or ""),
-            "message": "用户尚未在路书配置抽屉中确认并提交，不能生成路书。",
-            "next": "请让用户点击对话里的「路书配置」卡片（或页面右上角入口），在抽屉里完成模板与行程需求后点「确认并生成路书」；收到 [块提交] 后先渲染 itinerary-plan 行程规划卡并等用户确认，再调用 roadbook_generate。",
-        }
-    values = response["values"] if isinstance(response["values"], dict) else {}
-    fields = _fields_from_response(values)
-    if not fields.get("destination") and not fields.get("days"):
-        return {
-            "success": False, "ok": False, "code": "config_fields_missing",
-            "message": "已提交的路书配置缺少目的地等必要信息，无法生成。",
-            "next": "请让用户在配置抽屉里补全目的地 / 出发日期 / 天数后重新提交（可新建一个配置抽屉块）。",
-        }
+    if drawer_doc is not None:
+        response = drawer_doc.get("response")
+        if not isinstance(response, dict) or not isinstance(response.get("values"), dict):
+            return {
+                "success": False, "ok": False, "code": "config_drawer_not_submitted",
+                "blockId": str(drawer_doc.get("id") or ""),
+                "message": "用户尚未在路书配置抽屉中确认并提交，不能生成路书。",
+                "next": "请让用户点击对话里的「路书配置」卡片（或页面右上角入口），在抽屉里完成模板与行程需求后点「确认并生成路书」；收到 [块提交] 后先渲染 itinerary-plan 行程规划卡并等用户确认，再调用 roadbook_generate。",
+            }
+        values = response["values"] if isinstance(response["values"], dict) else {}
+        fields = _fields_from_response(values)
+        if not fields.get("destination") and not fields.get("days"):
+            return {
+                "success": False, "ok": False, "code": "config_fields_missing",
+                "message": "已提交的路书配置缺少目的地等必要信息，无法生成。",
+                "next": "请让用户在配置抽屉里补全目的地 / 出发日期 / 天数后重新提交（可新建一个配置抽屉块）。",
+            }
+    else:
+        # An explicitly named drawer that cannot be found is still an error.
+        if drawer_explicit and drawer_error:
+            return drawer_error
+        values = {}
+        fields = {}
 
     # Confirmed-plan gate: the itinerary must be rendered as a standard
     # `itinerary-plan` block and explicitly confirmed by the user before any
@@ -450,13 +462,21 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
                 "actionKey": plan_action, "message": "用户没有确认当前行程规划，不能生成路书。",
                 "next": "用户提交了修改意见或取消了行程：请按意见调整行程并重新渲染新的 itinerary-plan 块（新 id、state=pending）后再次等待确认；不要调用 roadbook_generate。"}
     plan_payload = plan_doc.get("payload") if isinstance(plan_doc.get("payload"), dict) else {}
-    plan = plan_payload.get("plan") if isinstance(plan_payload.get("plan"), dict) else {}
+    original_plan = plan_payload.get("plan") if isinstance(plan_payload.get("plan"), dict) else {}
+    plan = original_plan
     # A user may have manually edited the itinerary in the card before confirming:
     # the edited plan travels in response.values.plan and takes precedence.
     edited_plan = plan_values.get("plan") if isinstance(plan_values, dict) else None
     edited_trip = plan_values.get("trip") if isinstance(plan_values, dict) and isinstance(plan_values.get("trip"), dict) else {}
+    edited_title = ""
     if isinstance(edited_plan, dict) and isinstance(edited_plan.get("days"), list) and edited_plan.get("days"):
         plan = edited_plan
+        # An explicit user edit of the plan title must win over the title the
+        # agent passes in arguments (it usually repeats the previous roadbook
+        # title, which would silently discard the user's change).
+        candidate_title = _text(edited_plan.get("title"), 120)
+        if candidate_title and candidate_title != _text(original_plan.get("title"), 120):
+            edited_title = candidate_title
         if edited_trip:
             plan_payload = {**plan_payload, "trip": edited_trip}
             # 用户在行程规划卡里手改过的行程字段优先于配置抽屉里的旧值：
@@ -484,6 +504,25 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
                 "message": "已确认的行程规划缺少每日行程数据，无法生成路书。",
                 "next": "请重新渲染 itinerary-plan，payload.plan.days 至少包含一天完整安排，再让用户确认。"}
     plan_meta = plan_payload.get("trip") if isinstance(plan_payload.get("trip"), dict) else {}
+    if drawer_doc is None:
+        # Upload-entry fallback: derive the roadbook fields from the confirmed
+        # itinerary-plan trip metadata (same keys the config drawer submits).
+        trip_fallback = {
+            "destination": plan_meta.get("destination") or plan.get("destination") or "",
+            "startDate": plan_meta.get("dateRange") or plan_meta.get("startDate") or plan.get("startDate") or "",
+            "days": plan_meta.get("days") or len(plan.get("days") or []),
+            "travelers": plan_meta.get("travelers") or "",
+            "budget": plan_meta.get("budget") or "",
+            "pace": plan_meta.get("pace") or "",
+            "transport": plan_meta.get("transport") or "",
+            "interests": plan_meta.get("interests") if isinstance(plan_meta.get("interests"), list) else "",
+            "notes": plan_meta.get("notes") or "",
+        }
+        if isinstance(edited_trip, dict):
+            for key in ("destination", "dateRange", "startDate", "days", "travelers", "budget", "pace", "transport", "interests", "notes"):
+                if edited_trip.get(key) not in (None, "", []):
+                    trip_fallback[key] = edited_trip[key]
+        fields = _fields_from_response({"fields": trip_fallback})
     plan_block_id = str(plan_doc.get("id") or "")
     template_raw = (_text(args.get("templateId"), 60) or _text(values.get("templateId"), 60)
                     or _text(plan_payload.get("templateId"), 60) or _text(plan_meta.get("templateId"), 60))
@@ -505,7 +544,7 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
             template_note = "未指定模板，使用推荐模板"
 
     days = fields.get("days") or (len(plan.get("days")) if isinstance(plan.get("days"), list) else 0) or 3
-    title = (_text(args.get("title"), 120) or _text(plan.get("title"), 120)
+    title = (edited_title or _text(args.get("title"), 120) or _text(plan.get("title"), 120)
              or _text(plan_payload.get("title"), 120) or fields.get("title")
              or f"{fields.get('destination') or '我的旅行'} {days} 天路书")
     data = _normalize_plan(plan, fields, title)

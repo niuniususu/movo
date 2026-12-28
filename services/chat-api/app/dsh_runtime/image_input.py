@@ -22,7 +22,23 @@ async def image_content_blocks(images: list[dict[str, Any]], *, user_id: str) ->
     for image in images:
         path = str(image.get("object_path") or "").strip()
         media_type = str(image.get("content_type") or "").lower()
-        if not path.startswith(f"{user_id}/") or media_type not in _IMAGE_TYPES:
+        owned = path.startswith(f"{user_id}/")
+        if not owned:
+            # Chat uploads now live in AssetHub: object keys are
+            # ``assets/<main_id>/<asset_id>/vN-<sha>.png`` and ownership is
+            # recorded in chat_uploads (user_id + main_id).
+            try:
+                from app.core.db import get_db
+
+                row = await get_db()["chat_uploads"].find_one(
+                    {"_id": path}, {"user_id": 1, "content_type": 1},
+                )
+            except Exception:  # noqa: BLE001 - lookup failure must deny
+                row = None
+            if isinstance(row, dict) and str(row.get("user_id") or "") == user_id:
+                owned = True
+                media_type = media_type or str(row.get("content_type") or "").lower()
+        if not owned or media_type not in _IMAGE_TYPES:
             raise ValueError("Image upload does not belong to the current user or has an unsupported type")
         raw = await asyncio.to_thread(uploader.read_bytes, path)
         if not raw or len(raw) > 50 * 1024 * 1024:

@@ -132,11 +132,17 @@ export async function submitMovoBlockAction(
   return block
 }
 
-/** GET all blocks of a conversation (empty when conversationId is missing). */
-export async function listMovoBlocks(conversationId: string, authToken?: string): Promise<BlockEnvelope[]> {
+/**
+ * GET blocks of a conversation (empty when conversationId is missing).
+ * `messageId` narrows the list to blocks produced by one assistant message —
+ * used by the live chat to discover a running block (e.g. image generation)
+ * before the tool finishes and its directive is persisted.
+ */
+export async function listMovoBlocks(conversationId: string, authToken?: string, messageId?: string): Promise<BlockEnvelope[]> {
   const conversation = typeof conversationId === 'string' ? conversationId.trim() : ''
   if (!conversation) return []
-  const search = `conversationId=${encodeURIComponent(conversation)}`
+  let search = `conversationId=${encodeURIComponent(conversation)}`
+  if (typeof messageId === 'string' && messageId.trim()) search += `&messageId=${encodeURIComponent(messageId.trim())}`
   const response = await fetch(`${API_BASE}/movo-ui/blocks?${search}`, {
     method: 'GET',
     headers: { Accept: 'application/json', ...authHeaders(authToken) },

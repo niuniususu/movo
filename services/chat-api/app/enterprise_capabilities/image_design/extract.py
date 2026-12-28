@@ -210,7 +210,7 @@ def reference_image_prompt(*, hint_category_id: str = "") -> str:
     return (
         "You are a visual design researcher. Analyze the one reference image as a reference for making a NEW design. "
         "Return ONLY one JSON object (no markdown fence, no commentary):\n"
-        '{"categoryId":"travel|tech|food|social","templateId":"tpl-...","styleHint":"...","fields":{...},"notes":[]}\n\n'
+        '{"categoryId":"travel|tech|food|social","templateId":"tpl-...","styleHint":"...","template":{"name":"...","palette":"...","composition":"...","typography":"..."},"fields":{...},"notes":[]}\n\n'
         "Allowed business categories and exact field keys:\n"
         + category_prompt_text()
         + "\nAllowed visual styles:\n"
@@ -220,6 +220,7 @@ def reference_image_prompt(*, hint_category_id: str = "") -> str:
         "- fields: reuse ONLY clearly legible, factual copy that fits the chosen category (for example a headline, subtitle, destination, dishes or product). "
         "Never transcribe brand logos, watermarks, contact details or QR content. Omit unknown fields; do not guess.\n"
         "- templateId: nearest allowed style id for the image's palette, composition and typography. styleHint: describe palette, composition and type mood in Chinese, without brand names.\n"
+        "- template: describe the reusable visual template distilled from this reference (NOT its brand or exact artwork): name a short Chinese template name, palette (colours and contrast), composition (layout grid, hero placement, decoration) and typography (display style, hierarchy). Write palette/composition/typography in English as reusable art direction.\n"
         "- Do not copy copyrighted characters or the exact artwork; extract direction and reusable facts only.\n"
         "- notes: Chinese notes on what was legible or uncertain."
     )

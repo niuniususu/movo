@@ -1,0 +1,52 @@
+/* ============================================================================
+ * MOVO · conversation card tokens (the `--m-*` vocabulary)
+ * ----------------------------------------------------------------------------
+ * `components/blocks/**` and the legacy interaction/artifact cards have always
+ * consumed `--m-*` variables, but no stylesheet defined them. Every consumer
+ * therefore rendered its own hard-coded fallback (`--m-bg-soft` alone carried
+ * four different fallbacks: #f3f4f6 / #f9fafb / #eef2f7 / #f8fafc).
+ *
+ * This file is the single bridge from that vocabulary to the app's own theme
+ * tokens (`--mv-*`, incl. the `data-mv-theme` packages). It changes no layout:
+ * it only makes the existing fallbacks agree and lets theme packages reach
+ * the cards. A2UI already aliases through `--a2-*` -> `--mv-*` (a2ui.css).
+ *
+ * Dark mode (html.theme-dark): `--mv-*` keep their light values by design;
+ * before this file the `--m-*` fallbacks were light too, so nothing regresses.
+ * New card code must use these tokens, never a literal colour.
+ * ========================================================================== */
+
+:root {
+  /* surfaces / text */
+  --m-bg: var(--mv-surface);
+  --m-bg-soft: var(--mv-surface-2);
+  --m-bg-subtle: var(--mv-surface-3);
+  --m-text: var(--mv-text);
+  --m-text-strong: var(--mv-text-strong);
+  --m-muted: var(--mv-text-muted);
+  --m-border: var(--mv-border);
+  --m-border-strong: var(--mv-border-strong);
+
+  /* brand */
+  --m-primary: var(--mv-brand);
+  --m-primary-hover: var(--mv-brand-hover);
+  --m-primary-light: var(--mv-brand-soft-strong);
+  --m-primary-soft: var(--mv-brand-soft);
+  --m-primary-border: color-mix(in srgb, var(--mv-brand) 32%, var(--mv-surface));
+
+  /* status */
+  --m-success: var(--mv-success);
+  --m-success-soft: color-mix(in srgb, var(--mv-success) 11%, var(--mv-surface));
+  --m-success-border: color-mix(in srgb, var(--mv-success) 28%, var(--mv-surface));
+  --m-positive: var(--mv-success);
+  --m-positive-soft: color-mix(in srgb, var(--mv-success) 11%, var(--mv-surface));
+  --m-warning: var(--mv-warning);
+  --m-warning-soft: color-mix(in srgb, var(--mv-warning) 11%, var(--mv-surface));
+  --m-warning-border: color-mix(in srgb, var(--mv-warning) 28%, var(--mv-surface));
+  --m-danger: var(--mv-danger);
+  --m-danger-soft: color-mix(in srgb, var(--mv-danger) 9%, var(--mv-surface));
+  --m-danger-border: color-mix(in srgb, var(--mv-danger) 26%, var(--mv-surface));
+
+  /* geometry (only the variables the cards actually consume) */
+  --m-radius-sm: var(--mv-radius-sm);
+}

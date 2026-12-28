@@ -242,9 +242,17 @@ class DshTurnRunner:
                     extra={"event": "movo.ui.agent_binding_failed", "message_id": message_id},
                 )
                 agent_binding = None
-            if isinstance(agent_binding, dict):
-                resolved_key = str(agent_binding.get("agent_key") or "").strip()
-                agent_key = resolved_key or None
+            # The turn context names the business sub-agent that actually owns
+            # THIS turn ("" for the generic assistant). Prefer it over the last
+            # conversation binding so blocks produced by a generic turn are not
+            # stamped with an older business agent.
+            explicit_turn_agent = "agent_key" in (turn_context or {})
+            if explicit_turn_agent:
+                agent_key = str((turn_context or {}).get("agent_key") or "").strip() or None
+            binding_key = str((agent_binding or {}).get("agent_key") or "").strip() if isinstance(agent_binding, dict) else ""
+            if agent_key is None and not explicit_turn_agent and binding_key:
+                agent_key = binding_key
+            if isinstance(agent_binding, dict) and (not explicit_turn_agent or binding_key == (agent_key or "")):
                 try:
                     agent_version = int(agent_binding.get("agent_version") or 0) or None
                 except (TypeError, ValueError):

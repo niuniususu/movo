@@ -50,8 +50,8 @@
               <span class="pack-id">{{ summary.id }}</span>
               <span class="mode-pill" :class="summaryMode(summary)">{{ summaryMode(summary) === 'custom' ? t('businessPacks.mode.custom') : t('businessPacks.mode.composed') }}</span>
             </div>
-            <strong>{{ summary.name }}</strong>
-            <p>{{ summary.description }}</p>
+            <strong>{{ summary.displayName || summary.name }}</strong>
+            <p>{{ summary.profession ? summary.profession + ' · ' : '' }}{{ summary.displayDescription || summary.description }}</p>
             <div class="pack-card-foot">
               <span>v{{ summary.version }}</span>
               <span>{{ t('businessPacks.rail.stageCount', { count: summary.stages }) }}</span>
@@ -67,13 +67,15 @@
 
       <main class="pack-main">
         <n-spin :show="loadingPack">
-          <BusinessPackEditor
-            v-if="pack"
-            v-model:pack="editorPack"
-            :base-agents="baseAgents"
-            :standard-blocks="standardBlocks"
-            @active-stage="activeStageId = $event"
-          />
+              <BusinessPackEditor
+                v-if="pack"
+                v-model:pack="editorPack"
+                :base-agents="baseAgents"
+                :standard-blocks="standardBlocks"
+                :ui-components="uiComponents"
+                :sub-agents="subAgentOptions"
+                @active-stage="activeStageId = $event"
+              />
           <div v-else class="main-loading">{{ t('status.loading') }}</div>
         </n-spin>
       </main>
@@ -156,6 +158,16 @@
                 {{ t('actions.applyPublishConfirm', { version: nextVersion }) }}
               </n-popconfirm>
             </div>
+            <n-alert v-if="diff?.willOverwriteActive" type="warning" :bordered="false" class="conflict-alert">
+              <div class="conflict-title">⚠ 将覆盖已有业务 Agent「{{ diff.agentName }}」（{{ diff.agentKey }}）</div>
+              <div v-for="reason in (diff.conflict?.reasons || [])" :key="reason" class="conflict-reason">· {{ reason }}</div>
+              <div v-if="diff.preserved" class="conflict-reason">
+                保留：手工工具 {{ diff.preserved.manualTools.length }} 个、手工 UI 页面 {{ diff.preserved.pages }} 个、flows {{ diff.preserved.flows }} 条、uiBindings {{ diff.preserved.uiBindings }} 条、其它子 Agent {{ diff.preserved.subAgents }} 个
+              </div>
+              <n-checkbox v-model:checked="overwriteConfirmed" class="conflict-check">
+                我确认覆盖：业务包生成的提示词与工具将以本包为准
+              </n-checkbox>
+            </n-alert>
             <p v-if="applyBlockedReason" class="apply-tip">{{ applyBlockedReason }}</p>
           </footer>
         </div>
@@ -167,7 +179,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NAlert, NButton, NPopconfirm, NSpin, NTabPane, NTabs, useMessage } from 'naive-ui';
+import { NAlert, NButton, NCheckbox, NPopconfirm, NSpin, NTabPane, NTabs, useMessage } from 'naive-ui';
 import { t } from '@/composables/i18n';
 import {
   applyBusinessPackDraft,
@@ -185,9 +197,11 @@ import {
 } from '@/api/business-packs';
 import {
   activateBusinessAgentVersion,
+  fetchBusinessAgents,
   fetchBusinessAgentVersions,
   type BusinessAgentVersion,
 } from '@/api/business-agents';
+import { listUiComponents, type UiComponent } from '@/api/ui-components';
 import BusinessPackEditor from './BusinessPackEditor.vue';
 import BusinessPackCompiledPreview from './BusinessPackCompiledPreview.vue';
 import BusinessPackDiffView from './BusinessPackDiffView.vue';
@@ -201,6 +215,8 @@ const router = useRouter();
 const loadingCatalog = ref(true);
 const catalogError = ref('');
 const baseAgents = ref<BaseAgentContract[]>([]);
+const uiComponents = ref<UiComponent[]>([]);
+const subAgentOptions = ref<Array<{ key: string; name: string; description: string }>>([]);
 const standardBlocks = ref<string[]>([]);
 const packs = ref<BusinessPackSummary[]>([]);
 const activePackId = ref('');
@@ -230,6 +246,7 @@ const appliedAgentId = ref<string | null>(null);
 const applyBusy = ref(false);
 const publishIntent = ref(false);
 const rollbackBusy = ref<number | null>(null);
+const overwriteConfirmed = ref(false);
 
 let compileTimer: number | undefined;
 let compileSeq = 0;
@@ -356,6 +373,7 @@ function resetInspection(): void {
   rollbackBusy.value = null;
   applyBusy.value = false;
   publishIntent.value = false;
+  overwriteConfirmed.value = false;
 }
 
 async function loadCatalog(): Promise<void> {
@@ -366,6 +384,14 @@ async function loadCatalog(): Promise<void> {
     baseAgents.value = data.baseAgents || [];
     standardBlocks.value = data.standardBlocks || [];
     packs.value = data.packs || [];
+    const [components, agents] = await Promise.all([
+      listUiComponents().catch(() => [] as UiComponent[]),
+      fetchBusinessAgents().catch(() => [] as any[]),
+    ]);
+    uiComponents.value = components || [];
+    subAgentOptions.value = (agents || []).map((agent: any) => ({
+      key: agent.key, name: agent.name || agent.key, description: agent.description || '',
+    }));
   } catch (error: any) {
     catalogError.value = `${t('businessPacks.catalogFailed')}: ${errorSummary(error)}`;
   } finally {
@@ -438,6 +464,7 @@ async function loadDiff(switchTab = false): Promise<void> {
     const result = await diffBusinessPackDraft(JSON.parse(JSON.stringify(pack.value)) as BusinessPackSpec);
     if (seq !== diffSeq) return;
     diff.value = result;
+    overwriteConfirmed.value = false;
     if (result.agentId) {
       appliedAgentId.value = result.agentId;
       await loadVersions();
@@ -517,12 +544,15 @@ async function applyCurrent(publish: boolean): Promise<void> {
   applyBusy.value = true;
   const seq = compileSeq;
   try {
-    const result = await applyBusinessPackDraft(JSON.parse(JSON.stringify(pack.value)) as BusinessPackSpec, publish);
+    const result = await applyBusinessPackDraft(
+      JSON.parse(JSON.stringify(pack.value)) as BusinessPackSpec, publish, overwriteConfirmed.value,
+    );
     appliedAgentId.value = result.agent.id;
     baselineJson.value = JSON.stringify(pack.value);
     message.success(publish
       ? t('actions.appliedPublish', { version: result.publishedVersion })
       : t('actions.appliedDraft'));
+    overwriteConfirmed.value = false;
     diff.value = null;
     diffRequested.value = false;
     runtime.value = null;
@@ -651,6 +681,10 @@ onBeforeUnmount(() => {
 .apply-buttons > * { flex: 1; min-width: 126px; }
 .apply-buttons :deep(.n-button) { width: 100%; }
 .apply-tip { margin: 0; color: #a36b18; font-size: 10px; line-height: 1.4; }
+.conflict-alert { border-radius: 10px; font-size: 11px; line-height: 1.55; }
+.conflict-title { font-weight: 700; margin-bottom: 4px; }
+.conflict-reason { color: #7a5a1c; }
+.conflict-check { margin-top: 6px; }
 @media (max-width: 1260px) {
   .wb-grid { grid-template-columns: 216px minmax(0, 1fr); }
   .inspector { grid-column: 1 / -1; }

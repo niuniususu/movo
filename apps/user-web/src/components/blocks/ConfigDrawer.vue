@@ -23,7 +23,9 @@ const props = withDefaults(defineProps<{
   submitError?: string
   /** Monotonic nonce from drawerRegistry: >0 means "open now" (from an inline card). */
   openRequest?: number
-}>(), { submitting: false, submitError: '', openRequest: 0 })
+  /** Bumped by ChatBlocks after a successful submit: close this drawer. */
+  closeRequest?: number
+}>(), { submitting: false, submitError: '', openRequest: 0, closeRequest: 0 })
 
 const emit = defineEmits<{
   (e: 'submit', payload: BlockSubmit): void
@@ -116,6 +118,19 @@ const title = computed(() => asString(meta.value.title).trim() || '配置')
 const subtitle = computed(() => asString(meta.value.subtitle).trim())
 const entryLabel = computed(() => asString(payload.value.entryLabel).trim() || asString(meta.value.title).trim() || '配置')
 const followUpPrompt = computed(() => asString(payload.value.followUpPrompt).trim() || DEFAULT_FOLLOW_UP)
+/**
+ * Prompt used when an already-submitted drawer is edited and submitted again.
+ * An image-design drawer regenerates directly from itself (no new prepare
+ * round); other flows keep their normal follow-up prompt.
+ */
+const resubmitPrompt = computed(() => {
+  const explicit = asString(payload.value.resubmitPrompt).trim()
+  if (explicit) return explicit
+  if (isRecord(payload.value.imageDesign)) {
+    return '我已修改设计配置并重新提交（同一张设计确认块的本次提交）。请直接调用 image_design_generate，drawerBlockId 使用本次 [块提交] 的 blockId，按本次提交的模板、文案和参数重新生成，不要再次调用 image_design_prepare，也不要新建配置块。'
+  }
+  return followUpPrompt.value
+})
 const submitLabel = computed(() => asString(configStep.value.submitLabel).trim() || asString(payload.value.submitLabel).trim() || '确认并生成海报')
 const templateTitle = computed(() => asString(templateStep.value.title).trim() || '选择模板')
 const configTitle = computed(() => asString(configStep.value.title).trim() || '确认配置信息')
@@ -183,8 +198,16 @@ const state = computed(() => asString(props.block && props.block.state).trim())
 const effectiveState = computed(() => state.value || 'pending')
 const response = computed<AnyRecord>(() => asRecord(props.block && props.block.response))
 const hasResponse = computed(() => Object.keys(response.value).length > 0)
-const editable = computed(() => !hasResponse.value && effectiveState.value === 'pending')
 const showSummary = computed(() => effectiveState.value === 'submitted' || hasResponse.value)
+/** Submitted configurations stay editable: reopen the same drawer, change values, submit again. */
+const canModify = computed(() =>
+  hasResponse.value && !['expired', 'cancelled', 'failed', 'error'].includes(effectiveState.value),
+)
+const editMode = ref(false)
+const editable = computed(() =>
+  (!hasResponse.value && effectiveState.value === 'pending')
+  || (editMode.value && canModify.value),
+)
 
 const TRIGGER_STATE_TEXT: Record<string, string> = {
   pending: '待配置', submitted: '已提交', running: '生成中', done: '已完成',
@@ -202,7 +225,7 @@ const previewFailed = reactive(new Set<string>())
 const panelRef = ref<HTMLElement | null>(null)
 
 const stepKey = computed(() => {
-  if (showSummary.value) return 'config'
+  if (showSummary.value && !editable.value) return 'config'
   return stepIndex.value === 0 ? 'template' : 'config'
 })
 
@@ -231,6 +254,7 @@ function resetLocalState(): void {
   stepIndex.value = 0
   showErrors.value = false
   previewFailed.clear()
+  editMode.value = false
 }
 
 // Initialise ONLY when the block identity changes: polling updates for the same
@@ -295,6 +319,19 @@ function goPrev(): void {
   stepIndex.value = 0
 }
 
+/** Summary → edit mode: keep the recorded values as the starting point. */
+function startEditing(): void {
+  if (!canModify.value) return
+  resetLocalState()
+  editMode.value = true
+  stepIndex.value = 0
+}
+
+function cancelEditing(): void {
+  resetLocalState()
+  editMode.value = false
+}
+
 function onPrimarySubmit(): void {
   if (!editable.value || props.submitting || stepIndex.value !== 1) return
   showErrors.value = true
@@ -313,7 +350,7 @@ function onPrimarySubmit(): void {
       options,
       fields,
     },
-    prompt: followUpPrompt.value,
+    prompt: editMode.value ? resubmitPrompt.value : followUpPrompt.value,
   })
 }
 
@@ -338,12 +375,14 @@ const summary = computed(() => {
       const hit = o.options.find((x) => x.value === rawStr)
       if (hit) valueLabel = hit.label
     }
-    if (valueLabel === '') valueLabel = '—'
+    if (valueLabel === '') continue
     options.push({ name: o.name, label: o.label, value: rawStr, valueLabel })
   }
   for (const [key, raw] of Object.entries(respOptions)) {
     if (seenOptions.has(key)) continue
-    options.push({ name: key, label: key, value: asString(raw), valueLabel: formatDisplayValue(raw) })
+    const valueLabel = formatDisplayValue(raw)
+    if (valueLabel === '' || valueLabel === '—' || valueLabel === '-') continue
+    options.push({ name: key, label: key, value: asString(raw), valueLabel })
   }
   const fields: SummaryFieldRow[] = []
   const seenFields = new Set<string>()
@@ -351,11 +390,16 @@ const summary = computed(() => {
     seenFields.add(f.name)
     const raw = Object.prototype.hasOwnProperty.call(respFields, f.name) ? respFields[f.name] : fieldValues[f.name]
     const text = f.type === 'checkbox' ? (toChecked(raw) ? '是' : '否') : formatDisplayValue(raw)
+    // Only show fields that actually carry a value: empty placeholders ("—")
+    // made a submitted summary look broken when many optional fields exist.
+    if (text === '' || text === '—' || text === '-') continue
     fields.push({ name: f.name, label: f.label, value: text })
   }
   for (const [key, raw] of Object.entries(respFields)) {
     if (seenFields.has(key)) continue
-    fields.push({ name: key, label: key, value: formatDisplayValue(raw) })
+    const text = formatDisplayValue(raw)
+    if (text === '' || text === '—' || text === '-') continue
+    fields.push({ name: key, label: key, value: text })
   }
   return {
     templateId: tplId,
@@ -373,7 +417,7 @@ const summaryStatusText = computed(() => {
   const s = effectiveState.value
   if (s === 'done') return '已生成'
   if (s === 'running') return 'Agent 正在生成…'
-  if (s === 'submitted') return '已提交，等待 Agent 生成海报'
+  if (s === 'submitted') return '已提交，等待 Agent 处理'
   if (s === 'failed' || s === 'error') return '配置处理失败'
   if (s === 'expired') return '配置已过期'
   if (s === 'cancelled') return '配置已取消'
@@ -432,12 +476,14 @@ function openDrawer(): void {
   if (open.value) return
   open.value = true
   lockBodyScroll()
+  dispatchDrawerOpened()
   void nextTick(focusPanel)
 }
 
 function closeDrawer(): void {
   if (!open.value) return
   open.value = false
+  editMode.value = false
   unlockBodyScroll()
   emit('close')
 }
@@ -462,14 +508,37 @@ watch(
   (v) => { if (v > 0) openDrawer() },
 )
 
+watch(
+  () => props.closeRequest,
+  (value, oldValue) => {
+    if (value > (oldValue || 0) && open.value) closeDrawer()
+  },
+)
+
+/* Only one drawer layer may stay open at a time: when another standard-block
+   drawer opens, this one closes itself. */
+const DRAWER_EVENT = 'movo:standard-drawer-opened'
+const drawerInstanceId = `cfg:${String((props.block && props.block.id) || '')}`
+function dispatchDrawerOpened(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(DRAWER_EVENT, { detail: { id: drawerInstanceId } }))
+}
+function onOtherDrawerOpened(event: Event): void {
+  const detail = (event as CustomEvent).detail as { id?: string } | undefined
+  if (!detail || detail.id === drawerInstanceId) return
+  if (open.value) closeDrawer()
+}
+
 onMounted(() => {
   if (typeof document !== 'undefined') document.addEventListener('keydown', onDocumentKeydown)
+  if (typeof window !== 'undefined') window.addEventListener(DRAWER_EVENT, onOtherDrawerOpened)
   // Freshly mounted because a card asked for this block: honour the request now.
   if (props.openRequest > 0) openDrawer()
 })
 
 onBeforeUnmount(() => {
   if (typeof document !== 'undefined') document.removeEventListener('keydown', onDocumentKeydown)
+  if (typeof window !== 'undefined') window.removeEventListener(DRAWER_EVENT, onOtherDrawerOpened)
   unlockBodyScroll()
 })
 </script>
@@ -755,6 +824,13 @@ onBeforeUnmount(() => {
         <footer class="cfg-foot">
           <template v-if="editable">
             <template v-if="stepIndex === 0">
+              <button
+                v-if="editMode && canModify"
+                type="button"
+                class="cfg-btn cfg-btn--ghost"
+                data-drawer-cancel-edit
+                @click="cancelEditing"
+              >取消修改</button>
               <span class="cfg-foot__hint">{{ canGoNext ? '已选择模板，下一步填写配置信息' : '请先选择一个模板' }}</span>
               <button
                 type="button"
@@ -766,6 +842,14 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>
               <button type="button" class="cfg-btn cfg-btn--ghost" data-drawer-prev :disabled="Boolean(submitting)" @click="goPrev">上一步</button>
+              <button
+                v-if="editMode && canModify"
+                type="button"
+                class="cfg-btn cfg-btn--ghost"
+                data-drawer-cancel-edit
+                :disabled="Boolean(submitting)"
+                @click="cancelEditing"
+              >取消修改</button>
               <span class="cfg-foot__spacer" />
               <button
                 type="button"
@@ -778,8 +862,16 @@ onBeforeUnmount(() => {
             </template>
           </template>
           <template v-else>
-            <span class="cfg-foot__hint">当前为只读状态</span>
-            <button type="button" class="cfg-btn cfg-btn--primary" data-drawer-close @click="closeDrawer">关闭</button>
+            <template v-if="canModify">
+              <span class="cfg-foot__hint">可修改已提交的内容并重新提交</span>
+              <span class="cfg-foot__spacer" />
+              <button type="button" class="cfg-btn cfg-btn--ghost" data-drawer-close @click="closeDrawer">关闭</button>
+              <button type="button" class="cfg-btn cfg-btn--primary" data-drawer-edit @click="startEditing">修改配置</button>
+            </template>
+            <template v-else>
+              <span class="cfg-foot__hint">当前为只读状态</span>
+              <button type="button" class="cfg-btn cfg-btn--primary" data-drawer-close @click="closeDrawer">关闭</button>
+            </template>
           </template>
         </footer>
       </aside>

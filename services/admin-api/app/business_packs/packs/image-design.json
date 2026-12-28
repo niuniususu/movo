@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "image-design",
   "name": "通用视觉设计",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "把文本、文档或参考图整理成可确认的视觉设计需求，按用户选择的风格生成并登记图片资产。",
   "mode": "composed",
   "agentKey": "image-designer",
@@ -28,7 +28,7 @@
         ],
         "description": "用户在设计配置抽屉里核对文案、选择风格并提交"
       },
-      "instructions": "先读用户本轮消息、对话上下文和平台已解析摘录，不重复询问已有信息。调用 image_design_prepare：传 request（用户原话，可含补充说明）、已上传文档的 uploadKey / sourceArtifactId、参考图的 referenceImages、用户已明确的 fields；不要替用户编造价格、日期、菜品、参数或卖点。若无法判断业务分类，工具会返回 category_required 和可选分类，先用一句话询问用户再做，不要猜。工具成功后会直接渲染待确认 config-drawer（含推荐风格与字段）；不要自己再画一份表单或复制整段 JSON。用一两句话请用户打开右上角「设计配置」或卡片，选风格、核对并补齐必填字段后提交。",
+      "instructions": "先读用户本轮消息、对话上下文和平台已解析摘录，不重复询问已有信息。调用 image_design_prepare：传 request（用户原话，可含补充说明）、已上传文档的 uploadKey / sourceArtifactId、参考图的 referenceImages、用户已明确的 fields；不要替用户编造价格、日期、菜品、参数或卖点。用户上传参考图（图片）时，必须把该图片的 uploadKey 放进 referenceImages，工具会做视觉分析并把参考图提炼成一张专属「参考图模板」（palette / composition / typography），它会成为抽屉里默认选中的风格；不要只按文字猜风格。若无法判断业务分类，工具会返回 category_required 和可选分类，先用一句话询问用户再做，不要猜。工具成功后会直接渲染待确认 config-drawer（含推荐风格、参考图模板与字段）；不要自己再画一份表单或复制整段 JSON。用一两句话请用户打开右上角「设计配置」或卡片，选风格（支持旅游、科技产品、餐饮美食、社媒营销各类；社媒类有小红书笔记封面、抖音吸睛封面、社媒爆点等风格）、核对并补齐必填字段后提交。",
       "inputs": [
         "request",
         "uploadKey or sourceArtifactId",
@@ -38,6 +38,7 @@
       ],
       "outputs": [
         "structured Brief with sources and missingRequired",
+        "reference-derived template when referenceImages are given",
         "pending config-drawer blockId"
       ]
     },
@@ -84,7 +85,9 @@
       "tpl-festival",
       "tpl-neon-grid",
       "tpl-feast",
-      "tpl-social-pop"
+      "tpl-social-pop",
+      "tpl-xiaohongshu",
+      "tpl-douyin"
     ],
     "inputModes": [
       "request-text",
@@ -100,10 +103,67 @@
       "image"
     ]
   },
+  "routing": {
+    "enabled": true,
+    "keywords": [
+      "海报",
+      "封面",
+      "配图",
+      "宣传图",
+      "主视觉",
+      "视觉设计",
+      "种草图",
+      "生图",
+      "做一张图",
+      "设计一张"
+    ],
+    "capabilities": [
+      {
+        "title": "云南旅行海报",
+        "description": "按所选风格与比例生成一张旅行主题海报，先在设计配置抽屉确认。",
+        "prompt": "帮我给云南 5 天 4 晚慢游线路做一张旅行海报，主标题「云南慢游」，副标题「洱海的风 · 玉龙雪山」，亮点是苍山洱海、丽江古城。请先让我确认设计配置。"
+      },
+      {
+        "title": "小红书种草封面",
+        "description": "给产品做一张小红书风格封面：先确认文案、风格与规格，再生成图片。",
+        "prompt": "帮我做一张小红书风格的种草封面海报，推广「轻量折叠露营椅」，主标题「把周末搬进山野」，副标题「一键出发 去吹风」，核心卖点：一键折叠、承重120kg，价格：新品立减30元，行动号召：点击小红书店铺入手，账号：@山野研究所，话题：#周末露营 #轻量装备。请先让我确认设计配置。"
+      },
+      {
+        "title": "科技产品发布海报",
+        "description": "为新品发布会准备一张科技感主视觉，支持选择模板与生成比例。",
+        "prompt": "给我们的 AI 眼镜新品发布会做一张科技海报，主标题「看见未来」，副标题「AI 眼镜新品发布」，风格选霓虹一点的、有科技感的。请先让我确认设计配置。"
+      }
+    ]
+  },
   "examples": [
     "帮我给云南 5 天 4 晚慢游线路做一张旅行海报，主标题「云南慢游」，亮点苍山洱海、丽江古城。",
     "给我们的 AI 眼镜新品发布会做一张科技海报，风格选霓虹一点的。",
     "给新开的火锅店做一张招牌菜海报，先把菜单图片传给你。",
-    "做一张小红书种草封面，推广轻量折叠露营椅。"
-  ]
+    "做一张小红书风格种草封面，推广轻量折叠露营椅。",
+    "做一张抖音吸睛封面，产品是 AI 眼镜。",
+    "照着我上传的这张参考图提炼成模板，给云南线路做一张同风格海报。"
+  ],
+  "presentation": {
+    "displayName": "视觉设计师",
+    "profession": "海报与视觉设计",
+    "displayDescription": "先确认设计配置，再生成海报与视觉稿；支持旅游、科技、餐饮与社媒封面。",
+    "avatar": "🎨",
+    "examplePrompts": [
+      "帮我给云南 5 天 4 晚慢游线路做一张旅行海报，主标题「云南慢游」，副标题「洱海的风 · 玉龙雪山」，亮点是苍山洱海、丽江古城。请先让我确认设计配置。",
+      "帮我做一张小红书风格的种草封面海报，推广「轻量折叠露营椅」，主标题「把周末搬进山野」，副标题「一键出发 去吹风」，核心卖点：一键折叠、承重120kg，价格：新品立减30元，行动号召：点击小红书店铺入手，账号：@山野研究所，话题：#周末露营 #轻量装备。请先让我确认设计配置。",
+      "给我们的 AI 眼镜新品发布会做一张科技海报，主标题「看见未来」，副标题「AI 眼镜新品发布」，风格选霓虹一点的、有科技感的。请先让我确认设计配置。"
+    ]
+  },
+  "uiKit": {
+    "name": "poster-kit",
+    "theme": "default",
+    "blocks": [
+      "config-drawer",
+      "image"
+    ],
+    "copy": {
+      "flowTitle": "视觉设计",
+      "taskCardTitle": "生图进度"
+    }
+  }
 }

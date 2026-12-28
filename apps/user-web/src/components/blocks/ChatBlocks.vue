@@ -9,7 +9,7 @@
  * the shared action bus with the default handlers below; `submit` posts the
  * interaction response and, on success, may continue the conversation.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, reactive, ref, watch } from 'vue'
 import type { BlockAction, BlockActionContext, BlockEnvelope, BlockSubmit } from '../../blocks/types'
 import { createBlockStore } from '../../blocks/store'
 import { isTerminalState } from '../../blocks/specs'
@@ -18,8 +18,8 @@ import {
   registerBlockActionHandler,
   type BlockActionHandler,
 } from '../../blocks/actions'
-import { blockErrorMessage, fetchMovoBlock, submitMovoBlockAction } from '../../api/movoUiBlocks'
-import { readUiDirective } from '../interaction/movoUi'
+import { blockErrorMessage, fetchMovoBlock, listMovoBlocks, submitMovoBlockAction } from '../../api/movoUiBlocks'
+import { collectBlockRefs } from '../../blocks/collect'
 import BlockRenderer from './BlockRenderer.vue'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ItineraryPlanDrawer from './ItineraryPlanDrawer.vue'
@@ -48,6 +48,16 @@ const props = defineProps<{
   store: any
   authToken?: string
   sessionId?: string
+  /** Assistant message that owns this block host; used to discover live (running) blocks. */
+  messageId?: string
+  /** Whether this message is still streaming (drives live-block discovery). */
+  live?: boolean
+  /**
+   * Optional render order (blockId -> CSS order) supplied by the unified
+   * message card stream so blocks interleave with A2UI / custom cards in
+   * execution order. Without it the host keeps its legacy stacked layout.
+   */
+  itemOrder?: Record<string, number>
   /** Optional hook invoked when a block is dismissed by the user. */
   onDismiss?: (block: BlockEnvelope) => void
 }>()
@@ -81,45 +91,34 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const fetchFailures = new Map<string, number>()
 let disposed = false
 
-/** Distinct block directives from completed tool items, in message order. */
+/** Distinct block directives, extracted by the shared message card collector. */
 const directives = computed<BlockDirectiveRef[]>(() => {
-  const out: BlockDirectiveRef[] = []
-  const seen = new Set<string>()
   const state = props.store && typeof props.store === 'object' ? props.store.state : null
-  if (!state) return out
-  const order: string[] = Array.isArray(state.order) ? state.order : []
-  const items: Record<string, any> = state.items || {}
-  for (const itemId of order) {
-    const item = items[itemId]
-    if (!item || item.kind !== 'tool' || item.status !== 'completed') continue
-    let directive: any = null
-    try {
-      directive = readUiDirective(item.payload, item)
-    } catch {
-      directive = null
-    }
-    // v2 tool results may carry additional block directives in payload.uiBlocks
-    // (e.g. bid_finish renders four review blocks alongside its artifact card).
-    const extras: any[] = []
-    const rawExtras = item.payload && typeof item.payload === 'object' ? (item.payload as any).uiBlocks : null
-    if (Array.isArray(rawExtras)) {
-      for (const extra of rawExtras) {
-        if (extra && typeof extra === 'object') extras.push(extra)
-      }
-    }
-    const candidates = [directive, ...extras]
-    for (const candidate of candidates) {
-      if (!candidate || candidate.type !== 'block') continue
-      const blockId = typeof candidate.blockId === 'string' ? candidate.blockId.trim() : ''
-      if (!blockId || seen.has(blockId)) continue
-      seen.add(blockId)
-      out.push({
-        blockId,
-        blockType: typeof candidate.blockType === 'string' ? candidate.blockType : '',
-        seq: typeof candidate.seq === 'number' ? candidate.seq : undefined,
-        state: typeof candidate.state === 'string' ? candidate.state : undefined,
-      })
-    }
+  return collectBlockRefs(state).map((card) => ({
+    blockId: card.blockId,
+    blockType: card.blockType,
+    ...(card.seq !== undefined ? { seq: card.seq } : {}),
+    ...(card.state !== undefined ? { state: card.state } : {}),
+  }))
+})
+
+/**
+ * Live blocks: a long-running tool (for example image generation) writes its
+ * block with state=running BEFORE the tool returns. Completed-tool directives
+ * only exist at the end of the tool, so the running card would never be seen.
+ * While this message is live we poll the conversation blocks of this message
+ * and render them immediately; the completed tool's directive later takes over
+ * under the same block id (deduped above).
+ */
+const liveBlocks = ref<BlockDirectiveRef[]>([])
+let liveBlocksSignature = ''
+const allBlockRefs = computed<BlockDirectiveRef[]>(() => {
+  const out = [...directives.value]
+  const seen = new Set(out.map((d) => d.blockId))
+  for (const live of liveBlocks.value) {
+    if (seen.has(live.blockId)) continue
+    seen.add(live.blockId)
+    out.push(live)
   }
   return out
 })
@@ -218,6 +217,86 @@ watch(
   { immediate: true },
 )
 
+/* ---------------- live block discovery (running tools) ---------------------- */
+
+let liveBlocksTimer: ReturnType<typeof setInterval> | null = null
+let liveBlocksInFlight = false
+const storeRunStatus = computed(() => {
+  const state = props.store && typeof props.store === 'object' ? props.store.state : null
+  return String((state && state.runStatus) || '')
+})
+
+async function refreshLiveBlocks(): Promise<void> {
+  const sid = String(props.sessionId || '').trim()
+  const mid = String(props.messageId || '').trim()
+  if (disposed || !sid || liveBlocksInFlight) return
+  liveBlocksInFlight = true
+  try {
+    const rows = await listMovoBlocks(sid, props.authToken, mid || undefined)
+    if (disposed) return
+    const kept: BlockDirectiveRef[] = []
+    for (const block of rows) {
+      if (!block || typeof block.id !== 'string' || !block.id) continue
+      // Prefer exact message attribution. When the host could not pass a
+      // message id, fall back to the only safe signal: a non-terminal block of
+      // this conversation while THIS message's execution store is running.
+      // (A conversation runs one turn at a time, so it belongs to this turn.)
+      if (mid) {
+        if (String(block.messageId || '') !== mid) continue
+      } else if (isTerminalState(String(block.state || ''))) {
+        continue
+      }
+      if (directives.value.some((d) => d.blockId === block.id)) continue
+      ensureRuntime(block.id)
+      blockStore.upsert(block)
+      kept.push({ blockId: block.id, blockType: block.type, seq: block.seq, state: block.state })
+    }
+    const signature = kept.map((b) => `${b.blockId}:${b.state}:${b.seq || 0}`).join('|')
+    if (signature !== liveBlocksSignature) {
+      liveBlocksSignature = signature
+      liveBlocks.value = kept
+    }
+  } catch {
+    // Live discovery is an enhancement only: keep the existing completed-tool
+    // behaviour when this request fails.
+  } finally {
+    liveBlocksInFlight = false
+  }
+}
+
+const hasLiveRunningBlocks = computed(() =>
+  liveBlocks.value.some((b) => {
+    const s = String(b.state || '')
+    return Boolean(s) && !isTerminalState(s)
+  }),
+)
+
+function syncLiveBlocksPolling(): void {
+  const sid = String(props.sessionId || '').trim()
+  const need = !disposed && !!sid && (Boolean(props.live) || storeRunStatus.value === 'running' || hasLiveRunningBlocks.value)
+  if (need) {
+    if (!liveBlocksTimer) {
+      liveBlocksTimer = setInterval(() => { void refreshLiveBlocks() }, 1200)
+    }
+    void refreshLiveBlocks()
+  } else if (liveBlocksTimer) {
+    clearInterval(liveBlocksTimer)
+    liveBlocksTimer = null
+  }
+}
+
+watch(
+  [
+    () => props.live,
+    () => props.sessionId,
+    () => props.messageId,
+    () => storeRunStatus.value,
+    () => liveBlocks.value.map((b) => `${b.blockId}:${b.state}`).join('|'),
+  ],
+  () => { syncLiveBlocksPolling() },
+  { immediate: true },
+)
+
 interface BlockEntry {
   id: string
   block: BlockEnvelope | null
@@ -225,7 +304,7 @@ interface BlockEntry {
 }
 
 const entries = computed<BlockEntry[]>(() =>
-  directives.value.map(d => ({
+  allBlockRefs.value.map(d => ({
     id: d.blockId,
     block: blockStore.state.blocks.get(d.blockId) || null,
     rt: runtimes[d.blockId],
@@ -297,7 +376,38 @@ watch(
   { immediate: true },
 )
 
-const drawerAnchorReady = ref(false)
+/**
+ * The top-right anchor lives in InteractionDrawerHost, which is keyed by the
+ * session id and therefore re-mounts when a brand-new chat receives its first
+ * session id. Teleport's target node must follow the *current* anchor element
+ * of THIS pane; observing it keeps the quick "配置" entry available in default
+ * (no-agent) chats too.
+ *
+ * Several panes stay mounted (v-show) at the same time, each with its own
+ * InteractionDrawerHost → several #movo-block-drawer-anchor nodes exist. The
+ * anchor must be looked up inside this pane's .chat-file-main, never with a
+ * document-wide getElementById (which always returns the first, possibly hidden
+ * pane's anchor).
+ */
+const rootRef = ref<HTMLElement | null>(null)
+const drawerAnchorEl = ref<HTMLElement | null>(null)
+const drawerAnchorNonce = ref(0)
+let drawerAnchorObserver: MutationObserver | null = null
+function findDrawerAnchor(): HTMLElement | null {
+  const root = rootRef.value
+  if (!root || typeof root.closest !== 'function') return null
+  const host = root.closest('.chat-file-main')
+  if (!host) return null
+  return host.querySelector<HTMLElement>('#movo-block-drawer-anchor')
+}
+function syncDrawerAnchor(): void {
+  if (typeof document === 'undefined') return
+  const el = findDrawerAnchor()
+  if (el !== drawerAnchorEl.value) {
+    drawerAnchorEl.value = el
+    drawerAnchorNonce.value += 1
+  }
+}
 /** Explicit card request wins over the newest-candidate fallback. */
 const activeDrawerId = computed(() => requestedDrawerIdForScope(drawerScope()) || activeDrawerIdForScope(drawerScope()))
 /** Only the instance that owns the active block resolves it to an envelope. */
@@ -353,21 +463,24 @@ async function onDrawerSubmit(payload: BlockSubmit): Promise<void> {
   const block = activeDrawerBlock.value
   if (!block) return
   const ok = await submitBlock(block.id, payload)
-  // itinerary-plan: once confirm / revise was recorded, get the drawer out of the way
-  // so the follow-up turn (roadbook generation, revised plan reference) is visible.
-  if (ok && block.type === 'itinerary-plan') drawerCloseTick.value += 1
+  // Once the submission is recorded the drawer must get out of the way: the
+  // conversation continues below it (poster generation, plan review, roadbook
+  // generation …). This covers config-drawer AND itinerary-plan.
+  if (ok && (block.type === 'config-drawer' || block.type === 'itinerary-plan')) drawerCloseTick.value += 1
 }
 
 onMounted(() => {
   if (typeof document === 'undefined') return
-  if (document.getElementById('movo-block-drawer-anchor')) {
-    drawerAnchorReady.value = true
-    return
+  if (typeof MutationObserver !== 'undefined') {
+    drawerAnchorObserver = new MutationObserver(() => syncDrawerAnchor())
+    drawerAnchorObserver.observe(document.body, { childList: true, subtree: true })
   }
-  void nextTick(() => {
-    drawerAnchorReady.value = !!document.getElementById('movo-block-drawer-anchor')
-  })
 })
+
+// The root element itself only exists once this message has block entries
+// (v-if on the template root), so the first scoped anchor lookup happens after
+// a render that produced the root.
+onUpdated(() => syncDrawerAnchor())
 
 // ---------------- action bus: default handlers -------------------------------
 
@@ -563,6 +676,12 @@ function retrySubmit(id: string): void {
 
 onBeforeUnmount(() => {
   disposed = true
+  drawerAnchorObserver?.disconnect()
+  drawerAnchorObserver = null
+  if (liveBlocksTimer) {
+    clearInterval(liveBlocksTimer)
+    liveBlocksTimer = null
+  }
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
   // Leave the registry so another instance (or a later mount) can take over.
@@ -576,12 +695,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="visibleEntries.length" class="movo-blocks" data-movo-blocks>
+  <div v-if="visibleEntries.length" ref="rootRef" class="movo-blocks" :class="{ 'movo-blocks--ordered': Boolean(itemOrder) }" data-movo-blocks>
     <div
       v-for="entry in visibleEntries"
       :key="entry.id"
       class="movo-blocks__item"
       :data-block-ref="entry.id"
+      :style="itemOrder && itemOrder[entry.id] !== undefined ? { order: itemOrder[entry.id] } : undefined"
     >
       <template v-if="entry.block">
         <BlockRenderer :block="entry.block" @action="onBlockAction" @submit="onBlockSubmit" />
@@ -628,7 +748,7 @@ onBeforeUnmount(() => {
        Only the instance that owns the active block renders it, so exactly one
        trigger / dropdown exists per conversation. One entry → pill; several →
        a "配置" dropdown listing every drawer block of this conversation. -->
-  <Teleport v-if="drawerAnchorReady && activeDrawerBlock" to="#movo-block-drawer-anchor">
+  <Teleport v-if="drawerAnchorEl && activeDrawerBlock" :key="'drawer-anchor:' + drawerAnchorNonce" :to="drawerAnchorEl">
     <DrawerTriggerBar
       :candidates="drawerTriggerItems"
       :active-id="activeDrawerId"
@@ -639,17 +759,18 @@ onBeforeUnmount(() => {
 
   <!-- Drawer panels (each teleports its own overlay + <aside> into <body>). -->
   <ConfigDrawer
-    v-if="drawerAnchorReady && activeDrawerBlock && activeDrawerBlock.type === 'config-drawer'"
+    v-if="drawerAnchorEl && activeDrawerBlock && activeDrawerBlock.type === 'config-drawer'"
     :key="'cfg:' + activeDrawerBlock.id"
     :block="activeDrawerBlock"
     :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
     :submit-error="(activeDrawerRt && activeDrawerRt.submitError) || ''"
     :open-request="activeDrawerOpenRequest"
+    :close-request="drawerCloseTick"
     @submit="onDrawerSubmit"
     @close="onDrawerClosed"
   />
   <ItineraryPlanDrawer
-    v-else-if="drawerAnchorReady && activeDrawerBlock && activeDrawerBlock.type === 'itinerary-plan'"
+    v-else-if="drawerAnchorEl && activeDrawerBlock && activeDrawerBlock.type === 'itinerary-plan'"
     :key="'plan:' + activeDrawerBlock.id"
     :block="activeDrawerBlock"
     :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
@@ -669,6 +790,7 @@ onBeforeUnmount(() => {
   margin: 12px 0;
   width: 100%;
 }
+.movo-blocks--ordered { display: contents; }
 .movo-blocks__item { min-width: 0; }
 .movo-blocks__notice {
   display: flex;

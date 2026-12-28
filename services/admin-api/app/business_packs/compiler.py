@@ -13,6 +13,7 @@ from .models import (
     BusinessPackSpec,
     PackStage,
     StageGate,
+    is_ui_capability_token,
 )
 
 RUNTIME_TOOL_NAMES: tuple[str, ...] = ("business_pack_status", "business_pack_restart")
@@ -21,7 +22,7 @@ RUNTIME_TOOL_NAMES: tuple[str, ...] = ("business_pack_status", "business_pack_re
 # tools are deployment-specific, so unknown names are warnings, not hard errors.
 KNOWN_CATALOG_TOOLS: frozenset[str] = frozenset({
     "ui_block", "poster_generate", "image_design_prepare", "image_design_generate",
-    "roadbook_generate", "roadbook_extract_plan", "roadbook_fulfillment",
+    "roadbook_generate", "roadbook_extract_plan", "roadbook_fulfillment", "roadbook_booking",
     "bid_start", "bid_section", "bid_finish", "bid_save",
     "report_start", "report_section", "report_finish", "artifact_export",
     "presentation_create", "table_generate", "document_transform", "table_fill",
@@ -32,6 +33,42 @@ KNOWN_CATALOG_TOOLS: frozenset[str] = frozenset({
     "generate_images", "run_script", "call_business_agent", "knowledge_search",
     "knowledge_read_document", "skillhub_install", *RUNTIME_TOOL_NAMES,
 })
+
+DELEGATE_TOOL_PREFIX = "delegate_to_"
+
+
+def delegate_tool_name(key: str) -> str:
+    return f"{DELEGATE_TOOL_PREFIX}{key}"
+
+
+def _component_page(component: dict[str, Any]) -> dict[str, Any]:
+    """Snapshot a UI library component into the agent ``pages[]`` shape.
+
+    Mirrors ``pageFromComponent`` in the admin-web pipeline: ``id`` is the
+    component key and the snapshot is what the chat runtime serves to the
+    interaction drawer.
+    """
+    key = str(component.get("key") or "")
+    kind = str(component.get("kind") or "form")
+    page: dict[str, Any] = {
+        "id": key,
+        "kind": "form" if kind == "form" else "component",
+        "title": str(component.get("title") or component.get("name") or key)[:200],
+        "display": "drawer" if component.get("display") == "drawer" else "inline",
+        "html": str(component.get("html") or ""),
+        "name": str(component.get("name") or component.get("title") or key),
+    }
+    if kind == "form" and isinstance(component.get("schema"), dict):
+        page["schema"] = component["schema"]
+    if kind == "component" and isinstance(component.get("actions"), list) and component["actions"]:
+        page["actions"] = [
+            {k: item[k] for k in ("name", "label", "fields") if k in item}
+            for item in component["actions"] if isinstance(item, dict)
+        ]
+    ttl = component.get("ttlSeconds")
+    if isinstance(ttl, int) and not isinstance(ttl, bool) and ttl > 0:
+        page["ttlSeconds"] = ttl
+    return page
 
 
 class PackCompileError(ValueError):
@@ -74,18 +111,24 @@ def _render_instructions(
     resolved_stages: list[dict[str, Any]],
     base_agents: list[BaseAgentSpec],
     allowlist: list[str],
+    ui_components: list[dict[str, Any]] | None = None,
+    sub_agents: list[dict[str, Any]] | None = None,
 ) -> str:
-    if base_agents:
-        names = "、".join(f"{base.name}（{base.id}）" for base in base_agents)
-        composition = f"本业务 Agent 由 MOVO 基础 Agent 组合而成：{names}。严格按下面的阶段顺序执行；前面的闸门未通过时，不能进入后面的阶段。"
-    else:
-        composition = "本业务包为完全自定义流程：不继承任何基础 Agent 约束，完全按本包阶段中声明的角色、工具、标准块和闸门执行；前面的闸门未通过时，不能进入后面的阶段。"
+    # The published prompt is the *runtime* prompt: it must read as one
+    # business sub-agent doing its own consecutive stages. "Base agent" and
+    # "business pack" are authoring/configuration concepts and are deliberately
+    # absent here; their reusable responsibilities and rules are folded into
+    # the stage that uses them.
+    def runtime_text(value: Any) -> str:
+        text = str(value or "")
+        return text.replace("本业务包", "本流程").replace("业务包", "流程").replace("基础 Agent", "角色")
+
     lines: list[str] = [
-        f"# {pack.agentName} · {pack.name} 业务包 v{pack.version}",
+        f"# {pack.agentName}",
         "",
-        f"你是「{pack.agentName}」。{pack.agentDescription or pack.description}",
+        f"你是「{pack.agentName}」。{runtime_text(pack.agentDescription or pack.description)}",
         "",
-        composition,
+        "按下面的阶段顺序独立完成整项任务；前面的闸门未通过时，不能进入后面的阶段。用户开始一个全新的独立任务时，从阶段 1 重新开始。",
         "",
         "## 统一交互规范（所有阶段必须遵守）",
         "- 只通过标准 MOVO 块与用户交互；每个阶段只允许使用该阶段列出的标准块。禁止在回复里手写 HTML、自定义组件、pages/flows/uiBindings 或另起一套表单。",
@@ -102,33 +145,42 @@ def _render_instructions(
         "只能调用下列工具；不属于本阶段的工具不要调用：" + ("、".join(f"`{name}`" for name in allowlist) if allowlist else "（无）"),
         "",
     ]
-    if base_agents:
-        lines += ["## 基础 Agent 契约"]
-        for base in base_agents:
-            lines += [
-                "",
-                f"### {base.name}（`{base.id}`@{base.version}）",
-                f"- 职责：{base.responsibility}",
-                f"- 通用规范：{base.instructions}",
-                f"- 可用标准块：{'、'.join(base.uiBlocks) if base.uiBlocks else '无'}",
-            ]
-    else:
-        lines += [
-            "## 自定义角色契约",
-            "本业务包没有引用基础 Agent；各阶段由下面显式声明的自定义角色负责。角色没有隐含权限，只能使用所在阶段列出的工具与标准块。",
-        ]
-    lines += ["", "## 业务流程"]
-    for index, stage in enumerate(resolved_stages, start=1):
-        header_owner = (
-            f"`{stage['_base'].name}` / `{stage['_base'].id}`"
-            if stage.get("_base") is not None
-            else f"自定义角色：{stage['role'] or stage['baseAgentName']}"
-        )
+    if ui_components:
         lines += [
             "",
-            f"### 阶段 {index} · {stage['title']}（{header_owner}）",
-            f"- 目标：{stage['goal']}",
+            "## 绑定的自定义 UI 组件",
+            "下列 UI 组件库组件已绑定到当前 Agent，会话界面会展示它们（表单抽屉或行内组件）。需要收集信息或展示结果时可以提示用户打开对应组件；仍优先使用本阶段标准块完成确认与进度反馈。",
         ]
+        for component in ui_components:
+            title = str(component.get("title") or component.get("name") or component.get("key") or "")
+            description = str(component.get("description") or "").strip()
+            lines.append(
+                f"- {title}（component key: `{component.get('key')}`，{component.get('kind') or 'form'}）"
+                + (f"：{description}" if description else "")
+            )
+    if sub_agents:
+        lines += [
+            "",
+            "## 可调用的业务子 Agent",
+            "下列每个已绑定的业务 Agent 都有一个专用工具 delegate_to_<key>（名称见每行括号）。优先直接调用对应的专用工具，传入清晰的任务说明 task；子 Agent 会返回它的最终答复，你据此继续处理或汇总给用户。",
+        ]
+        for sub in sub_agents:
+            key = str(sub.get("key") or "")
+            lines.append(
+                f"- {key}（工具 {delegate_tool_name(key)}）：{str(sub.get('description') or '').strip()}"
+            )
+    lines += ["", "## 工作流程"]
+    for index, stage in enumerate(resolved_stages, start=1):
+        stage_role = str(stage.get("role") or "").strip()
+        header_owner = f"（{stage_role}）" if stage_role else ""
+        lines += [
+            "",
+            f"### 阶段 {index} · {stage['title']}{header_owner}",
+            f"- 目标：{runtime_text(stage['goal'])}",
+        ]
+        base = stage.get("_base")
+        if base is not None:
+            lines.append(f"- 本阶段职责：{runtime_text(base.responsibility)}")
         if stage["inputs"]:
             lines.append(f"- 输入：{'；'.join(stage['inputs'])}")
         if stage["outputs"]:
@@ -140,14 +192,16 @@ def _render_instructions(
             lines.append(f"- 阶段闸门：{_gate_text(gate)}")
         else:
             lines.append("- 阶段闸门：无额外交互闸门；仍必须完成目标后才能继续。")
+        if base is not None and str(base.instructions or "").strip():
+            lines += ["", "本阶段的执行要求：", runtime_text(str(base.instructions).strip())]
         if stage.get("instructions"):
-            lines += ["", str(stage["instructions"]).strip()]
+            lines += ["", runtime_text(str(stage["instructions"]).strip())]
         if index < len(resolved_stages):
             lines += ["", f"下一阶段只能在阶段 {index} 的闸门通过后开始。"]
-    lines += ["", "## 业务约束与验收"]
+    lines += ["", "## 约束与验收"]
     if pack.constraints:
         for constraint in pack.constraints:
-            lines.append(f"- {constraint}")
+            lines.append(f"- {runtime_text(constraint)}")
     else:
         lines.append("- 遵循各阶段目标、工具边界与统一交互规范。")
     lines += [
@@ -155,7 +209,7 @@ def _render_instructions(
     ]
     if pack.examples:
         lines += ["", "## 示例开场"]
-        lines += [f"- {example}" for example in pack.examples]
+        lines += [f"- {runtime_text(example)}" for example in pack.examples]
     return "\n".join(lines).strip()
 
 
@@ -168,6 +222,8 @@ def compile_pack(
     pack: BusinessPackSpec | dict[str, Any],
     *,
     base_agents: Iterable[BaseAgentSpec] | None = None,
+    ui_components: dict[str, dict[str, Any]] | None = None,
+    sub_agents: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Validate a pack and produce a ready-to-create business-agent config preview.
 
@@ -183,6 +239,50 @@ def compile_pack(
     bases_in_order: list[BaseAgentSpec] = []
     base_by_id = {item.id: item for item in (list(base_agents) if base_agents is not None else list_base_agents())}
     standard_blocks = set(STANDARD_BLOCKS)
+    component_map = {str(key): dict(value) for key, value in (ui_components or {}).items() if isinstance(value, dict)}
+    sub_agent_map = {str(key): dict(value) for key, value in (sub_agents or {}).items() if isinstance(value, dict)}
+    resolved_components: list[dict[str, Any]] = []
+    for key in pack.uiComponents:
+        component = component_map.get(key)
+        if component is None:
+            errors.append(f"uiComponents: unknown uiComponent {key!r} (not found in the UI component library)")
+            continue
+        resolved_components.append({
+            "key": key,
+            "name": str(component.get("name") or component.get("title") or key),
+            "title": str(component.get("title") or component.get("name") or key),
+            "kind": str(component.get("kind") or "form"),
+            "display": str(component.get("display") or "inline"),
+            "description": str(component.get("description") or ""),
+        })
+        kind = str(component.get("kind") or "form")
+        if kind == "form":
+            warnings.append(
+                f"uiComponents: {key!r} is a custom form page. Standard blocks already cover form/confirm flows "
+                "(config-drawer / form / confirm / choice); a custom page bound to a pack is only a manual entry "
+                "and does not trigger any stage gate. Prefer a standard block unless the page truly needs UI the "
+                "standard blocks cannot express."
+            )
+        else:
+            warnings.append(
+                f"uiComponents: {key!r} is bound as a page, but a business pack cannot declare flows/uiBindings; "
+                "it is a manual-only entry and will not be opened automatically by the runtime."
+            )
+    resolved_sub_agents: list[dict[str, Any]] = []
+    for key in pack.subAgents:
+        if key == pack.agentKey:
+            errors.append(f"subAgents: {key!r} must not reference the agent being compiled")
+            continue
+        agent_row = sub_agent_map.get(key)
+        if agent_row is None:
+            errors.append(f"subAgents: unknown business agent {key!r}")
+            continue
+        resolved_sub_agents.append({
+            "key": key,
+            "name": str(agent_row.get("name") or key),
+            "description": str(agent_row.get("description") or "").strip()[:300],
+        })
+    delegate_tools = [delegate_tool_name(item["key"]) for item in resolved_sub_agents]
     for stage in pack.stages:
         base: BaseAgentSpec | None = None
         if pack.mode == "composed":
@@ -194,6 +294,8 @@ def compile_pack(
                 errors.append(f"stage {stage.id!r}: unknown baseAgent {stage.baseAgent!r}")
                 continue
             for block in stage.uiBlocks:
+                if is_ui_capability_token(block):
+                    continue
                 if block not in standard_blocks:
                     errors.append(f"stage {stage.id!r}: unknown standard block {block!r}")
                 elif block not in base.uiBlocks:
@@ -207,8 +309,26 @@ def compile_pack(
             if not stage.tools:
                 errors.append(f"stage {stage.id!r}: custom mode stage requires explicit non-empty tools")
             for block in stage.uiBlocks:
+                if is_ui_capability_token(block):
+                    continue
                 if block not in standard_blocks:
                     errors.append(f"stage {stage.id!r}: unknown standard block {block!r}")
+        for block in stage.uiBlocks:
+            if not is_ui_capability_token(block):
+                continue
+            if block == "a2ui":
+                stage_tools = _stage_tools(stage, base)
+                if "a2ui" not in stage_tools:
+                    warnings.append(
+                        f"stage {stage.id!r}: uiBlocks declares 'a2ui' but the stage tools do not include 'a2ui'; "
+                        "the agent cannot generate an A2UI surface without that tool"
+                    )
+            else:
+                component_key = block.split(":", 1)[1]
+                if component_key not in component_map:
+                    errors.append(f"stage {stage.id!r}: component capability {block!r} references an unknown uiComponent")
+                elif component_key not in pack.uiComponents:
+                    errors.append(f"stage {stage.id!r}: component capability {block!r} must also be listed in uiComponents")
         resolved_blocks = _stage_blocks(stage, base)
         if stage.gate:
             if stage.gate.blockType not in standard_blocks:
@@ -216,8 +336,10 @@ def compile_pack(
             if stage.gate.blockType not in resolved_blocks:
                 errors.append(f"stage {stage.id!r}: gate block {stage.gate.blockType!r} is not in the stage uiBlocks")
         tools = _stage_tools(stage, base)
+        if delegate_tools:
+            tools = _dedupe(tools + delegate_tools)
         for tool in tools:
-            if tool not in KNOWN_CATALOG_TOOLS:
+            if tool not in KNOWN_CATALOG_TOOLS and tool not in delegate_tools:
                 warnings.append(f"stage {stage.id!r}: tool {tool!r} is not in the current built-in catalog snapshot; ensure a plugin or external tool provides it")
         resolved = {
             "id": stage.id,
@@ -239,6 +361,17 @@ def compile_pack(
         resolved_stages.append(resolved)
         if base is not None and base.id not in [item.id for item in bases_in_order]:
             bases_in_order.append(base)
+    stage_block_union = _dedupe([
+        block for stage in resolved_stages for block in stage["uiBlocks"] if not is_ui_capability_token(block)
+    ])
+    for block in pack.uiKit.blocks:
+        if block not in standard_blocks:
+            errors.append(f"uiKit: unknown standard block {block!r}")
+        elif block not in stage_block_union:
+            errors.append(f"uiKit: block {block!r} is not declared by any stage uiBlocks")
+    for key in pack.uiKit.components:
+        if key not in pack.uiComponents:
+            errors.append(f"uiKit: component {key!r} is not listed in uiComponents")
     if errors:
         raise PackCompileError(errors)
     allowlist = _dedupe([tool for stage in resolved_stages for tool in stage["_tools"]] + list(RUNTIME_TOOL_NAMES))
@@ -250,7 +383,10 @@ def compile_pack(
             warnings.append(
                 f"stage {stage['id']!r}: non-final stage has no block-submitted gate; the runtime cannot auto-advance to the next stage"
             )
-    instructions = _render_instructions(pack, resolved_stages, bases_in_order, allowlist)
+    instructions = _render_instructions(
+        pack, resolved_stages, bases_in_order, allowlist,
+        ui_components=resolved_components, sub_agents=resolved_sub_agents,
+    )
     if len(instructions) > MAX_INSTRUCTIONS:
         errors.append(f"compiled instructions exceed {MAX_INSTRUCTIONS} characters (got {len(instructions)})")
     if errors:
@@ -283,6 +419,11 @@ def compile_pack(
         "packVersion": pack.version,
         "fingerprint": fingerprint,
         "mode": pack.mode,
+        "uiComponents": [item["key"] for item in resolved_components],
+        "subAgents": [item["key"] for item in resolved_sub_agents],
+        "uiKit": pack.uiKit.model_dump(),
+        "presentation": pack.presentation.model_dump(),
+        "compiledToolAllowlist": list(allowlist),
         "stages": [
             {
                 "id": stage["id"],
@@ -302,10 +443,29 @@ def compile_pack(
         "description": pack.agentDescription or pack.description,
         "instructions": instructions,
         "toolAllowlist": allowlist,
-        "pages": [],
+        "pages": [_component_page(component_map[item["key"]]) for item in resolved_components],
         "flows": [],
         "uiBindings": [],
-        "entry": {"businessPack": runtime_pack},
+        "subAgents": [
+            {"key": item["key"], "description": item["description"]}
+            for item in resolved_sub_agents
+        ],
+        "entry": {
+            "businessPack": runtime_pack,
+            # Public, user-facing presentation + intent-routing metadata. The
+            # chat runtime reads these to hand generic-chat messages to this
+            # agent and to render the new-conversation capability entries.
+            "examples": list(pack.examples),
+            "routing": {
+                "enabled": bool(pack.routing.enabled),
+                "keywords": list(pack.routing.keywords),
+            },
+            "capabilities": [item.model_dump() for item in pack.routing.capabilities],
+            # WorkBuddy-style manifest data: the pack's declarative UI recipe and
+            # its marketplace presentation travel with the compiled Agent.
+            "uiKit": pack.uiKit.model_dump(),
+            "presentation": pack.presentation.model_dump(),
+        },
     }
     return {
         "packId": pack.id,
@@ -317,8 +477,21 @@ def compile_pack(
         "agent": agent,
         "ui": {
             "mode": pack.mode,
-            "standardBlocks": _dedupe([block for stage in public_stages for block in stage["uiBlocks"]]),
+            "standardBlocks": _dedupe([
+                block for stage in public_stages
+                for block in stage["uiBlocks"]
+                if not is_ui_capability_token(block)
+            ]),
+            "capabilities": _dedupe([
+                block for stage in public_stages
+                for block in stage["uiBlocks"]
+                if is_ui_capability_token(block)
+            ]),
+            "uiKit": {**pack.uiKit.model_dump(), "blocks": list(pack.uiKit.blocks), "components": list(pack.uiKit.components)},
+            "presentation": pack.presentation.model_dump(),
             "stages": public_stages,
+            "uiComponents": resolved_components,
+            "subAgents": resolved_sub_agents,
             "gates": [
                 {"stageId": stage["id"], **(stage.get("gate") or {})}
                 for stage in public_stages if stage.get("gate")

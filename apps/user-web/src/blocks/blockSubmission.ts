@@ -368,11 +368,17 @@ function mapFieldRows(submitted: Record<string, any>, defs: FieldDef[]): BlockSu
   for (const def of defs) {
     if (!hasOwn(submitted, def.name)) continue
     seen.add(def.name)
-    rows.push({ label: def.label, value: formatFieldValue(submitted[def.name], def) })
+    const text = formatFieldValue(submitted[def.name], def)
+    // Empty optional fields are not configuration: show only values the user
+    // actually submitted instead of a wall of "—" placeholders.
+    if (!text || text === '—') continue
+    rows.push({ label: def.label, value: text })
   }
   for (const [key, raw] of Object.entries(submitted)) {
     if (seen.has(key)) continue
-    rows.push({ label: key, value: formatBlockSubmissionValue(raw) })
+    const text = formatBlockSubmissionValue(raw)
+    if (!text || text === '—') continue
+    rows.push({ label: key, value: text })
   }
   return rows
 }

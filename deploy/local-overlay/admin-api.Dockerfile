@@ -22,3 +22,17 @@ WORKDIR /app
 # Container layout: app package lives at /app/app (WORKDIR /app, PYTHONPATH=/app).
 # COPY merges the staged delta files into the existing package directory.
 COPY app/ /app/app/
+
+# requirements.txt adds the optional Xiaohongshu collector
+# `xhs @ https://codeload.github.com/ReaJason/xhs/tar.gz/f4b62d9f...`
+# (lazy-imported by app/hot_notes/provider.py). The base image ships without
+# pip, so install it offline from vendored wheels (xhs 0.2.13 built from that
+# tarball + lxml cp310 manylinux wheel) exactly like chat-api does.
+COPY vendor/ /tmp/vendor/
+RUN cd /tmp/vendor && sha256sum -c SHA256SUMS \
+    && python /tmp/vendor/pip-24.0-py3-none-any.whl/pip install \
+        --no-cache-dir --disable-pip-version-check --no-index \
+        --find-links=/tmp/vendor --retries 5 --timeout 60 \
+        xhs==0.2.13 lxml==6.2.1 \
+    && rm -rf /tmp/vendor \
+    && python -c "import xhs, lxml; print('xhs', xhs.__version__, 'lxml', lxml.__version__)"
