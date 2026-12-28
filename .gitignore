@@ -99,7 +99,9 @@ static
 ppt/
 .claude/
 /backups/
-/docs/
+/docs/*
+!/docs/agents/
+!/docs/adr/
 .github/
 !.github/
 .github/*
