@@ -17,6 +17,7 @@ const props = defineProps<{ block: BlockEnvelope }>()
 const emit = defineEmits<{
   (e: 'action', action: BlockAction): void
   (e: 'submit', payload: BlockSubmit): void
+  (e: 'preview', payload: { src: string; alt: string }): void
 }>()
 
 const payload = computed(() => asRecord(props.block && props.block.payload))
@@ -56,6 +57,12 @@ const imageGenElapsed = computed(() => {
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0
 })
 const imageErrorText = computed(() => asText(payload.value.error).trim())
+/** Block-level actions (e.g. the image tool's "换一张" regenerate prompt). */
+const imageActions = computed<BlockAction[]>(() =>
+  asArray(props.block && props.block.actions).filter((item): item is BlockAction =>
+    !!item && typeof item === 'object' && typeof (item as BlockAction).key === 'string' && typeof (item as BlockAction).label === 'string',
+  ),
+)
 
 // Multi-image support: payload.images = [{ src, alt?, caption? }] (also tolerates plain URL strings).
 // When there is more than one image — or a single listed image different from payload.src —
@@ -277,14 +284,13 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
             class="blk-image__gallery-item"
             data-image-gallery-item
           >
-            <a
+            <button
               v-if="!galleryFailed[index]"
+              type="button"
               class="blk-image__gallery-link"
-              :href="item.src"
-              target="_blank"
-              rel="noopener noreferrer"
-              title="查看原图"
-              :aria-label="'查看原图：' + item.alt"
+              title="查看大图"
+              :aria-label="'查看大图：' + item.alt"
+              @click="emit('preview', { src: item.src, alt: item.alt })"
             >
               <img
                 class="blk-image__gallery-img"
@@ -294,7 +300,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
                 decoding="async"
                 @error="markGalleryFailed(index)"
               />
-            </a>
+            </button>
             <div v-else class="blk-image__gallery-placeholder" role="img" aria-label="图片加载失败">
               <span>图片加载失败</span>
             </div>
@@ -310,14 +316,13 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
           <span>图片不可用</span>
         </div>
       </template>
-      <a
+      <button
         v-else-if="safeSrc && !imageFailed"
+        type="button"
         class="blk-image__link"
-        :href="safeSrc"
-        target="_blank"
-        rel="noopener noreferrer"
-        title="查看原图"
-        aria-label="查看原图"
+        title="查看大图"
+        aria-label="查看大图"
+        @click="emit('preview', { src: safeSrc, alt: imageAlt })"
       >
         <img
           class="blk-image__img"
@@ -327,7 +332,7 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
           decoding="async"
           @error="imageFailed = true"
         />
-      </a>
+      </button>
       <div
         v-else
         class="blk-image__placeholder"
@@ -403,8 +408,18 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
 
     <p v-else class="blk-empty">暂不支持的内容</p>
 
-    <template v-if="blockType === 'file' && fileOpenAction" #footer>
-      <div class="blk-actions">
+    <template v-if="(blockType === 'file' && fileOpenAction) || (blockType === 'image' && imageActions.length)" #footer>
+      <div v-if="blockType === 'image' && imageActions.length" class="blk-actions">
+        <button
+          v-for="action in imageActions"
+          :key="action.key"
+          type="button"
+          class="blk-btn"
+          :class="{ 'blk-btn--primary': action.style === 'primary' }"
+          @click="emit('action', action)"
+        >{{ action.label }}</button>
+      </div>
+      <div v-if="blockType === 'file' && fileOpenAction" class="blk-actions">
         <button type="button" class="blk-btn blk-btn--primary" @click="openFile">打开</button>
       </div>
     </template>
@@ -429,6 +444,10 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   display: inline-block;
   max-width: 100%;
   align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
   cursor: zoom-in;
 }
 .blk-image__img {
@@ -457,11 +476,18 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
 }
 .blk-image__gallery-link {
   display: block;
+  width: 100%;
+  padding: 0;
   overflow: hidden;
   border: 1px solid var(--m-border, #e5e7eb);
   border-radius: 10px;
   background: var(--m-bg-soft, #f9fafb);
   cursor: zoom-in;
+}
+.blk-image__link:focus-visible,
+.blk-image__gallery-link:focus-visible {
+  outline: 2px solid var(--m-primary, #2563eb);
+  outline-offset: 2px;
 }
 .blk-image__gallery-img {
   display: block;

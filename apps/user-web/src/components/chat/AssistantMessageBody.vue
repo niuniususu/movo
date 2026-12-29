@@ -55,6 +55,7 @@ const emit = defineEmits<{
   (e: 'a2ui-action', prompt: string): void
   (e: 'artifact-doc-open', artifactId: string): void
   (e: 'interaction-continuation', text: string): void
+  (e: 'image-preview', payload: { src: string; alt: string }): void
 }>()
 
 const store = computed(() => ensureMessageExecutionV3(props.message))
@@ -123,7 +124,11 @@ const artifactImages = computed(() => artifactImageSources(visibleArtifacts.valu
     @open-citation="emit('open-citation', $event)"
   />
   <JobCards v-if="!live" :store="store" :auth-token="authToken" :session-id="sessionId" />
-  <div v-if="cards.length" class="movo-card-stream" data-movo-card-stream>
+  <!-- Mount the block host while the message is live even when no completed-tool
+       card exists yet: long-running tools (image generation, roadbook) write a
+       running block directly to the store before their directive exists, and the
+       host's live-block poll is the only way that progress card can appear. -->
+  <div v-if="cards.length || live" class="movo-card-stream" data-movo-card-stream>
     <!-- Standard blocks (MOVO protocol v1): fetched by blockId, polled while non-terminal.
          With item-order the host lays its children out as flex items with the message position. -->
     <ChatBlocks
@@ -135,6 +140,7 @@ const artifactImages = computed(() => artifactImageSources(visibleArtifacts.valu
       :item-order="blockOrder"
       @prompt="text => emit('interaction-continuation', text)"
       @open-artifact="p => emit('artifact-doc-open', p.artifactId)"
+      @image-preview="payload => emit('image-preview', payload)"
     />
     <A2uiSurface
       v-for="card in heldA2uiCards"

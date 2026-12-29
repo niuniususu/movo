@@ -42,6 +42,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'action', action: BlockAction, block: BlockEnvelope): void
   (e: 'submit', payload: BlockSubmit, block: BlockEnvelope): void
+  (e: 'preview', payload: { src: string; alt: string }): void
 }>()
 
 /** All 50 protocol types → family component (source: BLOCK_SPECS). */
@@ -113,6 +114,12 @@ function onAction(action: BlockAction): void {
 function onSubmit(payload: BlockSubmit): void {
   emit('submit', payload, safeBlock.value)
 }
+function onPreview(payload: { src: string; alt: string }): void {
+  emit('preview', payload)
+}
+/** Only the media family declares a `preview` emit; other families would treat
+ *  the listener as a stray fallthrough attribute. */
+const previewListeners = computed(() => (component.value === MediaBlocks ? { preview: onPreview } : {}))
 </script>
 
 <template>
@@ -125,6 +132,7 @@ function onSubmit(payload: BlockSubmit): void {
     :context="component === ComponentBlockBody ? context : undefined"
     @action="onAction"
     @submit="onSubmit"
+    v-on="previewListeners"
   />
   <BlockShell v-else :block="safeBlock">
     <div class="movo-block-unknown" data-movo-block-unknown>

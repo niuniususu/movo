@@ -70,6 +70,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'prompt', text: string): void
   (e: 'open-artifact', payload: { artifactId: string; version?: number; format?: string }): void
+  (e: 'image-preview', payload: { src: string; alt: string }): void
 }>()
 
 interface BlockDirectiveRef {
@@ -772,7 +773,7 @@ onBeforeUnmount(() => {
       :style="itemOrder && itemOrder[entry.id] !== undefined ? { order: itemOrder[entry.id] } : undefined"
     >
       <template v-if="entry.block">
-        <BlockRenderer :block="entry.block" :session-id="sessionId" :auth-token="authToken" @action="onBlockAction" @submit="onBlockSubmit" />
+        <BlockRenderer :block="entry.block" :session-id="sessionId" :auth-token="authToken" @action="onBlockAction" @submit="onBlockSubmit" @preview="payload => emit('image-preview', payload)" />
         <div
           v-if="entry.rt && entry.rt.submitError"
           class="movo-blocks__notice movo-blocks__notice--error"
