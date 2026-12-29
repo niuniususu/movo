@@ -53,7 +53,11 @@ const text = computed(() => {
     const name = localizedKnownInternalToolLabel(payload.name, toolDisplayName(props.item))
     return name ? t('execution.v3.tool_call_named', { name }) : t(toolActionLabelKey(props.item))
   }
-  if (props.item.kind === 'subagent') return String(payload.goal || payload.summary || '')
+  if (props.item.kind === 'subagent') {
+    const name = String(payload.agent_name || payload.agent_key || '').trim()
+    const summary = String(payload.summary || payload.goal || '').trim()
+    return name ? t('execution.v3.subagent_delegated', { name, summary }) : summary
+  }
   if (props.item.kind === 'approval') {
     if (['dsh', 'dsh-local', 'askai-approval'].includes(String(payload.source || ''))) {
       const name = localizedInternalToolLabel(payload.tool_name, payload.display_name)

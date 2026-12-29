@@ -240,6 +240,7 @@ export const messages = {
   'execution.v3.activity.update_plan': { zh: '更新执行计划', en: 'Updated the plan' },
   'execution.v3.activity.call_tools': { zh: '调用工具', en: 'Used tools' },
   'execution.v3.tool_call_named': { zh: '调用 {name} 工具', en: 'Called {name} tool' },
+  'execution.v3.subagent_delegated': { zh: '委派给 {name} · {summary}', en: 'Delegated to {name} · {summary}' },
   'execution.v3.tool_group_running': { zh: '正在执行 {name}', en: 'Running {name}' },
   'execution.v3.command_group_running': { zh: '正在执行：{summary}', en: 'Running: {summary}' },
   'execution.v3.command_running': { zh: '正在运行', en: 'Running' },

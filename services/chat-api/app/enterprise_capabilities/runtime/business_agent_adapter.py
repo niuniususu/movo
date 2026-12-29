@@ -29,6 +29,7 @@ from .contracts import (
     CapabilityExecutionContext,
     delegate_tool_name,
 )
+from .subagent_progress import SubagentProgress, summary_for_subagent_event
 
 MAX_CHAIN_DEPTH = 3
 
@@ -133,6 +134,26 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
         context.tenant_id, turn.conversation_id, target, chain=chain + [target_key]
     )
 
+    # The delegation is part of the caller's turn: surface it in the parent
+    # timeline as one live ``subagent`` row whose summary follows the child.
+    progress = SubagentProgress(
+        action_id=str(getattr(context, "action_id", "") or ""),
+        message_id=str(getattr(context, "message_id", "") or ""),
+        agent_key=target_key,
+        agent_name=str(target.get("name") or target_key),
+        goal=task,
+    )
+
+    async def emit(row: dict[str, Any] | None) -> None:
+        if row is None:
+            return
+        try:
+            await context.publish_progress(row)
+        except Exception:  # noqa: BLE001 - progress is best effort, never the tool's outcome
+            pass
+
+    await emit(progress.started("已委派，正在准备"))
+    last_summary = ""
     answer = ""
     final_status = "unknown"
     try:
@@ -145,6 +166,10 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
             except ValueError:
                 continue
             event_type = str(event.get("type") or "")
+            summary = summary_for_subagent_event(event)
+            if summary and summary != last_summary:
+                last_summary = summary
+                await emit(progress.progress(summary))
             if event_type == "item.completed" and event.get("item_kind") in {"final_answer", "text"}:
                 payload_text = (event.get("payload") or {}).get("text")
                 if isinstance(payload_text, str) and payload_text.strip():
@@ -152,15 +177,18 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
             elif event_type in {"run.completed", "run.failed", "run.cancelled"}:
                 final_status = event_type.removeprefix("run.")
     except Exception as exc:  # noqa: BLE001
+        await emit(progress.failed(f"执行中断：{str(exc)[:160]}"))
         return {"success": False, "error": f"sub-agent stream failed: {str(exc)[:500]}", "conversation_id": turn.conversation_id}
 
     if final_status != "completed" or not answer:
+        await emit(progress.failed(f"执行未完成（{final_status}）"))
         return {
             "success": False,
             "error": f"sub-agent run ended with status {final_status}",
             "answer": answer[:8000],
             "conversation_id": turn.conversation_id,
         }
+    await emit(progress.completed(f"已完成：{answer[:120]}"))
     return {
         "success": True,
         "agent_key": target_key,

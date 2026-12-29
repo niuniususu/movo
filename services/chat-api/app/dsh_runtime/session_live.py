@@ -466,6 +466,8 @@ _TOOL_PAYLOAD_KEYS = frozenset(
 
 # Allowlist per (type, item_kind), derived from the fixed set the
 # KernelEventProjector emits; unknown combinations get nothing (fail-closed).
+_SUBAGENT_PAYLOAD_KEYS = frozenset({"agent_key", "agent_name", "goal", "summary", "phase"})
+
 _PAYLOAD_ALLOWLIST: dict[tuple[str, str | None], frozenset[str]] = {
     ("run.started", None): frozenset({"kernel"}),
     ("run.completed", None): frozenset({"reason"}),
@@ -485,6 +487,11 @@ _PAYLOAD_ALLOWLIST: dict[tuple[str, str | None], frozenset[str]] = {
     ("item.completed", "tool"): _TOOL_PAYLOAD_KEYS,
     ("item.failed", "tool"): _TOOL_PAYLOAD_KEYS,
     ("item.failed", "error"): frozenset({"code", "message", "retryable"}),
+    # Delegated sub-agent progress rows published by business_agent_adapter.
+    ("item.started", "subagent"): _SUBAGENT_PAYLOAD_KEYS,
+    ("item.updated", "subagent"): _SUBAGENT_PAYLOAD_KEYS,
+    ("item.completed", "subagent"): _SUBAGENT_PAYLOAD_KEYS,
+    ("item.failed", "subagent"): _SUBAGENT_PAYLOAD_KEYS,
 }
 
 _DROP = object()
