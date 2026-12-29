@@ -140,8 +140,11 @@ def routing_metadata(agent: dict[str, Any]) -> dict[str, Any]:
 
 
 def _intent_documents(agent: dict[str, Any], meta: dict[str, Any]) -> list[str]:
+    # Only descriptive text participates in fuzzy bigram matching. Bare routing
+    # keywords are matched by substring in _candidate_score; putting a short
+    # keyword such as "做一张图" in this list made its 1 shared bigram ("做一")
+    # score 0.5 against "帮我做一个表格…" and hijacked generic chat.
     documents = [str(agent.get("name") or ""), str(agent.get("description") or "")]
-    documents.extend(meta["keywords"])
     for item in meta["capabilities"]:
         documents.extend([str(item.get("title") or ""), str(item.get("description") or ""), str(item.get("prompt") or "")])
     documents.extend(meta["examples"])
@@ -166,20 +169,25 @@ def _candidate_score(text: str, agent: dict[str, Any], meta: dict[str, Any]) -> 
     name = _normalize(str(agent.get("name") or ""))
     name_hit = bool(name) and name in normalized
     best_overlap = 0.0
+    best_shared = 0
     if text_bigrams:
         for document in meta["documents"]:
             doc_bigrams = _bigrams(document)
             if not doc_bigrams:
                 continue
-            overlap = len(text_bigrams & doc_bigrams) / max(1, min(len(text_bigrams), len(doc_bigrams)))
+            shared = len(text_bigrams & doc_bigrams)
+            overlap = shared / max(1, min(len(text_bigrams), len(doc_bigrams)))
             if overlap > best_overlap:
                 best_overlap = overlap
-    # Strong signal: any configured keyword hit. Without a keyword hit the
-    # message must be textually close to one of the agent's public prompts,
-    # descriptions or preparation examples.
+                best_shared = shared
+    # Strong signal: any configured keyword hit, the agent name, or a message
+    # that is genuinely close to a public capability/example prompt. Fuzzy
+    # overlap needs a long message and several shared bigrams: a single shared
+    # bigram with a short phrase must never switch the conversation's agent.
     score = len(hit_positions) * 20.0 + best_overlap * 40.0 + (12.0 if name_hit else 0.0)
     latest_hit = max(hit_positions) if hit_positions else -1
-    qualifies = bool(hit_positions) or name_hit or best_overlap >= 0.34
+    strong_similarity = len(text_bigrams) >= 6 and best_shared >= 4 and best_overlap >= 0.6
+    qualifies = bool(hit_positions) or name_hit or strong_similarity
     return (score, len(hit_positions), latest_hit), qualifies
 
 

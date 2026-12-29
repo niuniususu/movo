@@ -17,6 +17,12 @@
 - ✅ 修复 A2UI 落块不可达（`_tool_ui_directive` 对无 uiBindings 的工具提前 return）＋回归测试 `test_a2ui_directive_flow_unit.py`。
 - ✅ 暗色三类卡真实截图（标准块 config-drawer / component / A2UI）；`BlockStateBadge` 状态色改用 `--m-*` token，暗色下可读。见 §12.4。
 
+### 第五轮（回归修复：通用对话被误路由到视觉设计师）
+- 现象：用户在默认通用对话里说「帮我做一个 表格 盘点今年 最热门的游戏榜单」，会话被 82a2c3c0 引入的通用→业务 Agent 自动路由切到 `image-designer`，此后只能看到视觉设计工具，图表/文件能力「消失」。
+- 根因：`_candidate_score` 把短路由关键词（如「做一张图」）也放进 bigram 相似度文档，用 `min(len(text),len(doc))` 做分母，1 个共享 bigram「做一」就得到 0.5 ≥ 0.34，被判定为命中；绑定后普通追问一直留在该 Agent。
+- 修复：`_intent_documents` 不再把 keywords 放进模糊匹配文档；模糊路由要求消息 ≥6 个 bigram、与文档共享 ≥4 个 bigram 且 overlap ≥0.6；显式关键词命中与 Agent 名称命中保持不变。新增 `tests/test_routing_unit.py`（6 passed）。
+- 验证：chat-api 镜像重建后，默认对话发「请用 A2UI 做一张柱状图卡片…」→ 生成 `a2ui` 块；追问导出 CSV → 生成 `file` 块，未绑定任何业务 Agent。误路由的会话 `6b331e8eb24fded2186d5b17` 已解绑，误生成的 config-drawer 块置为 cancelled。
+
 ## 仍未做
 
 ### 协议 / 运行时
