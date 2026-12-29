@@ -11,6 +11,7 @@
 import { computed } from 'vue'
 import type { BlockAction, BlockEnvelope } from '../../blocks/types'
 import { asArray, asRecord, asString, isRecord } from './blockForm'
+import { assessConfigPresentation } from '../../blocks/configPresentation'
 import BlockShell from './BlockShell.vue'
 
 const props = defineProps<{ block: BlockEnvelope }>()
@@ -21,6 +22,15 @@ const emit = defineEmits<{
 
 const meta = computed(() => asRecord(props.block && props.block.meta))
 const payload = computed(() => asRecord(props.block && props.block.payload))
+const presentation = computed(() => assessConfigPresentation(payload.value))
+const itemLabels = computed(() => {
+  const labels = [
+    ...presentation.value.optionFields.map((f) => f.label),
+    ...presentation.value.formFields.map((f) => f.label),
+  ].filter(Boolean)
+  if (labels.length <= 6) return labels.join('、')
+  return labels.slice(0, 6).join('、') + ' 等'
+})
 const state = computed(() => asString(props.block && props.block.state).trim() || 'pending')
 const entryLabel = computed(() =>
   asString(payload.value.entryLabel).trim() || asString(meta.value.title).trim() || '配置',
@@ -78,6 +88,9 @@ function onOpen(): void {
           </svg>
         </li>
       </ol>
+      <p v-if="presentation.items" class="cfg-card__meta" data-config-drawer-meta>
+        共 {{ presentation.items }} 个配置项<span v-if="itemLabels">：{{ itemLabels }}</span>
+      </p>
     </div>
 
     <template #footer>
@@ -136,6 +149,13 @@ function onOpen(): void {
   margin: 0 2px;
   color: var(--m-muted, #6b7280);
   opacity: 0.7;
+}
+.cfg-card__meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--m-muted, #6b7280);
+  overflow-wrap: anywhere;
 }
 .cfg-card__open { min-width: 108px; }
 </style>

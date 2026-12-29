@@ -109,3 +109,11 @@
 - ✅ **视觉收尾**：BlockSubmissionMessage `--mv-*`→`--m-*`（暗色实测 bg rgb(30,41,59)）；iframe theme init + 实时中继（`movo:component-theme`、html.dataset.movoTheme、MovoComponent.getTheme()），真实 iframe 实测 dark→light→dark；CodeTaskChangeCard、ArtifactRow 换 MovoCardShell；ChatBlocks 错误提示、ImageArtifactCard fallback、ConversationArtifactsDrawer、InteractionDrawerHost 工具条改 token。
 
 仍剩余：A2UI 语义映射（不做）、A2UI 20 个未实现组件、A2UI/组件历史消息兼容路径、component:<key> 对直接指令 upsert 的拦截、内置 Agent 未重发布故 avatar 仍显示首字。
+
+
+## 第十一轮：回执中文化 + 卡片可读性 + 配置呈现规则（2026-12-29 14:00，已完成）
+- ✅ 回执中文化：component 事件显示 组件/操作/提交内容（data 拍平：单据编号、版本、方案…）；A2UI 事件解析按钮文本/界面标题/本地时间/上下文/补充说明；不再出现 componentId/action/data/surfaceId/context 等机器字段名。
+- ✅ 行程规划卡：会话内展示标题、简介、概览事实、路线、前 5 天逐日预览、修改意见；点击预览或按钮打开 ItineraryPlanDrawer。
+- ✅ 配置呈现规则（configPresentation.ts，阈值 CONFIG_INLINE_MAX_ITEMS=4）：config-drawer 项数 1..4 → ConfigInlineForm 直接对话表单；>4 → ConfigDrawerBlock 卡片 + 抽屉；两项都保留右上角「配置」实时入口。抽屉模式卡增加「共 N 个配置项：…」摘要。
+- 验证：ui-card-readability 6 passed；既有 blocks-core/block-examples/message-cards/config-drawer/capability-launcher 全通过；user-web typecheck exit 0；重建部署 + 无头 Chrome 实测（gallery 大/小配置、行程会话、回执会话、旧配置抽屉入口）。
+- 未做：通用 form/clarify/choice 切抽屉（目前仍内联）；A2UI 语义映射仍按用户要求不做。

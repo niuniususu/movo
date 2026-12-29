@@ -286,6 +286,7 @@ function resolveVerb(payload: BlockSubmissionPayload, block: BlockEnvelope | nul
   const values = asRecord(payload.values)
   const decision = normalizeKey(values.decision)
   const rating = normalizeKey(values.rating)
+  const eventAction = normalizeKey(values.action)
 
   if (action === 'cancel' || action === 'dismiss' || action === 'close' || decision === 'cancel' || decision === 'cancelled') {
     return '已取消'
@@ -298,8 +299,18 @@ function resolveVerb(payload: BlockSubmissionPayload, block: BlockEnvelope | nul
     if (rating === 'down' || rating === 'dislike' || rating === 'thumbs_down' || rating === 'negative') return '已点踩'
   }
   if (action === 'authorize' || decision === 'authorize') return '已授权'
+  if (action === 'choose' || action === 'select' || action === 'pick' || eventAction === 'choose' || eventAction === 'select') {
+    return '已选择'
+  }
+  if (action === 'revise' || action === 'modify' || action === 'edit' || eventAction === 'revise' || eventAction === 'modify') {
+    return '已提交修改'
+  }
+  if (action === 'regenerate' || action === 'retry' || eventAction === 'regenerate' || eventAction === 'retry') {
+    return '已重新生成'
+  }
+  if (action === 'publish' || eventAction === 'publish') return '已发布'
   if (
-    action === 'confirm' || action === 'approve' ||
+    action === 'confirm' || action === 'approve' || eventAction === 'confirm' || eventAction === 'approve' ||
     decision === 'confirm' || decision === 'confirmed' || decision === 'approve' || decision === 'approved'
   ) {
     return '已确认'
@@ -379,6 +390,197 @@ function mapFieldRows(submitted: Record<string, any>, defs: FieldDef[]): BlockSu
     const text = formatBlockSubmissionValue(raw)
     if (!text || text === '—') continue
     rows.push({ label: key, value: text })
+  }
+  return rows
+}
+
+/* ------------------------------------------------- component / A2UI events */
+
+/** Readable Chinese labels for the machine-shaped keys carried by block events. */
+const SUBMISSION_KEY_LABELS: Record<string, string> = {
+  componentId: '组件',
+  action: '操作',
+  data: '提交内容',
+  surfaceId: '界面',
+  sourceComponentId: '触发组件',
+  timestamp: '提交时间',
+  context: '上下文',
+  userMessage: '补充说明',
+  actionKey: '操作标识',
+  blockId: '块标识',
+  templateId: '模板',
+  options: '输出规格',
+  fields: '配置信息',
+  ticketId: '单据编号',
+  version: '版本',
+  optionId: '方案',
+  instruction: '修改要求',
+  decision: '决定',
+  reason: '原因',
+  rating: '评价',
+  selected: '已选择',
+  userId: '用户',
+  sessionId: '会话',
+  runId: '运行编号',
+  jobId: '任务编号',
+  artifactId: '成果编号',
+  fileId: '文件编号',
+  url: '链接',
+  feedback: '反馈',
+}
+
+const SUBMISSION_ACTION_LABELS: Record<string, string> = {
+  confirm: '确认',
+  approve: '通过',
+  submit: '提交',
+  choose: '选择方案',
+  select: '选择',
+  revise: '修改',
+  modify: '调整',
+  regenerate: '重新生成',
+  retry: '重试',
+  cancel: '取消',
+  deny: '拒绝',
+  reject: '拒绝',
+  authorize: '授权',
+  publish: '发布',
+  feedback: '反馈',
+  open_artifact: '打开成果',
+  export_artifact: '导出成果',
+  send_prompt: '发送指令',
+  dismiss: '忽略',
+}
+
+export function submissionKeyLabel(key: unknown): string {
+  const raw = textOf(key).trim()
+  if (!raw) return ''
+  return SUBMISSION_KEY_LABELS[raw] || raw
+}
+
+/** Known action keys get a readable verb; unknown component actions stay verbatim. */
+export function submissionActionLabel(key: unknown): string {
+  const raw = textOf(key).trim()
+  if (!raw) return ''
+  return SUBMISSION_ACTION_LABELS[raw.toLowerCase()] || raw
+}
+
+function formatEventTimestamp(raw: unknown): string {
+  const value = typeof raw === 'number' ? raw : Date.parse(textOf(raw))
+  if (!Number.isFinite(value) || value <= 0) return ''
+  // Millisecond epoch from a2ui; seconds epoch is tolerated as well.
+  const ms = typeof raw === 'number' && value < 1e12 ? value * 1000 : value
+  const date = new Date(ms)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/**
+ * `component` block event (`{componentId, action, data}`). Shows the component
+ * title instead of its raw id and flattens `data` into labelled rows so the
+ * receipt never prints an English JSON blob.
+ */
+function describeComponentEvent(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  const meta = asRecord(block?.meta)
+  const blockPayload = asRecord(block?.payload)
+  const rows: BlockSubmissionRow[] = []
+  const componentId = textOf(values.componentId).trim() || textOf(blockPayload.componentId).trim()
+  const componentTitle = textOf(meta.title).trim() || textOf(blockPayload.title).trim() || componentId
+  if (componentTitle) rows.push({ label: '组件', value: componentTitle })
+  const action = textOf(values.action).trim()
+  if (action) rows.push({ label: '操作', value: submissionActionLabel(action) })
+  const data = values.data
+  if (isRecord(data)) {
+    for (const [key, raw] of Object.entries(data)) {
+      if (!hasContent(raw)) continue
+      const text = formatValueForKey(raw, key)
+      if (!text || text === '—') continue
+      rows.push({ label: submissionKeyLabel(key), value: text })
+    }
+  } else if (hasContent(data)) {
+    const text = formatBlockSubmissionValue(data)
+    if (text && text !== '—') rows.push({ label: '提交内容', value: text })
+  }
+  for (const [key, raw] of Object.entries(values)) {
+    if (key === 'componentId' || key === 'action' || key === 'data') continue
+    if (!hasContent(raw)) continue
+    const text = formatValueForKey(raw, key)
+    if (!text || text === '—') continue
+    rows.push({ label: submissionKeyLabel(key), value: text })
+  }
+  return rows
+}
+
+/**
+ * `a2ui` button event (`{surfaceId, sourceComponentId, timestamp, context, userMessage?}`).
+ * Timestamps are rendered as a local date time and context entries get readable labels.
+ */
+/** Resolve an A2UI surface from the persisted block payload (fails silently). */
+function findA2uiSurface(block: BlockEnvelope | null, surfaceId: string): Record<string, any> {
+  const surfaces = asArray(asRecord(block?.payload).surfaces).filter(isRecord)
+  return surfaces.find((s) => textOf(s.surfaceId).trim() === surfaceId) || surfaces[0] || {}
+}
+
+/** Turn an A2UI component id into the text the user actually clicked (button label). */
+function a2uiComponentLabel(block: BlockEnvelope | null, surfaceId: string, componentId: string): string {
+  const components = asRecord(findA2uiSurface(block, surfaceId).components)
+  let current = textOf(componentId).trim()
+  const seen = new Set<string>()
+  while (current && !seen.has(current) && seen.size < 8) {
+    seen.add(current)
+    const node = asRecord(components[current])
+    if (!Object.keys(node).length) break
+    const text = textOf(node.text).trim()
+    if (text) return text
+    current = textOf(node.child).trim() || textOf(asArray(node.children)[0]).trim()
+  }
+  return ''
+}
+
+/** A readable surface title: its Text component, falling back to the raw surface id. */
+function a2uiSurfaceLabel(block: BlockEnvelope | null, surfaceId: string): string {
+  const components = asRecord(findA2uiSurface(block, surfaceId).components)
+  const titleText = textOf(asRecord(components.title).text).trim()
+  if (titleText) return titleText
+  for (const key of Object.keys(components)) {
+    const text = textOf(asRecord(components[key]).text).trim()
+    if (text) return text
+  }
+  return ''
+}
+
+function describeA2uiEvent(values: Record<string, any>, block: BlockEnvelope | null): BlockSubmissionRow[] {
+  const rows: BlockSubmissionRow[] = []
+  const blockPayload = asRecord(block?.payload)
+  const surfaceId = textOf(values.surfaceId).trim()
+  const componentId = textOf(values.sourceComponentId).trim()
+  // Prefer the button's own label (what the user clicked) over its raw component id.
+  const component = a2uiComponentLabel(block, surfaceId, componentId) || componentId
+  if (component) rows.push({ label: '触发组件', value: component })
+  const surface = a2uiSurfaceLabel(block, surfaceId) || surfaceId || textOf(blockPayload.title).trim()
+  if (surface) rows.push({ label: '界面', value: surface })
+  const timestamp = formatEventTimestamp(values.timestamp)
+  if (timestamp) rows.push({ label: '提交时间', value: timestamp })
+  const context = values.context
+  if (isRecord(context)) {
+    for (const [key, raw] of Object.entries(context)) {
+      if (!hasContent(raw)) continue
+      const text = formatValueForKey(raw, key)
+      if (!text || text === '—') continue
+      rows.push({ label: submissionKeyLabel(key), value: text })
+    }
+  } else if (hasContent(context)) {
+    const text = formatValueForKey(context, 'context')
+    if (text && text !== '—') rows.push({ label: '上下文', value: text })
+  }
+  const userMessage = textOf(values.userMessage).trim()
+  if (userMessage) rows.push({ label: '补充说明', value: userMessage })
+  for (const [key, raw] of Object.entries(values)) {
+    if (['surfaceId', 'sourceComponentId', 'timestamp', 'context', 'userMessage'].includes(key)) continue
+    if (!hasContent(raw)) continue
+    const text = formatValueForKey(raw, key)
+    if (!text || text === '—') continue
+    rows.push({ label: submissionKeyLabel(key), value: text })
   }
   return rows
 }
@@ -624,7 +826,7 @@ export function describeBlockSubmission(
   const blockType = normalizeKey(safeBlock?.type)
 
   const verb = resolveVerb(safePayload, safeBlock)
-  const title = textOf(safeBlock?.meta?.title).trim()
+  const title = textOf(safeBlock?.meta?.title).trim() || textOf(asRecord(safeBlock?.payload).title).trim()
   const heading = title ? `${title} · ${verb}` : fallbackHeading(verb)
 
   const prefix = clipText(cleanPrefixText(safePayload.prefix).replace(/\s+/g, ' ').trim(), MAX_SUBTITLE_LENGTH)
@@ -641,6 +843,10 @@ export function describeBlockSubmission(
     templateName = drawer.templateName
     chips = drawer.chips
     rows = drawer.rows
+  } else if (blockType === 'component' || (!safeBlock && textOf(values.componentId).trim() !== '' && typeof values.action === 'string')) {
+    rows = describeComponentEvent(values, safeBlock)
+  } else if (blockType === 'a2ui' || (!safeBlock && textOf(values.surfaceId).trim() !== '' && textOf(values.sourceComponentId).trim() !== '')) {
+    rows = describeA2uiEvent(values, safeBlock)
   } else if (blockType === 'form') {
     rows = describeForm(values, safeBlock)
   } else if (blockType === 'choice') {

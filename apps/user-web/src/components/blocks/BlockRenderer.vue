@@ -8,6 +8,7 @@
 import { computed, type Component } from 'vue'
 import type { BlockAction, BlockEnvelope, BlockSubmit } from '../../blocks/types'
 import { specOf } from '../../blocks/specs'
+import { assessConfigPresentation } from '../../blocks/configPresentation'
 import TextBlocks from './TextBlocks.vue'
 import DataBlocks from './DataBlocks.vue'
 import ListBlocks from './ListBlocks.vue'
@@ -18,6 +19,7 @@ import LivePreviewBlock from './LivePreviewBlock.vue'
 import DeliverablesBlock from './DeliverablesBlock.vue'
 import InteractionBlocks from './InteractionBlocks.vue'
 import ConfigDrawerBlock from './ConfigDrawerBlock.vue'
+import ConfigInlineForm from './ConfigInlineForm.vue'
 import ItineraryPlanBlock from './ItineraryPlanBlock.vue'
 import ItineraryPlanBody from './ItineraryPlanBody.vue'
 import OutlinePlanBlock from './OutlinePlanBlock.vue'
@@ -92,6 +94,11 @@ const component = computed<Component | null>(() => {
   // In chat, itinerary-plan renders only its compact reference (the full plan and
   // its editor live in ItineraryPlanDrawer). The gallery keeps showing the full body.
   if (type === 'itinerary-plan' && props.context === 'gallery') return ItineraryPlanBody
+  // config-drawer presentation rule: few items → inline conversation form; many
+  // items → compact card + right drawer. The top-right 配置 entry stays for both.
+  if (type === 'config-drawer') {
+    return assessConfigPresentation(safeBlock.value.payload).inline ? ConfigInlineForm : ConfigDrawerBlock
+  }
   return BLOCK_COMPONENTS[type] || null
 })
 const originalTitle = computed(() => {

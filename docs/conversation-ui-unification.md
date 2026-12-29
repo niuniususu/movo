@@ -653,3 +653,42 @@ collectMessageCards(state) -> MessageCard[]
 - 重建：`build.ps1 -Services @('chat-api','admin-api')`（同时重建 user-web/admin-web 前端），4 容器 healthy，日志确认 gateway reloaded。
 - 测试合计：admin-api 新增 10 passed；chat-api 新增 18 passed + 相关 42 passed（本地缺 openai 模块的 a2ui_directive/test_bid 等容器内已验过）；前端 typecheck/build 通过。
 - 仍剩余：A2UI 语义映射（用户明确不做）、component:<key> 仅拦截 ui_block upsert（非直接指令 upsert 路径）、已发布内置 Agent 未重新发布故 avatar 仍回退首字、A2UI 20 个未实现组件、旧 A2UI/组件历史消息兼容路径。
+
+
+## 16. 第十一轮：消息回执中文化 · 行程/配置卡片恢复可读内容 · 配置呈现规则（2026-12-29 14:00）
+
+### 16.1 消息卡片英文优化（[块提交] 回执）
+- `apps/user-web/src/blocks/blockSubmission.ts` 新增 `submissionKeyLabel` / `submissionActionLabel` 与两类专用 describe：
+  - **component 事件**（`{componentId, action, data}`）：标题沿用块标题 + 已确认/已选择/已提交修改/已重新生成；行改为 **组件 / 操作 / 提交内容**，`data` 拍平成中文字段行（`ticketId`→单据编号、`version`→版本、`optionId`→方案、`instruction`→修改要求…），不再输出整段 JSON。
+  - **A2UI 事件**（`{surfaceId, sourceComponentId, timestamp, context, userMessage?}`）：**触发组件** 优先解析为按钮文本（`confirmButton` → 「确认评审，进入下一阶段」，按 payload.surfaces[].components 的 child 链取 Text.text）、**界面** 取 surface 的 title Text（如「阶段一 · 确认评审」）；**提交时间** 格式化为本地 `YYYY-MM-DD HH:mm:ss`；**context** 展开为可读行（`decision: confirm` → 决定：确认）；**补充说明**。
+  - 查块失败但 values 形状符合 component/a2ui 事件时仍走中文化分支；未知 action 保留原值。
+- 覆盖测试：`apps/user-web/tests/ui-card-readability.test.ts`（6 passed）。
+
+### 16.2 行程规划卡不再只有空壳（ItineraryPlanBlock）
+- 会话内 `itinerary-plan` 卡从「2 步流程 + 按钮」改为**先展示再点开**：
+  - 行程标题 / 简介；概览事实网格（目的地、日期、行程天数·安排数、人数、预算、节奏、交通）；
+  - 路线（`路线 大理 → 沙溪 → 丽江`）；前 5 天逐日预览（第 N 天 + 城市·主题 + 日期·N 项安排），超出显示「还有 N 天未展开」；
+  - 提交修改意见时显示修改意见；
+  - 整个预览可点击，底部主按钮「查看行程规划 / 修改行程」打开右侧 `ItineraryPlanDrawer`（保留 `data-itinerary-plan-ref` / `data-plan-ref-*` / `data-plan-open` 属性）。
+  - 保留空 plan 时的流程步骤兜底；gallery 仍用 `ItineraryPlanBody` 展示完整示例。
+
+### 16.3 配置呈现规则（`configPresentation.ts`）
+- 纯函数 `assessConfigPresentation(payload)`：`items = formFields.length + optionFields.length + (templates.length > 1 ? 1 : 0)`；`inline = 1 <= items <= CONFIG_INLINE_MAX_ITEMS`（阈值 **4**）。
+- [BlockRenderer.vue] 对 `config-drawer`：`inline` → 新增 **ConfigInlineForm.vue**；否则仍为 **ConfigDrawerBlock.vue**（右侧抽屉）。
+- 真实 payload：image-design 3 模板(+1)+3 规格+7 字段 = 11 → 抽屉；roadbook = 10 → 抽屉；2 项小配置 → 内联表单。
+- **ConfigDrawerBlock**（抽屉模式）新增摘要行：`共 N 个配置项：比例、分辨率、张数、主标题…等`，卡片不再只有步骤条。
+- **ConfigInlineForm**（内联模式）：单步表单（模板单选 chips、输出规格、动态字段 text/textarea/number/date/select/checkbox，必填校验与提示），提交 emit 与 ConfigDrawer 完全同一契约 `{ actionKey:'submit', values:{templateId, options, fields}, prompt }` → ChatBlocks 现有 submitBlock/轮询/续跑链路不变；提交后展示只读摘要 + 「修改配置」按钮（动作仍为 open-drawer，打开 ConfigDrawer）。
+- 右上角「配置」入口不变：所有 config-drawer / itinerary-plan 块仍经 drawerRegistry 由 DrawerTriggerBar 提供，实时打开对应抽屉（inline 模式同样如此）。阈值与判定在文档/单测中固化。
+
+### 16.4 验证
+- 单测：`ui-card-readability.test.ts` 6 passed；`blocks-core` 15、`block-examples` 1、`message-cards` 5、`config-drawer` 13、`capability-launcher` 7 全部通过；user-web `vue-tsc --noEmit` exit 0。
+- 重建部署：`build.ps1 -Services chat-api`（重建 chat-api / user-web / admin-web，gateway reloaded）。
+- 浏览器实测（`poc/ui-followups-20261229/verify-card-ux.mjs` → `card-ux-results.json`、`shots/card-*.png`）：
+  1. gallery config-drawer 默认示例 11 项 → `[data-config-drawer-card]`，摘要「共 11 个配置项：比例、分辨率、张数、主标题、目的地、出行日期 等」+「打开配置」；
+  2. gallery payload 编辑为 2 项 → `[data-config-inline]` 内联表单（模板 chips + 主标题预填「云南慢游」+ 比例默认 3:4）；清空必填 → 提示「请填写主标题」；填写后提交事件日志出现 submit（templateId/options/fields）；
+  3. 真实会话 `6b31223fd17b58b169c2d99b` → 行程卡展示标题 + 概览 + 5 天预览；点击打开 `[data-itinerary-drawer]`；右上角配置入口存在（"配置 2"）；
+  4. 真实会话 `6b333b185d9695aa437c4c76` → 回执显示：触发组件「确认评审，进入下一阶段」/ 界面「阶段一 · 确认评审」/ 提交时间 / 决定「确认」；组件回执显示 组件「投标审校看板」/ 操作「确认」/ 单据编号 / 版本；
+  5. 旧 config-drawer 会话 `6b30f5828c1ae98a0b7807a7` → 右上角「海报配置 已提交」触发器点开 `[data-config-drawer]` 显示已提交摘要。
+
+### 16.5 说明
+- 通用 `form / clarify / choice / slots / confirm` 块仍按原样内联（它们本身就是「直接对话表单」），本轮规则只作用于 config-drawer 的抽屉/内联二选一；如后续要求它们也可切抽屉，需要单独设计通用表单抽屉。
