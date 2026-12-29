@@ -19,7 +19,7 @@ import json
 import logging
 import math
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -98,6 +98,12 @@ MAX_JSON_DEPTH = 24
 MAX_ARRAY_ITEMS = 1_000
 MAX_OBJECT_KEYS = 500
 MAX_BLOCK_EVENTS = 50
+# A process block (image generation / roadbook task) is written non-terminal and
+# updated while the work advances. If the server process dies or the request is
+# abandoned, the last write can stay non-terminal forever; list_blocks flips
+# such stale rows to `failed` after this many seconds without an update.
+STALE_PROCESS_AFTER_SECONDS = 600
+PROCESS_STATES = ("queued", "running", "exporting")
 
 _META_KEYS = frozenset({"title", "subtitle", "icon", "tone"})
 _PANEL_KEYS = frozenset({"kind", "title", "subtitle", "payload"})
@@ -648,6 +654,71 @@ async def get_block(block_id: str) -> dict[str, Any] | None:
     return await _collection().find_one({"_id": block_id.strip()})
 
 
+async def reap_stale_process_blocks(
+    *,
+    main_id: str,
+    conversation_id: str,
+    user_id: str | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Mark long-stalled process blocks as failed so no UI shows a stuck progress bar.
+
+    Only rows that have not advanced for ``STALE_PROCESS_AFTER_SECONDS`` are
+    touched (image generation and the roadbook media fill are both bounded well
+    below that). Best effort: a reap failure never breaks listing blocks.
+    """
+    from pymongo import ReturnDocument
+
+    main = str(main_id or "")
+    cid = str(conversation_id or "").strip()
+    if not main or not cid:
+        return 0
+    moment = now or _now()
+    cutoff = moment - timedelta(seconds=STALE_PROCESS_AFTER_SECONDS)
+    query: dict[str, Any] = {
+        "main_id": main,
+        "conversationId": cid,
+        "state": {"$in": list(PROCESS_STATES)},
+        "updated_at": {"$lt": cutoff},
+    }
+    if user_id is not None:
+        query["user_id"] = str(user_id)
+    coll = _collection()
+    rows = await coll.find(query).limit(20).to_list(length=20)
+    reaped = 0
+    for doc in rows or []:
+        if not isinstance(doc, dict):
+            continue
+        meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
+        sets: dict[str, Any] = {
+            "state": "failed",
+            "updated_at": moment,
+            "meta": {
+                **meta,
+                "subtitle": "本次生成已中断（服务重启或连接断开），可重新生成",
+                "tone": "neutral",
+            },
+        }
+        if str(doc.get("type") or "") == "image":
+            payload = doc.get("payload") if isinstance(doc.get("payload"), dict) else {}
+            sets["payload"] = {**payload, "error": "生成已中断（服务重启或连接断开），请重新生成"}
+        event = {"type": "failed", "at": iso(moment), "reason": "stale_process_block"}
+        updated = await coll.find_one_and_update(
+            {"_id": doc.get("_id"), "state": {"$in": list(PROCESS_STATES)}},
+            {
+                "$set": sets,
+                "$inc": {"seq": 1, "version": 1},
+                "$push": {"events": {"$each": [event], "$slice": -MAX_BLOCK_EVENTS}},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is not None:
+            reaped += 1
+    if reaped:
+        logger.info("movo_ui_blocks: reaped %s stale process block(s) conversation=%s", reaped, cid)
+    return reaped
+
+
 async def list_blocks(
     conversation_id: str,
     *,
@@ -666,6 +737,12 @@ async def list_blocks(
     cid = str(conversation_id or "").strip()
     if not main_id or not cid:
         return []
+    try:
+        await reap_stale_process_blocks(
+            main_id=main_id, conversation_id=cid, user_id=user_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - reaping is best effort, never break listing
+        logger.warning("movo_ui_blocks stale process reap failed: %s", str(exc)[:160])
     query: dict[str, Any] = {"main_id": main_id, "conversationId": cid}
     if user_id is not None:
         query["user_id"] = user_id

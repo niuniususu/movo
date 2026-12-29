@@ -106,6 +106,13 @@ const inFlight = new Set<string>()
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const fetchFailures = new Map<string, number>()
 let disposed = false
+/**
+ * When this block host mounted. A streaming assistant message has no message id
+ * until the server answers with `X-Message-Id`; during that short window the
+ * host only accepts non-terminal blocks born at/after this moment, so a stuck
+ * `running` block left by an earlier turn can never leak into a new message.
+ */
+const hostStartedAt = Date.now()
 
 /** Distinct block directives, extracted by the shared message card collector. */
 const directives = computed<BlockDirectiveRef[]>(() => {
@@ -290,7 +297,7 @@ async function refreshLiveBlocks(): Promise<void> {
       // (A conversation runs one turn at a time, so it belongs to this turn.)
       // Retired card families and blocks already carried by a directive are
       // skipped (see blocks/messageBlockHydration.ts).
-      if (!shouldHydrateMessageBlock(block, { messageId: mid, directiveIds })) continue
+      if (!shouldHydrateMessageBlock(block, { messageId: mid, directiveIds, hostStartedAt })) continue
       ensureRuntime(block.id)
       if (blockStore.upsert(block)) notifyBlockChanged(block.id)
       kept.push({ blockId: block.id, blockType: block.type, seq: block.seq, state: block.state })

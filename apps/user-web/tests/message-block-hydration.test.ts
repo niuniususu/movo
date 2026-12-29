@@ -32,10 +32,48 @@ test('never hydrates retired booking choice or receipt cards', () => {
   assert.equal(shouldHydrateMessageBlock({ ...TASK, id: 'roadbook_booking_done_a1ef8d03' }, scope), false)
 })
 
-test('without a message id only running blocks are hydrated', () => {
-  const scope = { directiveIds: new Set<string>() }
+test('without a message id only running blocks born with this turn are hydrated', () => {
+  const hostStartedAt = Date.parse('2026-12-29T14:14:52.000Z')
+  const scope = { directiveIds: new Set<string>(), hostStartedAt }
   assert.equal(shouldHydrateMessageBlock(TASK, scope), false)
-  assert.equal(shouldHydrateMessageBlock({ ...TASK, state: 'running' }, scope), true)
+  assert.equal(
+    shouldHydrateMessageBlock(
+      { ...TASK, state: 'running', createdAt: '2026-12-29T14:14:53.000Z' },
+      scope,
+    ),
+    true,
+  )
+})
+
+test('without a message id a stuck running block of an earlier turn never leaks in', () => {
+  const hostStartedAt = Date.parse('2026-12-29T14:14:52.000Z')
+  const scope = { directiveIds: new Set<string>(), hostStartedAt }
+  // A progress card left in `running` by an interrupted earlier turn (born 10
+  // minutes before this turn started) must not appear under the new message.
+  const stale = {
+    ...TASK,
+    id: 'image_design_image_4d635bcb',
+    type: 'image',
+    state: 'running',
+    messageId: 'msg-5323c30d-3057-42e9-a572-e6d92fb1c953',
+    createdAt: '2026-12-29T14:04:37.504Z',
+    updatedAt: '2026-12-29T14:04:39.007Z',
+  }
+  assert.equal(shouldHydrateMessageBlock(stale, scope), false)
+  // Once the new message has its own id, attribution is exact either way.
+  assert.equal(shouldHydrateMessageBlock(stale, { ...scope, messageId: 'msg-new' }), false)
+})
+
+test('without a message id the fallback fails closed when timestamps are missing', () => {
+  const scope = { directiveIds: new Set<string>(), hostStartedAt: Date.parse('2026-12-29T14:14:52.000Z') }
+  assert.equal(shouldHydrateMessageBlock({ ...TASK, state: 'running' }, scope), false)
+  assert.equal(
+    shouldHydrateMessageBlock(
+      { ...TASK, state: 'running', createdAt: '2026-12-29T14:14:53.000Z' },
+      { directiveIds: new Set<string>() },
+    ),
+    false,
+  )
 })
 
 test('ignores malformed rows', () => {

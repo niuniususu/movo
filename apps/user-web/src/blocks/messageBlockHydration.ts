@@ -15,6 +15,8 @@ export interface HydratableMessageBlock {
   type?: unknown
   state?: unknown
   messageId?: unknown
+  createdAt?: unknown
+  updatedAt?: unknown
 }
 
 export interface HydrationScope {
@@ -22,6 +24,21 @@ export interface HydrationScope {
   messageId?: string
   /** Block ids already carried by completed-tool directives of this message. */
   directiveIds: ReadonlySet<string>
+  /**
+   * Epoch ms when this ChatBlocks host mounted. A streaming assistant message
+   * has no message id until the server answers with `X-Message-Id`; during
+   * that short window only blocks born at/after this moment can belong to it.
+   */
+  hostStartedAt?: number
+}
+
+/** Browser/server clock skew allowance for the no-message-id window. */
+export const HYDRATION_CLOCK_SKEW_MS = 2000
+
+function blockBornAt(block: HydratableMessageBlock): number {
+  const raw = block.createdAt !== undefined && block.createdAt !== null ? block.createdAt : block.updatedAt
+  if (typeof raw !== 'string' || !raw.trim()) return NaN
+  return Date.parse(raw)
 }
 
 export function shouldHydrateMessageBlock(
@@ -35,7 +52,15 @@ export function shouldHydrateMessageBlock(
   if (scope.directiveIds.has(id)) return false
   const mid = String(scope.messageId || '').trim()
   if (mid) return String(block.messageId || '') === mid
-  // Without a message id the only safe signal is a non-terminal block: a
-  // conversation runs one turn at a time, so it belongs to the running turn.
-  return !isTerminalState(String(block.state || ''))
+  // No message id yet (the assistant message is still streaming, before the
+  // server assigned one). A conversation can still carry non-terminal blocks
+  // from an EARLIER interrupted turn, so "non-terminal" alone is not safe:
+  // only a block born with this very turn may be attached. Fail closed when
+  // either timestamp is unavailable.
+  if (isTerminalState(String(block.state || ''))) return false
+  const startedAt = Number(scope.hostStartedAt)
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return false
+  const bornAt = blockBornAt(block)
+  if (!Number.isFinite(bornAt)) return false
+  return bornAt >= startedAt - HYDRATION_CLOCK_SKEW_MS
 }

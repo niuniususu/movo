@@ -31,11 +31,18 @@ test('a running image block is discovered live while the turn streams', () => {
     type: 'image',
     state: 'running',
     messageId: 'msg-655258e2-f40e-4b86-8af4-3313a630c4a3',
+    createdAt: '2026-12-29T14:14:53.000Z',
   }
   // No directive yet (tool still running): exact message attribution keeps it.
   assert.equal(shouldHydrateMessageBlock(running, { messageId: running.messageId, directiveIds: new Set() }), true)
-  // Before X-Message-Id arrives, the running block is still safe to show.
-  assert.equal(shouldHydrateMessageBlock(running, { messageId: '', directiveIds: new Set() }), true)
+  // Before X-Message-Id arrives, a running block born with this turn is still safe to show.
+  assert.equal(shouldHydrateMessageBlock(running, {
+    messageId: '', directiveIds: new Set(), hostStartedAt: Date.parse('2026-12-29T14:14:52.000Z'),
+  }), true)
+  // A stale running block from an earlier turn is never attached to this one.
+  assert.equal(shouldHydrateMessageBlock({ ...running, createdAt: '2026-12-29T14:04:37.504Z' }, {
+    messageId: '', directiveIds: new Set(), hostStartedAt: Date.parse('2026-12-29T14:14:52.000Z'),
+  }), false)
   // Once the completed tool directive references the same id it is deduped.
   assert.equal(shouldHydrateMessageBlock(running, { messageId: running.messageId, directiveIds: new Set([running.id]) }), false)
   // A settled block of another message never leaks into this host.
