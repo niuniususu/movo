@@ -32,6 +32,64 @@ def _failure(code: str, message: str, **extra: Any) -> dict[str, Any]:
     return {"success": False, "ok": False, "code": code, "message": message, **extra}
 
 
+# Phrases that show the user wants to confirm / (re)generate right away.
+_CONFIRM_HINTS = (
+    "确认", "确定", "同意", "可以", "好的", "好吧", "没问题", "就这样", "继续",
+    "重新生成", "直接生成", "开始生成", "马上生成", "立即生成", "并生成", "然后生成",
+    "生成吧", "生成一张", "生成海报", "生成图片", "重新出", "出一张", "出图",
+    "重新做", "直接做", "按这个", "就按这个", "不用再问", "不用问我", "跳过确认",
+    "yes", "ok", "okay", "confirm", "go ahead", "proceed", "approve", "generate",
+)
+# Phrases that explicitly hold generation back, even when a hint word appears.
+_HOLD_HINTS = (
+    "不要生成", "不用生成", "先别生成", "先不要生成", "别生成", "暂不生成", "先不生成",
+    "不要重新生成", "不用重新生成", "先别重新生成", "先只改", "只改配置", "只修改配置",
+    "仅修改配置", "等我确认", "先给我看", "先看看", "先不要动", "先别动",
+)
+
+
+def user_asked_to_generate(text: Any) -> bool:
+    """True when the user's own message asks to confirm / (re)generate now.
+
+    A message that only requests a configuration change ("修改主标题：1234567",
+    "天数改成 4 天") returns False: the agent must stop after the edit and wait
+    for a separate confirmation.
+    """
+    value = str(text or "").strip().lower()
+    if not value:
+        return False
+    if any(hint in value for hint in _HOLD_HINTS):
+        return False
+    return any(hint in value for hint in _CONFIRM_HINTS)
+
+
+async def latest_user_message_text(context: Any) -> str:
+    """Best-effort text of the user message that started the current turn."""
+    try:
+        from bson import ObjectId
+        from app.core.db import get_db
+
+        conversation = str(getattr(context, "conversation_id", "") or "")
+        tenant = str(getattr(context, "tenant_id", "") or "")
+        if not conversation or not tenant:
+            return ""
+        try:
+            session_value: Any = ObjectId(conversation)
+        except Exception:  # noqa: BLE001 - non-ObjectId ids stay strings
+            session_value = conversation
+        doc = await get_db()["chat_messages"].find_one(
+            {"main_id": tenant, "session_id": session_value, "role": "user"},
+            sort=[("seq", -1)],
+        )
+        if not isinstance(doc, dict):
+            return ""
+        content = doc.get("content")
+        return content.strip() if isinstance(content, str) else ""
+    except Exception:  # noqa: BLE001 - the guard must never crash a confirmation
+        logger.warning("confirm_stage: could not read the latest user message", exc_info=True)
+        return ""
+
+
 def _values_from_config_drawer(payload: dict[str, Any]) -> dict[str, Any]:
     """Rebuild the drawer's submitted values from what the card currently shows."""
     values: dict[str, Any] = {"templateId": "", "options": {}, "fields": {}}
@@ -120,6 +178,27 @@ async def confirm_stage(context: Any, arguments: dict[str, Any] | None = None) -
     try:
         now = guard._utc_now()
         run, _ = await guard.get_or_create_run(context, agent_key, agent, meta, now)
+        # A configuration edit made in this very turn resets the block to
+        # pending. The assistant must not confirm on the user's behalf right
+        # after editing: the user has to see the change and confirm first,
+        # unless the user's own message already asked to (re)generate.
+        last_edit = run.get("lastChatEdit") if isinstance(run.get("lastChatEdit"), dict) else None
+        current_message = str(getattr(context, "message_id", "") or "")
+        if last_edit and current_message and str(last_edit.get("messageId") or "") == current_message:
+            user_text = await latest_user_message_text(context)
+            if not user_asked_to_generate(user_text):
+                return _failure(
+                    "confirmation_required_after_edit",
+                    "配置刚在对话中修改并重置为未提交，助手不能自行确认；请等用户明确确认或要求按新值生成后再继续。",
+                    blockId=str(last_edit.get("blockId") or ""),
+                    blockType=str(last_edit.get("blockType") or ""),
+                    userMessage=user_text[:200],
+                    next=(
+                        "请停止调用后续工具，不要生成图片/路书。用一两句话向用户复述已修改的配置"
+                        "（当前为未提交状态），请用户确认或点击卡片提交；等用户下一条消息明确确认后，"
+                        "再调用 business_pack_confirm 并继续生成。"
+                    ),
+                )
         blocks = await guard._load_blocks(context)
         guard._advance_run(run, meta, blocks, now)
         stages = [stage for stage in (meta.get("stages") or []) if isinstance(stage, dict)]
@@ -592,6 +671,18 @@ async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None 
     linked = await _sync_linked_blocks(
         context, doc, fields=fields, template_id=template_id, trip=trip if isinstance(trip, dict) else None,
     )
+    # Mark this turn as an edit turn: business_pack_confirm refuses an
+    # assistant-initiated confirmation in the same turn unless the user's own
+    # message explicitly asked to confirm / regenerate.
+    try:
+        await guard.record_chat_edit(
+            context,
+            block_id=str(saved.get("id") or block_id),
+            block_type=block_type,
+            reset_to_pending=saved_state == "pending" and was_submitted,
+        )
+    except Exception:  # noqa: BLE001 - recording must never break an edit
+        logger.warning("chat edit: recording the edit failed", exc_info=True)
     result: dict[str, Any] = {
         "success": True,
         "ok": True,
@@ -616,14 +707,16 @@ async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None 
     if saved_state == "pending":
         result["next"] = (
             "已按用户在对话中的要求更新该表单/块，并已重置为未提交（state=pending）；同一会话里的关联配置已联动更新。"
-            "必须等用户再次明确确认后，才能调用后续生成工具：用户在对话中说确认/可以/重新生成 → 调用 business_pack_confirm；"
-            "或请用户在卡片上重新提交。不要拿旧提交直接生成，也不要说配置已提交。"
-            "请用一两句话向用户复述改动并请其确认；若用户本条消息已明确要求按新值直接生成，可在更新后调用 business_pack_confirm 再继续。"
+            "本轮到此为止：不要调用 business_pack_confirm，也不要调用 roadbook_generate / image_design_generate 等生成工具"
+            "（未获用户明确确认时运行时会拒绝）。请用一两句话向用户说明修改后的配置现在是未提交状态，"
+            "请用户确认或点击卡片提交后再生成。只有用户本条消息已经明确说“改完直接生成/重新生成/确认”，"
+            "才可以在本轮调用 business_pack_confirm 后继续。"
         )
     else:
         result["next"] = (
-            "已按用户在对话中的要求原地更新该表单/块。后续工具必须使用更新后的值；"
-            "如果用户已经确认，调用 business_pack_confirm 推进闸门；如果只是修改，用一两句话向用户复述改动并询问是否继续。"
+            "已按用户在对话中的要求原地更新该表单/块（state=pending，未提交）。后续工具必须使用更新后的值。"
+            "本轮请停在这里：用一两句话向用户复述改动并请其确认，不要调用 business_pack_confirm 或任何生成工具；"
+            "只有用户本条消息已经明确要求按新值直接生成时，才可调用 business_pack_confirm 后继续。"
         )
     return result
 

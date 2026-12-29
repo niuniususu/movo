@@ -523,6 +523,8 @@ class InternalCapabilityCatalog:
                     "optional actionKey selects a gate action (defaults to the gate's first allowed action). "
                     "Also use it to re-confirm a block that a chat edit reset to pending (未提交): the merged draft values become the new submission and the gate passes again. "
                     "Never call it on the assistant's own assumption: only after the user actually confirmed or asked to skip. "
+                    "Editing a configuration is NOT a confirmation: never call this tool in the same turn right after business_pack_update_block unless the user's own message explicitly asked to confirm or to regenerate with the new values. "
+                    "The runtime rejects an assistant-initiated confirmation after an edit in the same turn (confirmation_required_after_edit): stop, tell the user what changed and that it is now unsubmitted, and wait for their confirmation. "
                     "After success continue with the next stage's tools directly and do not ask the user to click the card again."
                 ),
                 input_schema=business_pack_confirm_input_schema(),
@@ -540,8 +542,10 @@ class InternalCapabilityCatalog:
                     "IMPORTANT: a chat edit resets the edited block (and any linked block) to state=pending (未提交): the previous submission is archived and no longer counts. "
                     "After the edit the user must confirm again — either in chat (call business_pack_confirm) or by re-submitting the card — before any downstream generation tool "
                     "(roadbook_generate / image_design_generate / ...) is allowed to run. Never call those generation tools on the old submission after an edit. "
-                    "After editing, briefly tell the user what changed and ask them to confirm; only when the user's own message already clearly asked to proceed/regenerate with the new values "
-                    "may you call business_pack_confirm right after the edit and then continue. The conversation has the highest priority: chat edits override the old card values."
+                    "After editing, STOP and wait: briefly tell the user what changed and that the configuration is now unsubmitted, and ask them to confirm. "
+                    "Do not call business_pack_confirm or any generation tool in the same turn; the runtime rejects it (confirmation_required_after_edit). "
+                    "Only when the user's own message already explicitly asked to confirm / regenerate with the new values (for example '改完直接重新生成') may you call business_pack_confirm right after the edit and then continue. "
+                    "The conversation has the highest priority: chat edits override the old card values."
                 ),
                 input_schema=business_pack_update_block_input_schema(),
                 risk_level="write", timeout_ms=30_000, idempotent=False,

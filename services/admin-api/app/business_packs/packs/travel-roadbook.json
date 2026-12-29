@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "travel-roadbook",
   "name": "旅行路书",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "把用户需求或上传的行程文档整理成结构化行程，确认后生成可编辑路书，并可继续生成行前采购清单。",
   "mode": "composed",
   "agentKey": "travel-roadbook",
@@ -58,7 +58,7 @@
         "receipt",
         "table"
       ],
-      "instructions": "只有在用户确认 itinerary-plan（卡片 [块提交] actionKey=confirm，或用户在对话中明确确认后已用 business_pack_confirm 推进）后才能调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。对话确认与卡片确认等效，用户已在对话中确认时不要再要求点击卡片。不要用未确认或被 revise 的 plan 生成。用户在对话中修改配置或行程（天数、预算、模板、景点等）时，以对话最新值为最高优先级：调用 business_pack_update_block 原地更新对应块（config-drawer 用 fields/templateId/options；itinerary-plan 用 plan/trip/fields/templateId）；更新后该块会重置为未提交（state=pending），同一会话里关联的配置抽屉与行程规划 trip/template 会联动更新。必须等用户再次明确确认后才能调用 roadbook_generate：用户在对话中确认 → 调用 business_pack_confirm（可带 note 引用用户原话），或请用户在卡片上重新提交；不要拿旧提交直接生成，也不要说配置已提交。若用户同一条消息里已明确说“改完直接生成/重新生成”，可在更新后调用 business_pack_confirm 再继续。配置表单不是必经步骤：用户直接在对话里给出需求时，可以不渲染 config-drawer，直接按对话值生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，不要调用预订/下单类工具，也不要渲染预订选项卡或预订回执；只用一两句话告诉用户路书已完成，并提示可打开路书编辑、评论或导出。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。生成路书前如需补充景点、门票或开放时间信息，可先调用 delegate_to_web_scout 联网核实并在路书来源中注明；联网失败时如实说明，不要编造价格或来源。【产出卡只由工具渲染，禁止重复】roadbook_generate 返回的 artifact 指令就是唯一的「路书」产出卡，roadbook_fulfillment 会自己渲染唯一的「行前清单」checklist 卡。严禁再调用 ui_block 写 artifact / artifact-editor / deliverables / checklist 或任何卡去复述、重列路书或清单，也不要输出交付物清单卡或文档入口卡；用 2–3 句文字说明结果并提示可打开路书或清单即可。",
+      "instructions": "只有在用户确认 itinerary-plan（卡片 [块提交] actionKey=confirm，或用户在对话中明确确认后已用 business_pack_confirm 推进）后才能调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。对话确认与卡片确认等效，用户已在对话中确认时不要再要求点击卡片。不要用未确认或被 revise 的 plan 生成。用户在对话中修改配置或行程（天数、预算、模板、景点等）时，以对话最新值为最高优先级：调用 business_pack_update_block 原地更新对应块（config-drawer 用 fields/templateId/options；itinerary-plan 用 plan/trip/fields/templateId）；更新后该块会重置为未提交（state=pending），同一会话里关联的配置抽屉与行程规划 trip/template 会联动更新。【改完就停】修改配置不等于确认：本轮不要调用 business_pack_confirm，也不要调用 roadbook_generate，只用一两句话告诉用户改了什么、现在是未提交状态、确认后才会重新生成（未获用户明确确认时运行时会拒绝 business_pack_confirm，返回 confirmation_required_after_edit）。必须等用户在后续消息里明确确认（调用 business_pack_confirm，可带 note 引用用户原话）或在卡片上重新提交后，才能调用 roadbook_generate；不要拿旧提交直接生成，也不要说配置已提交。只有用户本条消息已经明确说“改完直接生成/重新生成/确认”，才可在更新后调用 business_pack_confirm 再继续。配置表单不是必经步骤：用户直接在对话里给出需求时，可以不渲染 config-drawer，直接按对话值生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，不要调用预订/下单类工具，也不要渲染预订选项卡或预订回执；只用一两句话告诉用户路书已完成，并提示可打开路书编辑、评论或导出。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。生成路书前如需补充景点、门票或开放时间信息，可先调用 delegate_to_web_scout 联网核实并在路书来源中注明；联网失败时如实说明，不要编造价格或来源。【产出卡只由工具渲染，禁止重复】roadbook_generate 返回的 artifact 指令就是唯一的「路书」产出卡，roadbook_fulfillment 会自己渲染唯一的「行前清单」checklist 卡。严禁再调用 ui_block 写 artifact / artifact-editor / deliverables / checklist 或任何卡去复述、重列路书或清单，也不要输出交付物清单卡或文档入口卡；用 2–3 句文字说明结果并提示可打开路书或清单即可。",
       "inputs": [
         "confirmed itinerary-plan planBlockId",
         "optional drawerBlockId"

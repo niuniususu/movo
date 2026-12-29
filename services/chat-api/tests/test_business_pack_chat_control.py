@@ -185,6 +185,7 @@ class UpdateBlockTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
                 patch.object(chat.block_hub, "list_blocks", AsyncMock(return_value=[])), \
+                patch.object(guard, "record_chat_edit", AsyncMock(return_value=True)), \
                 patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
             result = await chat.update_block_from_chat(_context(), {
                 "blockId": "cfg-1", "fields": {"days": 6, "budget": "8000"}, "templateId": "rb-ink",
@@ -211,6 +212,7 @@ class UpdateBlockTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
                 patch.object(chat.block_hub, "list_blocks", AsyncMock(return_value=[])), \
+                patch.object(guard, "record_chat_edit", AsyncMock(return_value=True)), \
                 patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
             result = await chat.update_block_from_chat(_context(), {
                 "blockId": "plan-1", "plan": {"days": [{"title": "D1"}, {"title": "D2"}]}, "trip": {"days": 6},
@@ -521,6 +523,133 @@ class RoadbookConversationalTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.get("success"), result)
         self.assertEqual(result["templateId"], "rb-pop")
         self.assertEqual(captured["fields"]["destination"], "云南")
+
+
+class EditDoesNotAutoConfirmTests(unittest.IsolatedAsyncioTestCase):
+    """修改配置 != 确认：改完必须停下等用户确认，助手不能在同一轮自行确认并生成。"""
+
+    def test_user_message_intent_detection(self):
+        cases = [
+            ("修改主标题：1234567", False),
+            ("把天数改成4天", False),
+            ("主标题换成「周末去露营」，其他配置保持不变", False),
+            ("修改主标题为「测试」，不要重新生成，先只改配置", False),
+            ("先别生成，等我确认", False),
+            ("", False),
+            ("确认", True),
+            ("可以，就这样，重新生成一张", True),
+            ("改完直接重新生成", True),
+            ("把主标题改成「1234567」，然后重新生成一张海报", True),
+            ("修改主标题：1234567，确认", True),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(chat.user_asked_to_generate(text), expected)
+
+    async def test_confirm_same_turn_after_edit_is_rejected_without_user_confirmation(self):
+        db, state, patches = _setup()
+        db.runs.docs["tenant-a:conv-a:travel-roadbook"] = {
+            "_id": "tenant-a:conv-a:travel-roadbook",
+            "main_id": "tenant-a", "user_id": "user-a", "conversation_id": "conv-a",
+            "agent_key": "travel-roadbook", "fingerprint": "fp-chat",
+            "currentStageIndex": 0, "completedStages": [], "chatConfirms": [],
+            "stageStartedAt": "2026-12-29T00:00:00+00:00",
+            "lastChatEdit": {
+                "messageId": "msg-a", "blockId": "cfg-1", "blockType": "config-drawer",
+                "resetToPending": True,
+            },
+        }
+        try:
+            with patch.object(chat, "latest_user_message_text", AsyncMock(return_value="修改主标题：1234567")):
+                result = await chat.confirm_stage(_context(), {"note": "用户已确认"})
+        finally:
+            _stop(patches)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["code"], "confirmation_required_after_edit")
+        self.assertEqual(result["blockId"], "cfg-1")
+        self.assertIn("未提交", result["next"])
+        run = db.runs.docs["tenant-a:conv-a:travel-roadbook"]
+        self.assertEqual(run["currentStageIndex"], 0)
+        self.assertEqual(run.get("chatConfirms"), [])
+        self.assertEqual(run.get("completedStages"), [])
+
+    async def test_confirm_same_turn_allowed_when_user_asked_to_regenerate(self):
+        db, state, patches = _setup()
+        db.runs.docs["tenant-a:conv-a:travel-roadbook"] = {
+            "_id": "tenant-a:conv-a:travel-roadbook",
+            "main_id": "tenant-a", "user_id": "user-a", "conversation_id": "conv-a",
+            "agent_key": "travel-roadbook", "fingerprint": "fp-chat",
+            "currentStageIndex": 0, "completedStages": [], "chatConfirms": [],
+            "stageStartedAt": "2026-12-29T00:00:00+00:00",
+            "lastChatEdit": {
+                "messageId": "msg-a", "blockId": "cfg-1", "blockType": "config-drawer",
+                "resetToPending": True,
+            },
+        }
+        try:
+            with patch.object(
+                chat, "latest_user_message_text",
+                AsyncMock(return_value="把主标题改成「1234567」，改完直接重新生成一张"),
+            ):
+                result = await chat.confirm_stage(_context(), {})
+        finally:
+            _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertTrue(result["confirmed"])
+        self.assertEqual(result["stageIndex"], 1)
+
+    async def test_confirm_on_next_turn_after_edit_is_allowed(self):
+        db, state, patches = _setup()
+        db.runs.docs["tenant-a:conv-a:travel-roadbook"] = {
+            "_id": "tenant-a:conv-a:travel-roadbook",
+            "main_id": "tenant-a", "user_id": "user-a", "conversation_id": "conv-a",
+            "agent_key": "travel-roadbook", "fingerprint": "fp-chat",
+            "currentStageIndex": 0, "completedStages": [], "chatConfirms": [],
+            "stageStartedAt": "2026-12-29T00:00:00+00:00",
+            "lastChatEdit": {
+                "messageId": "msg-previous-turn", "blockId": "cfg-1", "blockType": "config-drawer",
+                "resetToPending": True,
+            },
+        }
+        try:
+            with patch.object(chat, "latest_user_message_text", AsyncMock(return_value="确认")):
+                result = await chat.confirm_stage(_context(), {})
+        finally:
+            _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertTrue(result["confirmed"])
+
+    async def test_edit_then_confirm_in_same_turn_is_rejected_end_to_end(self):
+        db, state, patches = _setup()
+        raw_doc = {
+            "_id": "cfg-1", "type": "config-drawer", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a", "agent_key": "travel-roadbook",
+            "payload": {"steps": [
+                {"id": "template", "kind": "template-gallery", "items": [{"id": "rb-journal", "recommended": True}]},
+                {"id": "config", "kind": "form", "fields": [{"name": "days", "value": 5}]},
+            ]},
+            "response": {"actionKey": "submit", "values": {"templateId": "rb-journal", "fields": {"days": 5}}},
+        }
+
+        async def fake_patch(block_id, **kwargs):
+            return {"id": block_id, "type": "config-drawer", "state": "pending", "version": 3, "seq": 3}
+
+        try:
+            with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                    patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch), \
+                    patch.object(chat, "latest_user_message_text", AsyncMock(return_value="把天数改成 4 天")):
+                edited = await chat.update_block_from_chat(_context(), {"blockId": "cfg-1", "fields": {"days": 4}})
+                self.assertTrue(edited["success"], edited)
+                self.assertIn("不要调用 business_pack_confirm", edited["next"])
+                run = db.runs.docs["tenant-a:conv-a:travel-roadbook"]
+                self.assertEqual(run["lastChatEdit"]["messageId"], "msg-a")
+                self.assertEqual(run["lastChatEdit"]["blockId"], "cfg-1")
+                self.assertTrue(run["lastChatEdit"]["resetToPending"])
+                confirmed = await chat.confirm_stage(_context(), {})
+        finally:
+            _stop(patches)
+        self.assertFalse(confirmed["success"])
+        self.assertEqual(confirmed["code"], "confirmation_required_after_edit")
 
 
 if __name__ == "__main__":

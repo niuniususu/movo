@@ -698,8 +698,43 @@ async def rewind_for_unsubmitted_block(block: dict[str, Any], *, now: datetime |
     return True
 
 
+async def record_chat_edit(
+    context: Any,
+    *,
+    block_id: str,
+    block_type: str,
+    reset_to_pending: bool = False,
+    now: datetime | None = None,
+) -> bool:
+    """Remember that the current assistant turn edited a configuration block.
+
+    ``business_pack_confirm`` uses this marker to refuse an assistant-initiated
+    confirmation in the very same turn: after an edit the user must see the
+    change and confirm explicitly (unless the user's own message already asked
+    to regenerate with the new values). Best effort: never raises.
+    """
+    try:
+        agent_key, agent, meta = await resolve_active_pack(context)
+        if not meta or not agent_key or not isinstance(agent, dict):
+            return False
+        moment = now or _utc_now()
+        run, _ = await get_or_create_run(context, agent_key, agent, meta, moment)
+        run["lastChatEdit"] = {
+            "at": _iso(moment),
+            "messageId": str(getattr(context, "message_id", "") or ""),
+            "blockId": str(block_id or ""),
+            "blockType": str(block_type or ""),
+            "resetToPending": bool(reset_to_pending),
+        }
+        await _save_run(run)
+        return True
+    except Exception:  # noqa: BLE001 - recording must never break an edit
+        logger.warning("business pack runtime: could not record the chat edit", exc_info=True)
+        return False
+
+
 __all__ = [
     "RUNS_COLLECTION", "RUNTIME_TOOL_NAMES", "PackRuntimeError",
     "resolve_active_pack", "enforce_capability", "status_snapshot", "restart_run",
-    "rewind_for_resubmitted_block", "rewind_for_unsubmitted_block",
+    "rewind_for_resubmitted_block", "rewind_for_unsubmitted_block", "record_chat_edit",
 ]
