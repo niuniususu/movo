@@ -692,3 +692,32 @@ collectMessageCards(state) -> MessageCard[]
 
 ### 16.5 说明
 - 通用 `form / clarify / choice / slots / confirm` 块仍按原样内联（它们本身就是「直接对话表单」），本轮规则只作用于 config-drawer 的抽屉/内联二选一；如后续要求它们也可切抽屉，需要单独设计通用表单抽屉。
+
+
+## 17. 第十二轮：行程预览补全 + 联网搜索（子 Agent 委派）修复（2026-12-29 14:05–14:20）
+
+### 17.1 行程规划卡预览信息补全
+- 问题：上一轮的 `ItineraryPlanBlock` 预览只读 `day.city` / `day.theme`，而新版 Agent 产出的 payload 每日是 `day.title`（如「Day1 杭州出发 → 抵达晋城」）+ `items[].title`，导致卡片预览只剩「第 N 天 · 行程安排 · N 项安排」，看不到任何实际内容。
+- 修复（`ItineraryPlanBlock.vue`）：
+  - 每日标题优先取 `day.title`（去掉 “DayN ” 前缀），缺省回退 `city · theme`；
+  - 概览区新增 出发地 / 日期区间（`startDate – endDate`）/ `plan.budget`、`plan.pace` 回退；
+  - 每日列出前 3 条安排：类别标签（交通 / 景点 / 美食 / 住宿 / 演出 / 贴士）+ 标题，超出显示「还有 N 项安排」；左侧显示日期并与标题分栏。
+  - 真正点击预览或按钮仍打开 `ItineraryPlanDrawer` 完整行程。
+- 同步修复 `ItineraryPlanBody.normalizePlanDay`：`theme` 缺失时用 `raw.title`（去 DayN 前缀），抽屉每日头部也能显示主题。
+- 实测真实会话 `6b334ce7338b45a14916e0df`（晋城）：4 天、8 条安排全部显示；day 标题「杭州出发 → 抵达晋城 / 太行山自然风光（陵川）/ 峡谷山水与古堡（阳城·沁水）/ 返程」；截图 `poc/ui-followups-20261229/shots/itinerary-preview-fixed.png`。
+- user-web `vue-tsc --noEmit` exit 0；重建部署后实测。
+
+### 17.2 联网搜索「不可用」根因与修复（子 Agent 委派工具名不一致）
+- 用户会话 `6b334ce7338b45a14916e0df` 第 2 轮里，travel-roadbook 调 `delegate_to_web-scout` 两次，DSH 报 `unknown tool "delegate_to_web-scout"`，模型因此回答“联网工具不可用”，只能凭已有知识写景点并标待确认。
+- 实测 web-infra（17896）健康 200、chat-api `search_available=True`、tool_controls `external_search` enabled —— 搜索后端本身没坏。
+- 根因：**发布快照里的委派工具名带连字符，运行时注册的工具名是下划线**。
+  - `services/admin-api/app/business_packs/compiler.py` 的 `delegate_tool_name(key)` 直接拼 `delegate_to_{key}` → `delegate_to_web-scout`（工具名只允许 `[A-Za-z0-9_]`），同时写进 tool_allowlist、每阶段 tools 与 prompt；
+  - chat-api 运行期 `delegate_tool_name` 会把 `-` 替换成 `_` → 注册的是 `delegate_to_web_scout`，profile 的 allowlist 过滤因名字对不上直接把委派工具剔掉 → 模型只从 prompt 看到连字符名，调用即 unknown tool。
+- 修复（三处，互相兼容旧快照）：
+  1. admin-api `delegate_tool_name`：`key.replace('-', '_')`，以后编译出的 allowlist / prompt / 阶段 tools 都是可注册的名字。
+  2. chat-api `profile/compiler.py`：`_apply_agent_tool_policy` 接受旧快照 allowlist 里的 `delegate_to_<raw-key>` 作为别名，照样生成正規 `delegate_to_web_scout`；`_agent_instructions` 把提示词里已绑定子 Agent 的连字符委派名统一替换为下划线规范名。
+  3. chat-api `business_pack_runtime/guard.py`：`_canonical_tool()` 对 `delegate_to_*` 统一把 `-` → `_`，用于阶段 tools 匹配、`_stage_blocked.allowedTools` 与 `_stage_view`（business_pack_status 输出）。否则工具可见后仍会被阶段闸门以「不允许调用 delegate_to_web_scout」拦截（实测第一轮修复后正是此错误）。
+- 未改已发布快照（不可变）；运行时兼容层对旧快照生效。
+- 验证：
+  - 单测（容器内 unittest）：`test_delegate_tool_alias_unit.py` 4 passed（旧别名允许、规范名、无别名隐藏、prompt 归一）；`test_delegate_guard_alias_unit.py` 3 passed；admin-api `test_delegate_tool_naming.py` 2 passed。
+  - 真实会话 `6b334ce7338b45a14916e0df` 重新提问「请再次联网核实王莽岭/皇城相府门票与开放时间」→ 事件 `item.started delegate_to_web_scout` / `item.completed delegate_to_web_scout`（1 次，129 秒，无 failed），最终答复带多个来源链接（本地宝、去哪儿、晋城市政府等）。结果 `poc/ui-followups-20261229/delegate-live-check.json`。

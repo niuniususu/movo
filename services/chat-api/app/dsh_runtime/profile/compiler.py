@@ -9,7 +9,7 @@ import logging
 from typing import Any
 
 from app.context_engine.model_capacity import resolve_capacity
-from app.enterprise_capabilities.runtime.contracts import delegate_tool_name
+from app.enterprise_capabilities.runtime.contracts import DELEGATE_TOOL_PREFIX, delegate_tool_name
 from app.execution_isolation.runtime_policy import uses_on_demand_runtime
 from app.dsh_runtime.presentation_prompt import PRESENTATION_VERSION
 
@@ -276,7 +276,15 @@ class ModelProfileCompiler:
             for binding in subs:
                 definition = cls._delegate_tool_definition(binding)
                 if allow and definition.name not in allow:
-                    continue
+                    # Published snapshots compiled before the naming fix list
+                    # the raw key spelling (``delegate_to_web-scout``) while
+                    # the runtime registers ``delegate_to_web_scout`` (tool
+                    # names admit no hyphen). Accept the legacy allowlist
+                    # entry so those agents keep their delegate tools; the
+                    # runtime normalises the same alias in the prompt.
+                    legacy_name = f"{DELEGATE_TOOL_PREFIX}{str(binding.get('key') or '').strip()}"
+                    if legacy_name == definition.name or legacy_name not in allow:
+                        continue
                 if definition.name in taken:
                     logger.warning(
                         "delegate_tool_name_conflict skipped=%s agent_key=%s binding_key=%s",
@@ -357,6 +365,15 @@ class ModelProfileCompiler:
                 f"{roster}"
             )
             text = (text + "\n\n" + block).strip() if text else block
+        # Normalise legacy hyphenated delegate spellings that older published
+        # snapshots carry in their prompt roster / per-stage tool lists to the
+        # canonical registered tool name.
+        for item in subs:
+            raw_key = str(item.get("key") or "").strip()
+            canonical = delegate_tool_name(raw_key)
+            legacy = f"{DELEGATE_TOOL_PREFIX}{raw_key}"
+            if legacy != canonical and legacy in text:
+                text = text.replace(legacy, canonical)
         return text[:20000]
 
     @staticmethod

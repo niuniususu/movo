@@ -117,3 +117,9 @@
 - ✅ 配置呈现规则（configPresentation.ts，阈值 CONFIG_INLINE_MAX_ITEMS=4）：config-drawer 项数 1..4 → ConfigInlineForm 直接对话表单；>4 → ConfigDrawerBlock 卡片 + 抽屉；两项都保留右上角「配置」实时入口。抽屉模式卡增加「共 N 个配置项：…」摘要。
 - 验证：ui-card-readability 6 passed；既有 blocks-core/block-examples/message-cards/config-drawer/capability-launcher 全通过；user-web typecheck exit 0；重建部署 + 无头 Chrome 实测（gallery 大/小配置、行程会话、回执会话、旧配置抽屉入口）。
 - 未做：通用 form/clarify/choice 切抽屉（目前仍内联）；A2UI 语义映射仍按用户要求不做。
+
+
+## 第十二轮：行程预览 + 联网搜索修复（2026-12-29，已完成）
+- ✅ 行程规划卡预览补全：每日标题取 `day.title`（去 DayN 前缀）回退 city·theme；概览加 出发地/日期区间/plan.budget/plan.pace 回退；每日列出前 3 条安排（类别标签 + 标题）与「还有 N 项」；抽屉 normalizePlanDay 同步回退 raw.title。
+- ✅ 联网搜索「不可用」修复：admin compiler `delegate_tool_name` 将 hyphen 归一为 underscore；chat-api profile compiler 接受旧 allowlist 连字符别名并归一 prompt 中的委派工具名；guard `_canonical_tool` 归一阶段 tools 匹配 / allowedTools / stage view。旧快照不改。真实会话 delegate_to_web_scout 成功并返回来源。
+- 注：搜索后端 web-infra、外部搜索配置与 tool_controls 本身正常，非停用。

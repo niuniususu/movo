@@ -188,7 +188,10 @@ function normalizePlanDay(raw: Record<string, any>, index: number): PlanDayView 
     day,
     date: asString(raw.date).trim(),
     city: asString(raw.city).trim(),
-    theme: asString(raw.theme).trim(),
+    // Plans written by newer prompts carry a single `title` per day
+    // (e.g. "Day2 太行山自然风光（陵川）") instead of city/theme; fall back to
+    // it so the drawer header and the compact preview stay informative.
+    theme: asString(raw.theme).trim() || asString(raw.title).trim().replace(/^day\s*\d+\s*[·:：\-—]?\s*/i, '').trim(),
     tip: asString(raw.tip).trim(),
     items,
   }

@@ -65,6 +65,21 @@ def _tool_name(capability_ref: str, context: Any) -> str:
     return str(capability_ref or "").split("@")[0].replace(".", "_")
 
 
+def _canonical_tool(token: Any) -> str:
+    """Canonical runtime spelling of a stage tool token.
+
+    Registered tool names admit only ``[A-Za-z0-9_]``. Older published
+    snapshots list a bound sub-agent under its raw key spelling
+    (``delegate_to_web-scout``) while the runtime registers and calls
+    ``delegate_to_web_scout``; normalise so the stage allowlist matches the
+    actual call and status output advertises the callable name.
+    """
+    value = str(token or "")
+    if value.startswith("delegate_to_"):
+        return value.replace("-", "_")
+    return value
+
+
 def _run_id(context: Any, agent_key: str) -> str:
     return f"{str(context.tenant_id or '')}:{str(context.conversation_id or '')}:{agent_key}"
 
@@ -239,7 +254,7 @@ def _stage_view(stage: dict[str, Any]) -> dict[str, Any]:
         "id": str(stage.get("id") or ""),
         "title": str(stage.get("title") or ""),
         "role": str(stage.get("role") or ""),
-        "tools": [str(item) for item in stage.get("tools") or []],
+        "tools": [_canonical_tool(item) for item in stage.get("tools") or []],
         "uiBlocks": [str(item) for item in stage.get("uiBlocks") or []],
         "gate": stage.get("gate") if isinstance(stage.get("gate"), dict) else None,
     }
@@ -266,7 +281,7 @@ def _snapshot(meta: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stage_blocked(code: str, message: str, stage: dict[str, Any], tool_name: str, **extra: Any) -> dict[str, Any]:
-    allowed_tools = [str(item) for item in stage.get("tools") or []]
+    allowed_tools = [_canonical_tool(item) for item in stage.get("tools") or []]
     allowed_blocks = [str(item) for item in stage.get("uiBlocks") or []]
     result = {
         "success": False,
@@ -321,7 +336,7 @@ def _runtime_failure(code: str, message: str) -> dict[str, Any]:
 
 async def enforce_capability(capability_ref: str, arguments: dict[str, Any], context: Any) -> dict[str, Any] | None:
     """Return a structured refusal before a disallowed tool, or None to allow."""
-    tool_name = _tool_name(capability_ref, context)
+    tool_name = _canonical_tool(_tool_name(capability_ref, context))
     if tool_name in RUNTIME_TOOL_NAMES:
         return None
     agent_key, agent, meta = await resolve_active_pack(context)
@@ -338,7 +353,7 @@ async def enforce_capability(capability_ref: str, arguments: dict[str, Any], con
             return None
         index = max(0, min(int(run.get("currentStageIndex") or 0), len(stages) - 1))
         stage = stages[index]
-        allowed_tools = [str(item) for item in stage.get("tools") or []]
+        allowed_tools = [_canonical_tool(item) for item in stage.get("tools") or []]
         if tool_name not in allowed_tools:
             return _stage_blocked(
                 STAGE_BLOCKED,

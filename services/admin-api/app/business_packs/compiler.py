@@ -39,7 +39,11 @@ DELEGATE_TOOL_PREFIX = "delegate_to_"
 
 
 def delegate_tool_name(key: str) -> str:
-    return f"{DELEGATE_TOOL_PREFIX}{key}"
+    # Registered tool names admit only [A-Za-z0-9_]; the chat runtime
+    # (enterprise_capabilities.runtime.contracts.delegate_tool_name) already
+    # normalises '-' to '_'. Keep the compiled allowlist and prompt roster in
+    # the same spelling so bound sub-agents are actually callable.
+    return f"{DELEGATE_TOOL_PREFIX}{str(key).replace('-', '_')}"
 
 
 def _component_page(component: dict[str, Any]) -> dict[str, Any]:
