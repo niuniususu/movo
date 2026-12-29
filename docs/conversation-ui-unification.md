@@ -752,3 +752,16 @@ collectMessageCards(state) -> MessageCard[]
   - Day4 阳城县蟒河镇：蟒河生态旅游区 → 返程。
 - 浏览器实测（embed 会话页）：`.plan-preview__day` 4 天、`.plan-preview__item` 11 条（每天预览前 3 条，Day2 显示「还有 1 项安排」），标题、概览（目的地/日期/出发地/行程 4 天·12 项/人数/预算/节奏/交通）、路线、底部「查看行程规划」按钮齐全；截图 `poc/ui-followups-20261229/shots/itinerary-fresh-v19.png`，数据 `travel-fresh-result.json`、`itinerary-fresh-v19.json`。
 - 访问链接：`http://localhost:3000/?embed=1&agentKey=travel-roadbook&conversationId=6b33515d9b9cdc5f9d47062d`（此时 itinerary-plan 仍为 pending，可直接点往抽屉核对）。
+
+
+## 19. 第十四轮：配置入口去重 + 抽屉点击对话区/执行动作后关闭（2026-12-29 14:30–14:42）
+
+- **Bug：顶部出现两个「配置 2」按钮并叠加**。原因：每个 ChatBlocks 各自在满足 `drawerAnchorEl && activeDrawerBlock` 时 Teleport 一个 DrawerTriggerBar；当同一会话存在多个有候选块的 ChatBlocks（config-drawer + itinerary-plan 分别属于不同 assistant 消息，或实时块/多 pane 切换瞬间）会出现重复触发器，且各自可能打开一份抽屉（点一次遮罩只关顶层，看起来“点了对话区也没关”）。
+- **修复：单实例渲染所有权（drawerRegistry surface claim）**：
+  - `drawerRegistry.ts` 新增 `createDrawerSurfaceToken / claimDrawerSurface / drawerSurfaceOwner`：按 scope 维护有序 claim 列表，只有第一个 token 可渲染。
+  - `ChatBlocks.vue` 在 `drawerAnchorEl && activeDrawerBlock` 成立时 claim，失活/换 scope/卸载时 release；模板用 `rendersDrawerSurface` 同时 gate `DrawerTriggerBar`、`ConfigDrawer`、`ItineraryPlanDrawer` 三处渲染。即使多个 ChatBlocks 同时认为自己拥有活动块，也只会有一个触发器和一个抽屉。
+- **所有配置抽屉点击对话区即关闭**：`ConfigDrawer.vue` 与 `ItineraryPlanDrawer.vue` 除保留原遮罩点击/Esc/“关闭”按钮外，新增 document 级 click 捕获监听：点击不同于抽屉面板、触发器/下拉菜单之外的区域（对话区）即 `closeDrawer()`；从触发器打开/在面板内输入不会误关。
+- **点击生成/执行动作后关闭**：提交成功（`submitBlock` 返回 ok）后，`ChatBlocks.onDrawerSubmit` 递增 `drawerCloseTick` → `ConfigDrawer`（「确认并生成路书」）与 `ItineraryPlanDrawer`（「确认行程，生成路书」/「按意见修改行程」）收到 `closeRequest` 或由遮罩/动作结束自行关闭。实测 0.8s 内关闭。
+- **验证**：`tests/config-drawer.test.ts` 新增 surface claim 单测 → 14 passed；user-web typecheck 0；重建部署（自动 gateway reload）。浏览器实测：
+  - 会话 `6b3353a29b9cdc5f9d4706ac`（config submitted + itinerary-plan pending）：`[data-drawer-trigger-root]` 仅 1 个、文本「配置 2」；打开行程抽屉后点对话区 (150,400) → plan drawer 关闭、overlay=0；再打开点「确认行程，生成路书」→ 0.8s 内抽屉关闭；全程触发器保持 1 个。
+  - 会话 `6b33515d9b9cdc5f9d47062d`（v19）：之前同样 1 个触发器；截图为 `shots/unique-trigger-after-build.png`。

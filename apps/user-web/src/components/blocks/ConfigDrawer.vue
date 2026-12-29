@@ -529,15 +529,32 @@ function onOtherDrawerOpened(event: Event): void {
   if (open.value) closeDrawer()
 }
 
+/** Clicking anywhere in the conversation (outside the panel and its trigger/menu) dismisses the drawer. */
+function onDocumentOutsideClick(event: MouseEvent): void {
+  if (!open.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (panelRef.value && panelRef.value.contains(target)) return
+  const el = target instanceof Element ? target : null
+  if (el && el.closest('[data-drawer-trigger-root], [data-drawer-menu], [data-drawer-menu-backdrop], [data-block-drawer-anchor]')) return
+  closeDrawer()
+}
+
 onMounted(() => {
-  if (typeof document !== 'undefined') document.addEventListener('keydown', onDocumentKeydown)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('keydown', onDocumentKeydown)
+    document.addEventListener('click', onDocumentOutsideClick, true)
+  }
   if (typeof window !== 'undefined') window.addEventListener(DRAWER_EVENT, onOtherDrawerOpened)
   // Freshly mounted because a card asked for this block: honour the request now.
   if (props.openRequest > 0) openDrawer()
 })
 
 onBeforeUnmount(() => {
-  if (typeof document !== 'undefined') document.removeEventListener('keydown', onDocumentKeydown)
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('keydown', onDocumentKeydown)
+    document.removeEventListener('click', onDocumentOutsideClick, true)
+  }
   if (typeof window !== 'undefined') window.removeEventListener(DRAWER_EVENT, onOtherDrawerOpened)
   unlockBodyScroll()
 })

@@ -26,8 +26,11 @@ import ItineraryPlanDrawer from './ItineraryPlanDrawer.vue'
 import DrawerTriggerBar from './DrawerTriggerBar.vue'
 import {
   activeDrawerIdForScope,
+  claimDrawerSurface,
   clearOpenDrawerRequest,
+  createDrawerSurfaceToken,
   drawerCandidatesForScope,
+  drawerSurfaceOwner,
   openDrawerRequest,
   publishDrawerCandidate,
   requestOpenDrawer,
@@ -428,6 +431,30 @@ const activeDrawerOpenRequest = computed(() => {
 })
 
 /**
+ * Exactly one ChatBlocks instance renders the top-right trigger and the drawer
+ * panel per conversation scope. Without this claim every instance that happens
+ * to own a candidate could teleport its own bar into the same anchor (the
+ * "two 配置 2 pills" bug) and its own drawer could stay open behind the first.
+ */
+const drawerSurfaceToken = createDrawerSurfaceToken()
+let releaseDrawerSurface: (() => void) | null = null
+const drawerSurfaceEligible = computed(() => Boolean(drawerAnchorEl.value && activeDrawerBlock.value))
+const rendersDrawerSurface = computed(() =>
+  drawerSurfaceEligible.value && drawerSurfaceOwner(drawerScope()) === drawerSurfaceToken,
+)
+watch(
+  [drawerSurfaceEligible, () => drawerScope()],
+  ([eligible, scope]) => {
+    if (releaseDrawerSurface) {
+      releaseDrawerSurface()
+      releaseDrawerSurface = null
+    }
+    if (eligible) releaseDrawerSurface = claimDrawerSurface(scope, drawerSurfaceToken)
+  },
+  { immediate: true },
+)
+
+/**
  * Every drawer entry of this conversation, taken from the registry so blocks owned
  * by OTHER ChatBlocks instances (earlier / later assistant messages) are included.
  * One entry → single trigger pill; several → the "配置" dropdown in DrawerTriggerBar.
@@ -679,6 +706,10 @@ function retrySubmit(id: string): void {
 
 onBeforeUnmount(() => {
   disposed = true
+  if (releaseDrawerSurface) {
+    releaseDrawerSurface()
+    releaseDrawerSurface = null
+  }
   drawerAnchorObserver?.disconnect()
   drawerAnchorObserver = null
   if (liveBlocksTimer) {
@@ -751,7 +782,7 @@ onBeforeUnmount(() => {
        Only the instance that owns the active block renders it, so exactly one
        trigger / dropdown exists per conversation. One entry → pill; several →
        a "配置" dropdown listing every drawer block of this conversation. -->
-  <Teleport v-if="drawerAnchorEl && activeDrawerBlock" :key="'drawer-anchor:' + drawerAnchorNonce" :to="drawerAnchorEl">
+  <Teleport v-if="rendersDrawerSurface" :key="'drawer-anchor:' + drawerAnchorNonce" :to="drawerAnchorEl">
     <DrawerTriggerBar
       :candidates="drawerTriggerItems"
       :active-id="activeDrawerId"
@@ -762,7 +793,7 @@ onBeforeUnmount(() => {
 
   <!-- Drawer panels (each teleports its own overlay + <aside> into <body>). -->
   <ConfigDrawer
-    v-if="drawerAnchorEl && activeDrawerBlock && activeDrawerBlock.type === 'config-drawer'"
+    v-if="rendersDrawerSurface && activeDrawerBlock && activeDrawerBlock.type === 'config-drawer'"
     :key="'cfg:' + activeDrawerBlock.id"
     :block="activeDrawerBlock"
     :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"
@@ -773,7 +804,7 @@ onBeforeUnmount(() => {
     @close="onDrawerClosed"
   />
   <ItineraryPlanDrawer
-    v-else-if="drawerAnchorEl && activeDrawerBlock && activeDrawerBlock.type === 'itinerary-plan'"
+    v-else-if="rendersDrawerSurface && activeDrawerBlock && activeDrawerBlock.type === 'itinerary-plan'"
     :key="'plan:' + activeDrawerBlock.id"
     :block="activeDrawerBlock"
     :submitting="Boolean(activeDrawerRt && activeDrawerRt.submitting)"

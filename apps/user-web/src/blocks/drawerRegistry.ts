@@ -40,6 +40,45 @@ const scopes = reactive(new Map<string, Map<string, DrawerCandidate>>())
 const openRequests = reactive(new Map<string, { blockId: string; nonce: number }>())
 let openNonce = 0
 
+/**
+ * scope → ordered list of ChatBlocks surface tokens that currently qualify to
+ * render the top-right trigger + drawer panel. Several ChatBlocks instances may
+ * briefly claim the same scope (for example while blocks move between messages
+ * or two panes share a session); only the first token in the list may render,
+ * so the conversation can never show two trigger pills or two stacked drawers.
+ */
+const surfaceClaims = reactive(new Map<string, string[]>())
+let surfaceTokenSeq = 0
+
+export function createDrawerSurfaceToken(): string {
+  surfaceTokenSeq += 1
+  return `ds-${surfaceTokenSeq}`
+}
+
+/** Register a ChatBlocks instance as a trigger/drawer renderer for `scope`. */
+export function claimDrawerSurface(scope: DrawerScope, token: string): () => void {
+  const key = scopeKey(scope)
+  let list = surfaceClaims.get(key)
+  if (!list) {
+    list = reactive<string[]>([])
+    surfaceClaims.set(key, list)
+  }
+  if (!list.includes(token)) list.push(token)
+  return () => {
+    const current = surfaceClaims.get(key)
+    if (!current) return
+    const index = current.indexOf(token)
+    if (index >= 0) current.splice(index, 1)
+    if (current.length === 0) surfaceClaims.delete(key)
+  }
+}
+
+/** The single ChatBlocks instance allowed to render the trigger/drawer for `scope`. */
+export function drawerSurfaceOwner(scope: DrawerScope): string {
+  const list = surfaceClaims.get(scopeKey(scope))
+  return list && list.length ? list[0] : ''
+}
+
 function scopeKey(scope: unknown): DrawerScope {
   return typeof scope === 'string' ? scope : ''
 }
@@ -168,6 +207,7 @@ export function activeDrawerIdForScope(scope: DrawerScope, candidates?: DrawerCa
 export function clearDrawerCandidates(): void {
   scopes.clear()
   openRequests.clear()
+  surfaceClaims.clear()
 }
 
 /**

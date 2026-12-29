@@ -6,7 +6,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   activeDrawerIdForScope,
+  claimDrawerSurface,
   clearDrawerCandidates,
+  drawerSurfaceOwner,
   clearOpenDrawerRequest,
   openDrawerRequest,
   publishDrawerCandidate,
@@ -165,5 +167,24 @@ test('clearDrawerCandidates drops pending open requests too', () => {
   clearDrawerCandidates()
   assert.equal(requestedDrawerIdForScope('s1'), '')
   assert.equal(openDrawerRequest('s1', 'b-a'), 0)
+})
+
+test('only the first ChatBlocks surface claim per scope renders the trigger/drawer', () => {
+  clearDrawerCandidates()
+  assert.equal(drawerSurfaceOwner('s1'), '')
+  const releaseA = claimDrawerSurface('s1', 'a')
+  const releaseB = claimDrawerSurface('s1', 'b')
+  assert.equal(drawerSurfaceOwner('s1'), 'a')
+  assert.equal(drawerSurfaceOwner('s2'), '')
+  // Re-claiming the same owner is idempotent.
+  const releaseA2 = claimDrawerSurface('s1', 'a')
+  assert.equal(drawerSurfaceOwner('s1'), 'a')
+  releaseA()
+  releaseA2()
+  // The next claimant takes over after the owner releases; releasing twice is safe.
+  assert.equal(drawerSurfaceOwner('s1'), 'b')
+  releaseB()
+  releaseB()
+  assert.equal(drawerSurfaceOwner('s1'), '')
 })
 
