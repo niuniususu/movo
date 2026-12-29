@@ -616,8 +616,90 @@ async def rewind_for_resubmitted_block(block: dict[str, Any], *, now: datetime |
     return True
 
 
+async def rewind_for_unsubmitted_block(block: dict[str, Any], *, now: datetime | None = None) -> bool:
+    """Rewind the owning run when an edit turned a gate block back to pending.
+
+    A conversational edit resets a submitted interaction block to ``pending``
+    (unsubmitted). When that block is a stage gate (config-drawer /
+    itinerary-plan ...), the gate must be passed again: the run returns to the
+    stage that owns the gate, its completed entries from that stage on are
+    dropped and earlier chat confirmations for those stages are removed, so a
+    new confirmation (card submit or ``business_pack_confirm``) is required
+    before downstream tools are allowed to run again.
+    """
+    tenant_id = str(block.get("main_id") or "")
+    conversation_id = str(block.get("conversationId") or block.get("session_id") or "")
+    if not tenant_id or not conversation_id:
+        return False
+    agent_key = str(block.get("agent_key") or "").strip()
+    if not agent_key:
+        try:
+            binding = await conversation_agent(tenant_id, conversation_id)
+        except Exception:  # noqa: BLE001 - rewind is best effort
+            return False
+        agent_key = str((binding or {}).get("agent_key") or "").strip()
+    if not agent_key:
+        return False
+    agent = await load_published_agent(tenant_id, agent_key)
+    if not isinstance(agent, dict):
+        return False
+    entry = agent.get("entry") if isinstance(agent.get("entry"), dict) else {}
+    meta = entry.get("businessPack") if isinstance(entry, dict) else None
+    if not isinstance(meta, dict) or meta.get("schemaVersion") != PACK_SCHEMA_VERSION:
+        return False
+    stages = [stage for stage in (meta.get("stages") or []) if isinstance(stage, dict)]
+    if not stages:
+        return False
+    block_type = str(block.get("type") or "")
+    if not block_type:
+        return False
+    gate_index: int | None = None
+    for position, stage in enumerate(stages):
+        gate = stage.get("gate") if isinstance(stage.get("gate"), dict) else None
+        if gate and str(gate.get("blockType") or "") == block_type:
+            gate_index = position
+            break
+    if gate_index is None:
+        return False
+    coll = get_db()[RUNS_COLLECTION]
+    run_id = f"{tenant_id}:{conversation_id}:{agent_key}"
+    run = await coll.find_one({"_id": run_id})
+    if not isinstance(run, dict):
+        return False
+    if run.get("main_id") != tenant_id or str(run.get("fingerprint") or "") != str(meta.get("fingerprint") or ""):
+        return False
+    try:
+        index = max(0, min(int(run.get("currentStageIndex") or 0), len(stages) - 1))
+    except (TypeError, ValueError):
+        index = 0
+    if index < gate_index:
+        return False
+    gate_stage_ids = {str(stage.get("id") or "") for stage in stages[gate_index:]}
+    completed = [item for item in (run.get("completedStages") or []) if isinstance(item, dict)][:gate_index]
+    chat_confirms = [
+        item for item in (run.get("chatConfirms") or [])
+        if isinstance(item, dict) and str(item.get("stageId") or "") not in gate_stage_ids
+    ]
+    moment = now or _utc_now()
+    await coll.update_one(
+        {"_id": run_id},
+        {"$set": {
+            "currentStageIndex": gate_index,
+            "completedStages": completed,
+            "chatConfirms": chat_confirms,
+            "stageStartedAt": _iso(moment),
+            "updatedAt": _iso(moment),
+        }},
+    )
+    logger.info(
+        "business pack run rewound after block became unsubmitted run=%s block=%s type=%s from=%s to=%s",
+        run_id, str(block.get("id") or block.get("_id") or ""), block_type, index, gate_index,
+    )
+    return True
+
+
 __all__ = [
     "RUNS_COLLECTION", "RUNTIME_TOOL_NAMES", "PackRuntimeError",
     "resolve_active_pack", "enforce_capability", "status_snapshot", "restart_run",
-    "rewind_for_resubmitted_block",
+    "rewind_for_resubmitted_block", "rewind_for_unsubmitted_block",
 ]

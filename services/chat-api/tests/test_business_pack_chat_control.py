@@ -184,6 +184,7 @@ class UpdateBlockTests(unittest.IsolatedAsyncioTestCase):
             return {"id": block_id, "type": "config-drawer", "state": "pending", "version": 2, "seq": 2}
 
         with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "list_blocks", AsyncMock(return_value=[])), \
                 patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
             result = await chat.update_block_from_chat(_context(), {
                 "blockId": "cfg-1", "fields": {"days": 6, "budget": "8000"}, "templateId": "rb-ink",
@@ -209,6 +210,7 @@ class UpdateBlockTests(unittest.IsolatedAsyncioTestCase):
             return {"id": block_id, "type": "itinerary-plan", "state": "submitted", "version": 3, "seq": 3}
 
         with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "list_blocks", AsyncMock(return_value=[])), \
                 patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
             result = await chat.update_block_from_chat(_context(), {
                 "blockId": "plan-1", "plan": {"days": [{"title": "D1"}, {"title": "D2"}]}, "trip": {"days": 6},
@@ -251,6 +253,215 @@ class GuardChatControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(allowed)
         self.assertIsInstance(blocked, dict)
         self.assertEqual(blocked["code"], guard.UI_BLOCKED)
+
+
+class ChatEditResetTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_edit_resets_state_to_pending_and_rewinds_gate(self):
+        db, state, patches = _setup()
+        db.runs.docs["tenant-a:conv-a:travel-roadbook"] = {
+            "_id": "tenant-a:conv-a:travel-roadbook",
+            "main_id": "tenant-a", "user_id": "user-a", "conversation_id": "conv-a",
+            "agent_key": "travel-roadbook", "fingerprint": "fp-chat",
+            "currentStageIndex": 1,
+            "completedStages": [{"stageId": "plan-itinerary", "blockId": "plan-1", "actionKey": "confirm"}],
+            "chatConfirms": [{"stageId": "plan-itinerary", "actionKey": "confirm", "at": "2026-12-29T00:00:00+00:00"}],
+            "stageStartedAt": "2026-12-29T00:00:00+00:00",
+        }
+        raw_doc = {
+            "_id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a", "agent_key": "travel-roadbook",
+            "payload": {"plan": {"title": "云南 5 天", "days": [{"title": "D1"}]}, "trip": {"days": 5}},
+            "response": {"actionKey": "confirm", "values": {"decision": "confirm", "trip": {"days": 5}}},
+        }
+        captured = {}
+
+        async def fake_patch(block_id, **kwargs):
+            captured.update({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": "itinerary-plan", "state": "pending", "version": 4, "seq": 4}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            try:
+                result = await chat.update_block_from_chat(_context(), {"blockId": "plan-1", "trip": {"days": 4}})
+            finally:
+                _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["state"], "pending")
+        self.assertEqual(result["previousState"], "submitted")
+        self.assertTrue(result["resetToPending"])
+        self.assertTrue(result["rewound"])
+        self.assertIn("未提交", result["next"])
+        self.assertEqual(captured["payload_patch"]["trip"]["days"], 4)
+        self.assertEqual(captured["values_patch"]["trip"]["days"], 4)
+        run = db.runs.docs["tenant-a:conv-a:travel-roadbook"]
+        self.assertEqual(run["currentStageIndex"], 0)
+        self.assertEqual(run["completedStages"], [])
+        self.assertEqual(run["chatConfirms"], [])
+
+    async def test_chat_edit_of_config_drawer_propagates_to_itinerary_plan(self):
+        db, state, patches = _setup()
+        db.runs.docs["tenant-a:conv-a:travel-roadbook"] = {
+            "_id": "tenant-a:conv-a:travel-roadbook",
+            "main_id": "tenant-a", "user_id": "user-a", "conversation_id": "conv-a",
+            "agent_key": "travel-roadbook", "fingerprint": "fp-chat",
+            "currentStageIndex": 1,
+            "completedStages": [{"stageId": "plan-itinerary", "blockId": "plan-1", "actionKey": "confirm"}],
+            "chatConfirms": [], "stageStartedAt": "2026-12-29T00:00:00+00:00",
+        }
+        drawer_payload = {
+            "entryLabel": "路书配置",
+            "steps": [
+                {"id": "template", "kind": "template-gallery", "items": [
+                    {"id": "rb-journal", "name": "手账拼贴", "recommended": True},
+                    {"id": "rb-ink", "name": "水墨山河", "recommended": False},
+                ]},
+                {"id": "config", "kind": "form", "fields": [
+                    {"name": "destination", "value": "云南"},
+                    {"name": "startDate", "value": "2027-03-18"},
+                    {"name": "days", "value": 5},
+                    {"name": "budget", "value": "5000"},
+                ]},
+            ],
+        }
+        plan_payload = {
+            "title": "云南 5 天", "plan": {"title": "云南 5 天", "days": [{"title": "D1"}]},
+            "trip": {"destination": "云南", "startDate": "2027-03-18", "endDate": "2027-03-22", "days": 5, "budget": "5000"},
+        }
+        raw_doc = {
+            "_id": "cfg-1", "type": "config-drawer", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a", "agent_key": "travel-roadbook",
+            "payload": drawer_payload,
+            "response": {"actionKey": "submit", "values": {"templateId": "rb-journal", "fields": {"destination": "云南", "days": 5}}},
+        }
+        state["blocks"] = [
+            {"id": "cfg-1", "type": "config-drawer", "state": "submitted", "payload": drawer_payload, "response": raw_doc["response"]},
+            {"id": "plan-1", "type": "itinerary-plan", "state": "submitted", "payload": plan_payload, "response": {"actionKey": "confirm"}},
+        ]
+        calls = []
+
+        async def fake_patch(block_id, **kwargs):
+            calls.append({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": kwargs.get("_type", ""), "state": "pending", "version": 5, "seq": 5}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            try:
+                result = await chat.update_block_from_chat(_context(), {
+                    "blockId": "cfg-1", "fields": {"days": 6, "budget": "8000"}, "templateId": "rb-ink",
+                })
+            finally:
+                _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["state"], "pending")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["block_id"], "cfg-1")
+        linked_call = calls[1]
+        self.assertEqual(linked_call["block_id"], "plan-1")
+        trip_patch = linked_call["payload_patch"]["trip"]
+        self.assertEqual(trip_patch["days"], 6)
+        self.assertEqual(trip_patch["budget"], "8000")
+        self.assertEqual(trip_patch["templateId"], "rb-ink")
+        self.assertEqual(trip_patch["endDate"], "2027-03-23")
+        self.assertIn("2027-03-18", trip_patch["dateRange"])
+        self.assertEqual(linked_call["payload_patch"]["templateId"], "rb-ink")
+        self.assertEqual(linked_call["values_patch"]["trip"]["days"], 6)
+        self.assertEqual(result["linked"][0]["blockId"], "plan-1")
+        self.assertEqual(result["linked"][0]["type"], "itinerary-plan")
+        self.assertEqual(result["linked"][0]["state"], "pending")
+        run = db.runs.docs["tenant-a:conv-a:travel-roadbook"]
+        self.assertEqual(run["currentStageIndex"], 0)
+        self.assertEqual(run["completedStages"], [])
+
+    async def test_chat_edit_of_itinerary_plan_updates_config_drawer_fields(self):
+        db, state, patches = _setup()
+        drawer_payload = {
+            "entryLabel": "路书配置",
+            "steps": [
+                {"id": "template", "kind": "template-gallery", "items": [
+                    {"id": "rb-journal", "name": "手账拼贴", "recommended": True},
+                    {"id": "rb-pop", "name": "晴空假日", "recommended": False},
+                ]},
+                {"id": "config", "kind": "form", "fields": [
+                    {"name": "destination", "value": "云南"},
+                    {"name": "days", "value": 5},
+                    {"name": "budget", "value": "5000"},
+                    {"name": "interests", "value": "自然风光"},
+                ]},
+            ],
+        }
+        plan_payload = {"plan": {"title": "云南 5 天", "days": [{"title": "D1"}]},
+                        "trip": {"destination": "云南", "startDate": "2027-03-18", "days": 5, "budget": "5000"}}
+        raw_doc = {
+            "_id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a", "agent_key": "travel-roadbook",
+            "payload": plan_payload, "response": {"actionKey": "confirm", "values": {"decision": "confirm"}},
+        }
+        state["blocks"] = [
+            {"id": "cfg-1", "type": "config-drawer", "state": "submitted", "payload": drawer_payload},
+            {"id": "plan-1", "type": "itinerary-plan", "state": "submitted", "payload": plan_payload},
+        ]
+        calls = []
+
+        async def fake_patch(block_id, **kwargs):
+            calls.append({"block_id": block_id, **kwargs})
+            return {"id": block_id, "state": "pending", "version": 4, "seq": 4}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            try:
+                result = await chat.update_block_from_chat(_context(), {
+                    "blockId": "plan-1", "trip": {"days": 4, "budget": "9000", "interests": ["自然风光", "美食"]},
+                    "templateId": "rb-pop",
+                })
+            finally:
+                _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["block_id"], "cfg-1")
+        steps = calls[1]["payload_patch"]["steps"]
+        field_map = {f["name"]: f["value"] for f in steps[1]["fields"]}
+        self.assertEqual(field_map["days"], 4)
+        self.assertEqual(field_map["budget"], "9000")
+        self.assertEqual(field_map["interests"], "自然风光, 美食")
+        self.assertEqual(steps[0]["items"][1]["recommended"], True)
+        self.assertEqual(calls[1]["values_patch"]["fields"]["days"], 4)
+        self.assertEqual(calls[1]["values_patch"]["templateId"], "rb-pop")
+
+
+class RewindUnsubmittedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_rewind_drops_completed_gate_and_old_chat_confirm(self):
+        db, state, patches = _setup()
+        db.runs.docs["tenant-a:conv-a:travel-roadbook"] = {
+            "_id": "tenant-a:conv-a:travel-roadbook",
+            "main_id": "tenant-a", "fingerprint": "fp-chat",
+            "currentStageIndex": 1,
+            "completedStages": [{"stageId": "plan-itinerary", "blockId": "plan-1", "actionKey": "confirm", "source": "chat"}],
+            "chatConfirms": [{"stageId": "plan-itinerary", "actionKey": "confirm", "at": "2026-12-29T00:00:00+00:00"}],
+            "stageStartedAt": "2026-12-29T00:00:00+00:00",
+        }
+        try:
+            rewound = await guard.rewind_for_unsubmitted_block({
+                "main_id": "tenant-a", "conversationId": "conv-a", "agent_key": "travel-roadbook",
+                "type": "itinerary-plan", "id": "plan-1",
+            })
+        finally:
+            _stop(patches)
+        self.assertTrue(rewound)
+        run = db.runs.docs["tenant-a:conv-a:travel-roadbook"]
+        self.assertEqual(run["currentStageIndex"], 0)
+        self.assertEqual(run["completedStages"], [])
+        self.assertEqual(run["chatConfirms"], [])
+        # A non-gate block type never rewinds a run.
+        db2, _state2, patches2 = _setup()
+        db2.runs.docs["tenant-a:conv-a:travel-roadbook"] = dict(run)
+        try:
+            again = await guard.rewind_for_unsubmitted_block({
+                "main_id": "tenant-a", "conversationId": "conv-a", "agent_key": "travel-roadbook",
+                "type": "choice", "id": "choice-1",
+            })
+        finally:
+            _stop(patches2)
+        self.assertFalse(again)
 
 
 class RoadbookConversationalTests(unittest.IsolatedAsyncioTestCase):

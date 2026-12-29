@@ -268,6 +268,22 @@ watch(
   { immediate: true },
 )
 
+// A conversational edit from chat (or a linked config update) changes the
+// SAME block's payload/response: the form must show the new values, and a
+// submitted block that was reset to pending becomes editable again. Only the
+// server-side values are part of the signature, so seq/state bumps that carry
+// the same values never overwrite what the user is typing.
+const serverValueSignature = computed(() => {
+  const resp = asRecord(props.block && props.block.response)
+  return JSON.stringify({
+    template: (templates.value.find((t) => t.recommended) || templates.value[0] || { id: '' }).id,
+    options: optionFields.value.map((o) => [o.name, o.initial]),
+    fields: formFields.value.map((f) => [f.name, f.initial]),
+    response: asRecord(resp.values),
+  })
+})
+watch(serverValueSignature, () => { resetLocalState() })
+
 // If the payload gains a new field while still pending, give it its default
 // without touching values the user already edited.
 watch(

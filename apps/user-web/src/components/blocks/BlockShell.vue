@@ -32,6 +32,17 @@ const tone = computed(() => {
   const value = props.block?.meta?.tone
   return value === 'info' || value === 'positive' || value === 'warning' || value === 'critical' ? value : 'neutral'
 })
+/**
+ * Interaction cards waiting for the user are "unsubmitted" (未提交): a chat
+ * edit resets a submitted form/plan back to pending, and the badge must make
+ * that state obvious instead of the generic "待处理".
+ */
+const stateLabel = computed(() => {
+  const state = String(props.block?.state || '').trim().toLowerCase()
+  if (state !== 'pending') return ''
+  const family = props.block?.family || spec.value?.family
+  return family === 'interaction' ? '未提交' : ''
+})
 </script>
 
 <template>
@@ -47,6 +58,7 @@ const tone = computed(() => {
     :icon="icon"
     :tone="tone"
     :state="block.state"
+    :state-label="stateLabel"
     :variant="variant"
   >
     <slot />

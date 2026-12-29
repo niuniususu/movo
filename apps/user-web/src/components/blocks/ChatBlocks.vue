@@ -22,6 +22,11 @@ import { blockErrorMessage, fetchMovoBlock, listMovoBlocks, submitMovoBlockActio
 import { collectBlockRefs } from '../../blocks/collect'
 import { isRetiredBlockId } from '../../blocks/retiredBlocks'
 import { shouldHydrateMessageBlock } from '../../blocks/messageBlockHydration'
+import {
+  conversationBlocksTick,
+  notifyBlockChanged,
+  requestConversationBlocksRefresh,
+} from '../../blocks/refreshBus'
 import BlockRenderer from './BlockRenderer.vue'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ItineraryPlanDrawer from './ItineraryPlanDrawer.vue'
@@ -187,7 +192,7 @@ async function loadBlock(id: string, isRetry = false): Promise<void> {
     }
     rt.error = ''
     rt.notFound = false
-    blockStore.upsert(block)
+    if (blockStore.upsert(block)) notifyBlockChanged(id)
     const latest = blockStore.get(id) || block
     if (shouldPoll(latest)) schedulePoll(id)
     else clearTimer(id)
@@ -212,6 +217,24 @@ function retryFetch(id: string): void {
   void loadBlock(id, true)
 }
 
+/**
+ * Re-fetch every block this host knows about. Used when a conversational edit
+ * changed a block of an EARLIER message: the edited block returns to pending
+ * (未提交) with new values, and the linked config block updates too. Without
+ * this refresh the old message would keep showing the stale submitted card.
+ */
+function refreshAllBlocks(): void {
+  if (disposed) return
+  const ids = new Set<string>()
+  for (const d of directives.value) ids.add(d.blockId)
+  for (const id of blockStore.state.order) ids.add(id)
+  for (const b of liveBlocks.value) ids.add(b.blockId)
+  for (const id of ids) {
+    ensureRuntime(id)
+    void loadBlock(id, true)
+  }
+}
+
 // Start loading every newly seen blockId exactly once.
 watch(
   () => directives.value.map(d => d.blockId).join('\u0000'),
@@ -224,6 +247,16 @@ watch(
     }
   },
   { immediate: true },
+)
+
+// A chat edit (or any other turn) may change blocks that belong to this
+// message. The conversation-level tick asks every host to re-fetch its blocks;
+// a block that went back to pending then resumes normal polling by itself.
+watch(
+  () => conversationBlocksTick(props.sessionId),
+  (tick, previous) => {
+    if (tick && tick !== previous) refreshAllBlocks()
+  },
 )
 
 /* ---------------- live block discovery (running tools) ---------------------- */
@@ -254,7 +287,7 @@ async function refreshLiveBlocks(): Promise<void> {
       // skipped (see blocks/messageBlockHydration.ts).
       if (!shouldHydrateMessageBlock(block, { messageId: mid, directiveIds })) continue
       ensureRuntime(block.id)
-      blockStore.upsert(block)
+      if (blockStore.upsert(block)) notifyBlockChanged(block.id)
       kept.push({ blockId: block.id, blockType: block.type, seq: block.seq, state: block.state })
     }
     const signature = kept.map((b) => `${b.blockId}:${b.state}:${b.seq || 0}`).join('|')
@@ -309,6 +342,26 @@ watch(
     () => liveBlocks.value.map((b) => `${b.blockId}:${b.state}`).join('|'),
   ],
   () => { syncLiveBlocksPolling() },
+  { immediate: true },
+)
+
+// When THIS message's turn ends, conversational tools may have edited blocks
+// of earlier messages (for example a submitted config-drawer that was reset to
+// pending with new values). Ask every host in the conversation to re-fetch its
+// blocks so the old card, the drawer and the submission receipt show the new
+// configuration and its 未提交 state without a page reload.
+let wasLiveMessage = false
+let wasRunningTurn = false
+watch(
+  [() => Boolean(props.live), storeRunStatus],
+  ([live, status]) => {
+    const running = status === 'running'
+    if ((wasLiveMessage && !live) || (wasRunningTurn && !running)) {
+      requestConversationBlocksRefresh(props.sessionId)
+    }
+    wasLiveMessage = live
+    wasRunningTurn = running
+  },
   { immediate: true },
 )
 

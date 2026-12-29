@@ -323,6 +323,7 @@ function fallbackHeading(verb: string): string {
   if (verb === '已确认') return '已确认提交'
   if (verb === '已取消') return '已取消提交'
   if (verb === '已拒绝') return '已拒绝提交'
+  if (verb === '未提交') return '未提交配置'
   return verb
 }
 
@@ -801,6 +802,13 @@ function describeDrawer(
 
 /* ---------------------------------------------------------------- main entry */
 
+export interface BlockSubmissionSummaryOptions {
+  /** Override the heading verb (for example '未提交' after a chat edit reset the block to pending). */
+  verb?: string
+  /** Override the subtitle line. */
+  subtitle?: string
+}
+
 /**
  * Build the display summary for a `[块提交]` payload.
  * All labels / template names come from the block envelope when available;
@@ -811,6 +819,7 @@ function describeDrawer(
 export function describeBlockSubmission(
   payload: BlockSubmissionPayload | null | undefined,
   block: BlockEnvelope | null | undefined,
+  options?: BlockSubmissionSummaryOptions,
 ): BlockSubmissionSummary {
   const safePayload: BlockSubmissionPayload = isRecord(payload)
     ? {
@@ -825,13 +834,13 @@ export function describeBlockSubmission(
   const values = safePayload.values
   const blockType = normalizeKey(safeBlock?.type)
 
-  const verb = resolveVerb(safePayload, safeBlock)
+  const verb = (options && textOf(options.verb).trim()) || resolveVerb(safePayload, safeBlock)
   const title = textOf(safeBlock?.meta?.title).trim() || textOf(asRecord(safeBlock?.payload).title).trim()
   const heading = title ? `${title} · ${verb}` : fallbackHeading(verb)
 
   const prefix = clipText(cleanPrefixText(safePayload.prefix).replace(/\s+/g, ' ').trim(), MAX_SUBTITLE_LENGTH)
   const metaSubtitle = clipText(cleanPrefixText(textOf(safeBlock?.meta?.subtitle)).replace(/\s+/g, ' ').trim(), MAX_SUBTITLE_LENGTH)
-  const subtitle = prefix || metaSubtitle
+  const subtitle = (options && textOf(options.subtitle).trim()) || prefix || metaSubtitle
 
   let templateName: string | undefined
   let chips: string[] = []
@@ -875,4 +884,74 @@ export function describeBlockSubmission(
     chips,
     rows,
   }
+}
+
+/**
+ * Rebuild the effective submission-like values from a block's CURRENT payload.
+ * Used when a conversational edit reset a block to pending (未提交): the
+ * receipt card should show the updated configuration and its unsubmitted state
+ * instead of the stale values of the original [块提交] message.
+ */
+export function currentBlockValues(block: BlockEnvelope | null | undefined): Record<string, any> {
+  const safeBlock = isRecord(block) ? block : null
+  if (!safeBlock) return {}
+  const payload = asRecord(safeBlock.payload)
+  const type = normalizeKey(safeBlock.type)
+  if (type === 'config-drawer') {
+    const steps = asArray(payload.steps).filter(isRecord)
+    const templateStep = steps.find((step) => textOf(step.kind).trim() === 'template-gallery') || {}
+    const formStep = steps.find((step) => textOf(step.kind).trim() === 'form') || {}
+    const items = asArray(templateStep.items).length > 0 ? asArray(templateStep.items) : asArray(payload.items)
+    const chosen = items.filter(isRecord).find((item) => item.recommended === true) || items.filter(isRecord)[0]
+    const values: Record<string, any> = {
+      templateId: chosen ? textOf(chosen.id).trim() : '',
+      options: {},
+      fields: {},
+    }
+    const optionFieldsRaw = asArray(templateStep.optionFields).length > 0
+      ? asArray(templateStep.optionFields)
+      : asArray(payload.optionFields)
+    for (const raw of optionFieldsRaw) {
+      if (!isRecord(raw)) continue
+      const name = textOf(raw.name).trim()
+      if (!name) continue
+      values.options[name] = raw.value !== undefined && raw.value !== null
+        ? raw.value
+        : (raw.initial !== undefined && raw.initial !== null ? raw.initial : '')
+    }
+    const fieldDefsRaw = asArray(formStep.fields).length > 0 ? asArray(formStep.fields) : asArray(payload.fields)
+    for (const raw of fieldDefsRaw) {
+      if (!isRecord(raw)) continue
+      const name = textOf(raw.name).trim()
+      if (!name) continue
+      values.fields[name] = raw.value !== undefined && raw.value !== null
+        ? raw.value
+        : (raw.default !== undefined && raw.default !== null ? raw.default : '')
+    }
+    if (!Object.keys(values.fields).length && isRecord(payload.fields)) values.fields = { ...payload.fields }
+    return values
+  }
+  if (type === 'itinerary-plan') {
+    const values: Record<string, any> = {}
+    if (isRecord(payload.plan)) values.plan = payload.plan
+    if (isRecord(payload.trip)) values.trip = payload.trip
+    return values
+  }
+  // Generic forms: the payload's field list or dict carries the current values.
+  const fields = payload.fields
+  if (Array.isArray(fields)) {
+    const out: Record<string, any> = {}
+    for (const raw of fields) {
+      if (!isRecord(raw)) continue
+      const name = textOf(raw.name).trim()
+      if (!name) continue
+      out[name] = raw.value !== undefined && raw.value !== null
+        ? raw.value
+        : (raw.default !== undefined && raw.default !== null ? raw.default : '')
+    }
+    if (Object.keys(out).length) return out
+  } else if (isRecord(fields)) {
+    return { ...fields }
+  }
+  return {}
 }

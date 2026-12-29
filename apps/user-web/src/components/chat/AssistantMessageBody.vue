@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide } from 'vue'
+import { computed, provide, watch } from 'vue'
 import { imageEditingKey, imageEditingContext } from './imageEditingContext'
 import ExecutionViewV3 from '../../features/execution-v3/components/ExecutionViewV3.vue'
 import ArtifactList from '../execution/ArtifactList.vue'
@@ -20,6 +20,7 @@ import { collectMessageCards } from '../../blocks/collect'
 import type { A2uiCardRef, ArtifactCardRef, ComponentCardRef, InteractionCardRef } from '../../blocks/collect'
 import { artifactReferences } from './artifactReferences'
 import { artifactImageSources } from '../../features/execution-v3/domain/inlineImageArtifacts'
+import { requestConversationBlocksRefresh } from '../../blocks/refreshBus'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import type { DshCodeSession, DshTaskChangeSet } from '../../platform/types'
 import type { Locale } from '../../locales/messages'
@@ -92,6 +93,22 @@ provide(imageEditingKey, computed(() => imageEditingContext(props.sessionId, pro
 const artifactPaths = computed(() => artifactReferences(visibleArtifacts.value))
 /** artifact://<id> / unique filename -> concrete image URL for inline Markdown images. */
 const artifactImages = computed(() => artifactImageSources(visibleArtifacts.value))
+
+// A finished turn may have edited configuration blocks of EARLIER messages
+// (a chat edit resets them to pending with new values, linked blocks update
+// too). Ask every block host of the conversation to re-fetch once so the old
+// cards, drawers and submission receipts follow without a page reload. This
+// lives on the always-mounted message body, not only on ChatBlocks, so the
+// refresh still fires when the finishing message produced no card at all.
+let wasLive = false
+watch(
+  () => props.live,
+  (live) => {
+    if (wasLive && !live) requestConversationBlocksRefresh(props.sessionId)
+    wasLive = Boolean(live)
+  },
+  { immediate: true },
+)
 
 </script>
 

@@ -66,10 +66,10 @@ def business_pack_update_block_input_schema() -> dict[str, Any]:
             "blockId": {"type": "string", "description": "Id of the interaction block/form to edit in place."},
             "fields": {
                 "type": "object",
-                "description": "config-drawer only: field name -> new value; updates the shown form fields and the submitted/effective values.",
+                "description": "config-drawer: field name -> new value (updates the shown form fields and draft values). itinerary-plan: trip metadata patch (destination/startDate/days/travelers/budget/pace/transport/interests/notes).",
                 "additionalProperties": True,
             },
-            "templateId": {"type": "string", "description": "config-drawer only: template/style id selected in chat."},
+            "templateId": {"type": "string", "description": "config-drawer or itinerary-plan: template/style id selected in chat (for the roadbook: rb-journal / rb-route / rb-film / rb-ink / rb-pop)."},
             "options": {
                 "type": "object",
                 "description": "config-drawer only: option name -> new value.",
@@ -92,7 +92,7 @@ def business_pack_update_block_input_schema() -> dict[str, Any]:
             },
             "values": {
                 "type": "object",
-                "description": "Generic deep-merge patch applied to the block's effective submitted values.",
+                "description": "Generic deep-merge patch applied to the block's draft values (kept until the user confirms again).",
                 "additionalProperties": True,
             },
             "meta": {

@@ -52,6 +52,20 @@ function resetValues(): void {
 onMounted(resetValues)
 watch(() => String(props.block && props.block.id), () => { showErrors.value = false; resetValues() })
 
+// Server-side value changes for the SAME block (a conversational edit from
+// chat or a linked config update) refresh the inline inputs, so the form
+// shows the new values and becomes editable again when the block was reset to
+// pending. Local typing never changes this signature.
+const serverValueSignature = computed(() => {
+  const p = presentation.value
+  return JSON.stringify({
+    template: p.defaultTemplateId,
+    options: p.optionFields.map((o) => [o.name, o.initial]),
+    fields: p.formFields.map((f) => [f.name, f.initial]),
+  })
+})
+watch(serverValueSignature, () => { showErrors.value = false; resetValues() })
+
 const missingFields = computed(() => presentation.value.formFields.filter((f) => {
   if (!f.required) return false
   const value = fieldValues[f.name]

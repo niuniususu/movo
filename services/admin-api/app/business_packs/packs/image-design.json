@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "image-design",
   "name": "通用视觉设计",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "把文本、文档或参考图整理成可确认的视觉设计需求，按用户选择的风格生成并登记图片资产。",
   "mode": "composed",
   "agentKey": "image-designer",
@@ -53,7 +53,7 @@
       "uiBlocks": [
         "image"
       ],
-      "instructions": "仅在本轮收到 prepare-brief 阶段 config-drawer 的 [块提交]（actionKey=submit）后执行。调用 image_design_generate，带上该提交块的 drawerBlockId；若本轮已新建 image 卡片可带 imageBlockId，否则省略由工具复用现有图片卡片或默认卡片。不要向工具传 fields、templateId、ratio、resolution、count 做覆盖，不要自行拼接生图 prompt。工具会流式更新 image 卡片并把每张图登记为 AssetHub deliverable。成功后用一两句话告诉用户已生成的分类、风格、比例/分辨率与张数；失败或部分失败按工具返回如实说明，不贴长 URL，不伪造图片。",
+      "instructions": "仅在用户确认 prepare-brief 阶段 config-drawer 后执行：收到该卡 actionKey=submit 的 [块提交]，或用户在对话中明确确认并由 business_pack_confirm 记录（state=submitted，via=chat）。调用 image_design_generate，带上该提交块的 drawerBlockId；若本轮已新建 image 卡片可带 imageBlockId，否则省略由工具复用现有图片卡片或默认卡片。用户在对话中修改配置（标题、文案、风格、比例、张数等）时，调用 business_pack_update_block 原地更新该 config-drawer（fields/templateId/options）；更新后该块会重置为未提交（state=pending），必须等用户再次明确确认（business_pack_confirm 或卡片重新提交）后才能调用 image_design_generate，不要拿旧提交直接生成，也不要说配置已提交。若用户同一条消息里已明确说“改完直接重新生成”，可在更新后调用 business_pack_confirm 再继续。不要向工具传 fields、templateId、ratio、resolution、count 做覆盖，不要自行拼接生图 prompt。工具会流式更新 image 卡片并把每张图登记为 AssetHub deliverable。成功后用一两句话告诉用户已生成的分类、风格、比例/分辨率与张数；失败或部分失败按工具返回如实说明，不贴长 URL，不伪造图片。",
       "inputs": [
         "submitted config-drawer drawerBlockId"
       ],

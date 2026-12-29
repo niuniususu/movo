@@ -613,6 +613,12 @@ def public_block(doc: dict[str, Any]) -> dict[str, Any]:
     response = doc.get("response")
     if isinstance(response, dict):
         out["response"] = response
+    draft = doc.get("chat_values")
+    if isinstance(draft, dict) and draft:
+        # Values edited from chat that are waiting for the user to confirm
+        # again (the block was reset to pending). Public so the UI can show
+        # the draft in the form while the block is unsubmitted.
+        out["draftValues"] = draft
     return out
 
 
@@ -953,6 +959,7 @@ async def submit_action(
         flt,
         {
             "$set": {"state": "submitted", "response": response, "updated_at": moment},
+            "$unset": {"chat_values": ""},
             "$inc": {"seq": 1, "version": 1},
             "$push": {"events": {"$each": [event], "$slice": -MAX_BLOCK_EVENTS}},
         },
@@ -1091,9 +1098,13 @@ async def patch_block_from_chat(
     """Apply a conversational edit to an interaction block in the caller's scope.
 
     ``payload_patch`` / ``meta_patch`` are deep-merged into the stored envelope.
-    ``values_patch`` is merged into ``response.values`` when the block was
-    already submitted, otherwise kept in ``chat_values`` until a conversational
-    confirmation consumes it.
+    ``values_patch`` is merged into the block's draft values (``chat_values``).
+    A conversational edit always produces a new draft: a block that was already
+    submitted (or carries a response) goes back to ``pending`` (未提交) and its
+    old response is archived in ``previous_response``. The merged draft values
+    stay in ``chat_values`` until the user confirms again (a card submit or a
+    conversational ``business_pack_confirm``), so a chat edit never silently
+    counts as a confirmation of the changed configuration.
     """
     from pymongo import ReturnDocument
 
@@ -1107,7 +1118,10 @@ async def patch_block_from_chat(
     if str(doc.get("family") or "") != INTERACTION_FAMILY:
         raise BlockError("block_not_editable", 409, "only interaction blocks can be edited from chat")
     moment = now or _now()
+    previous_state = str(doc.get("state") or "")
+    response = doc.get("response") if isinstance(doc.get("response"), dict) else None
     sets: dict[str, Any] = {"updated_at": moment}
+    unset: dict[str, str] = {}
     if isinstance(payload_patch, dict) and payload_patch:
         payload = deep_merge(doc.get("payload") if isinstance(doc.get("payload"), dict) else {}, payload_patch)
         try:
@@ -1118,37 +1132,50 @@ async def patch_block_from_chat(
     if isinstance(meta_patch, dict) and meta_patch:
         meta = deep_merge(doc.get("meta") if isinstance(doc.get("meta"), dict) else {}, meta_patch)
         sets["meta"] = json.loads(compact_json(meta))
+    draft: dict[str, Any] = {}
+    if response is not None and isinstance(response.get("values"), dict):
+        draft = copy.deepcopy(response["values"])
+    if isinstance(doc.get("chat_values"), dict):
+        draft = deep_merge(draft, doc["chat_values"])
     if isinstance(values_patch, dict) and values_patch:
         try:
             _check_json(values_patch, path="values")
         except BlockValidationError as exc:
             raise BlockError("invalid_action", 400, exc.message) from exc
-        response = doc.get("response") if isinstance(doc.get("response"), dict) else None
+        draft = deep_merge(draft, values_patch)
+    if draft:
+        size = _json_chars(draft)
+        if size is None or size > MAX_ACTION_VALUES_CHARS:
+            raise BlockError("invalid_action", 400, f"values exceeds {MAX_ACTION_VALUES_CHARS} chars")
+        sets["chat_values"] = json.loads(compact_json(draft))
+    was_submitted = response is not None or previous_state in ("submitted", "done")
+    if was_submitted:
+        # The edit invalidates the previous submission: the block is
+        # unsubmitted again and must be confirmed before downstream tools run.
+        sets["state"] = "pending"
         if response is not None:
-            values = deep_merge(response.get("values") if isinstance(response.get("values"), dict) else {}, values_patch)
-            size = _json_chars(values)
-            if size is None or size > MAX_ACTION_VALUES_CHARS:
-                raise BlockError("invalid_action", 400, f"values exceeds {MAX_ACTION_VALUES_CHARS} chars")
-            updated_response = dict(response)
-            updated_response["values"] = json.loads(compact_json(values))
-            updated_response["via"] = "chat"
-            updated_response["editedAt"] = iso(moment)
-            sets["response"] = updated_response
-        else:
-            chat_values = deep_merge(doc.get("chat_values") if isinstance(doc.get("chat_values"), dict) else {}, values_patch)
-            sets["chat_values"] = json.loads(compact_json(chat_values))
-    event = {"type": "chat_edit", "at": iso(moment), "fields": sorted(k for k in sets if k not in ("updated_at",))}
+            archived = dict(response)
+            archived["editedAt"] = iso(moment)
+            archived["editedBy"] = "chat"
+            sets["previous_response"] = json.loads(compact_json(archived))
+        unset["response"] = ""
+    event: dict[str, Any] = {
+        "type": "chat_edit",
+        "at": iso(moment),
+        "fields": sorted(k for k in sets if k != "updated_at"),
+        "state": str(sets.get("state") or previous_state),
+        "previousState": previous_state,
+    }
     if note:
         event["note"] = str(note)[:300]
-    updated = await coll.find_one_and_update(
-        query,
-        {
-            "$set": sets,
-            "$inc": {"seq": 1, "version": 1},
-            "$push": {"events": {"$each": [event], "$slice": -MAX_BLOCK_EVENTS}},
-        },
-        return_document=ReturnDocument.AFTER,
-    )
+    update: dict[str, Any] = {
+        "$set": sets,
+        "$inc": {"seq": 1, "version": 1},
+        "$push": {"events": {"$each": [event], "$slice": -MAX_BLOCK_EVENTS}},
+    }
+    if unset:
+        update["$unset"] = unset
+    updated = await coll.find_one_and_update(query, update, return_document=ReturnDocument.AFTER)
     if updated is None:
         raise BlockError("block_upsert_failed", 500, "block could not be saved")
     return public_block(updated)

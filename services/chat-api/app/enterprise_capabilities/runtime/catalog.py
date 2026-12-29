@@ -521,6 +521,7 @@ class InternalCapabilityCatalog:
                     "the newest matching gate block (config-drawer / itinerary-plan / confirm / choice / form) is recorded as submitted with via=chat, "
                     "or, when the gate block was never rendered, a stage-level confirmation is recorded. Optional values carry edits the user confirmed in chat; "
                     "optional actionKey selects a gate action (defaults to the gate's first allowed action). "
+                    "Also use it to re-confirm a block that a chat edit reset to pending (未提交): the merged draft values become the new submission and the gate passes again. "
                     "Never call it on the assistant's own assumption: only after the user actually confirmed or asked to skip. "
                     "After success continue with the next stage's tools directly and do not ask the user to click the card again."
                 ),
@@ -533,10 +534,14 @@ class InternalCapabilityCatalog:
                 description=(
                     "Edit an existing interaction block (config-drawer, itinerary-plan, confirm, choice, form ...) in place from natural-language instructions. "
                     "Use it whenever the user changes a form value in chat (for example '天数改成 6 天', '预算 8000', '换个胶片杂志模板', '第 2 天别去石林'). "
-                    "For config-drawer pass fields/templateId/options; for itinerary-plan pass plan (full replacement) and/or trip (metadata patch); "
-                    "or pass a generic payload/values/meta patch. The shown card and the effective response values are updated together, so later tools read the new values. "
-                    "The conversation has the highest priority: chat edits override the old card values. After editing, briefly tell the user what changed; "
-                    "if the user already confirmed, call business_pack_confirm (or continue the stage tools) instead of asking them to click the card."
+                    "For config-drawer pass fields/templateId/options; for itinerary-plan pass plan (full replacement) and/or trip/fields/templateId (metadata patch); "
+                    "or pass a generic payload/values/meta patch. The shown card payload and the draft values are updated together, so the card immediately shows the new values. "
+                    "Linked configuration blocks of the same conversation stay in sync (the roadbook config-drawer fields/template and the itinerary-plan trip fields/template are propagated to each other). "
+                    "IMPORTANT: a chat edit resets the edited block (and any linked block) to state=pending (未提交): the previous submission is archived and no longer counts. "
+                    "After the edit the user must confirm again — either in chat (call business_pack_confirm) or by re-submitting the card — before any downstream generation tool "
+                    "(roadbook_generate / image_design_generate / ...) is allowed to run. Never call those generation tools on the old submission after an edit. "
+                    "After editing, briefly tell the user what changed and ask them to confirm; only when the user's own message already clearly asked to proceed/regenerate with the new values "
+                    "may you call business_pack_confirm right after the edit and then continue. The conversation has the highest priority: chat edits override the old card values."
                 ),
                 input_schema=business_pack_update_block_input_schema(),
                 risk_level="write", timeout_ms=30_000, idempotent=False,

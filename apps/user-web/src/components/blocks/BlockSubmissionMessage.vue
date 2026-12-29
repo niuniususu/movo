@@ -12,7 +12,9 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { BlockEnvelope } from '../../blocks/types'
 import { fetchMovoBlock } from '../../api/movoUiBlocks'
+import { blockChangeTick } from '../../blocks/refreshBus'
 import {
+  currentBlockValues,
   describeBlockSubmission,
   parseBlockSubmission,
   type BlockSubmissionPayload,
@@ -31,7 +33,51 @@ let requestSeq = 0
 let disposed = false
 
 const payload = computed<BlockSubmissionPayload>(() => parseBlockSubmission(props.content) ?? EMPTY_PAYLOAD)
-const summary = computed(() => describeBlockSubmission(payload.value, block.value))
+
+/** Merge the block's draft values (chat edits waiting for confirmation) over its payload values. */
+function mergeDraftValues(current: Record<string, any>, draft: unknown): Record<string, any> {
+  const out: Record<string, any> = { ...current }
+  if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return out
+  for (const [key, value] of Object.entries(draft as Record<string, any>)) {
+    const base = out[key]
+    if (value && typeof value === 'object' && !Array.isArray(value) && base && typeof base === 'object' && !Array.isArray(base)) {
+      out[key] = { ...base, ...value }
+    } else {
+      out[key] = value
+    }
+  }
+  return out
+}
+
+/**
+ * The receipt follows the LIVE block envelope: a conversational edit resets
+ * the block to pending (未提交) with new values, so the card shows the updated
+ * configuration and its unsubmitted state; once the user confirms again it
+ * shows the latest submission.
+ */
+const summary = computed(() => {
+  const b = block.value
+  if (b) {
+    const state = String(b.state || '').trim().toLowerCase()
+    if (!state || state === 'pending') {
+      const values = mergeDraftValues(currentBlockValues(b), b.draftValues)
+      return describeBlockSubmission({ ...payload.value, values }, b, {
+        verb: '未提交',
+        subtitle: b.type === 'itinerary-plan' ? '行程已在对话中修改，确认后才会生效' : '配置已在对话中修改，确认后才会生效',
+      })
+    }
+    const responseValues = b.response && typeof b.response === 'object' && b.response.values && typeof b.response.values === 'object'
+      ? b.response.values
+      : null
+    if (responseValues && Object.keys(responseValues).length) {
+      const actionKey = typeof b.response?.actionKey === 'string' && b.response.actionKey.trim()
+        ? b.response.actionKey.trim()
+        : payload.value.actionKey
+      return describeBlockSubmission({ ...payload.value, actionKey, values: responseValues }, b)
+    }
+  }
+  return describeBlockSubmission(payload.value, b)
+})
 const hasDetails = computed(() => summary.value.rows.length > 0 || summary.value.chips.length > 0)
 
 function readAuthToken(): string | undefined {
@@ -49,12 +95,15 @@ function readAuthToken(): string | undefined {
 
 async function loadBlock(blockId: string): Promise<void> {
   const seq = ++requestSeq
-  block.value = null
   if (!blockId) {
+    block.value = null
     loading.value = false
     return
   }
-  loading.value = true
+  // Keep the envelope on screen while a refresh (same block id) is in flight.
+  const same = Boolean(block.value && block.value.id === blockId)
+  if (!same) block.value = null
+  loading.value = !same
   try {
     const fetched = await fetchMovoBlock(blockId, readAuthToken())
     if (disposed || seq !== requestSeq) return
@@ -72,6 +121,15 @@ watch(
   [() => props.content, () => payload.value.blockId, () => props.authToken],
   () => { void loadBlock(payload.value.blockId) },
   { immediate: true },
+)
+
+// A ChatBlocks host stored a newer envelope for this block (for example after
+// a conversational edit reset it to pending): re-fetch and re-render.
+watch(
+  () => blockChangeTick(payload.value.blockId),
+  (tick, previous) => {
+    if (tick && tick !== previous) void loadBlock(payload.value.blockId)
+  },
 )
 
 onBeforeUnmount(() => {

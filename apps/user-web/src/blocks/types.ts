@@ -68,6 +68,8 @@ export interface BlockEnvelope {
   actions?: BlockAction[]
   /** Server-recorded interaction response (present after state=submitted). */
   response?: BlockResponse
+  /** Values edited from chat that wait for the user to confirm again (block reset to pending). */
+  draftValues?: Record<string, any>
   seq?: number
   version?: number
   updatedAt?: string

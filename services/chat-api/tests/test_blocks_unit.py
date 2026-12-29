@@ -336,6 +336,8 @@ def _apply_update(doc, update):
         doc.setdefault(key, copy.deepcopy(value))
     for key, value in (update.get("$set") or {}).items():
         doc[key] = copy.deepcopy(value)
+    for key in (update.get("$unset") or {}).keys():
+        doc.pop(key, None)
     for key, value in (update.get("$inc") or {}).items():
         doc[key] = int(doc.get(key) or 0) + value
     for key, value in (update.get("$push") or {}).items():
@@ -801,6 +803,117 @@ class UiBlockToolScopeTests(unittest.TestCase):
             self.assertEqual(removed["blockId"], second["blockId"])
             self.assertIn(first["blockId"], self.coll.docs)
             self.assertNotIn(second["blockId"], self.coll.docs)
+
+        asyncio.run(scenario())
+
+
+class ChatEditResetTests(unittest.TestCase):
+    """A conversational edit is a new draft: it resets a submitted block to pending."""
+
+    def setUp(self):
+        self.coll = FakeCollection()
+        self._orig_collection = blocks._collection
+        blocks._collection = lambda: self.coll
+
+    def tearDown(self):
+        blocks._collection = self._orig_collection
+
+    def _drawer(self, block_id: str = "cfg_chat_1", state: str = "pending"):
+        return {
+            "id": block_id,
+            "type": "config-drawer",
+            "state": state,
+            "meta": {"title": "设计需求确认"},
+            "payload": {
+                "entryLabel": "设计配置",
+                "steps": [
+                    {"id": "template", "kind": "template-gallery", "items": [
+                        {"id": "tpl-a", "name": "A", "recommended": True},
+                        {"id": "tpl-b", "name": "B", "recommended": False},
+                    ]},
+                    {"id": "config", "kind": "form", "fields": [
+                        {"name": "title", "label": "主标题", "value": "旧标题"},
+                        {"name": "subtitle", "label": "副标题", "value": "旧副标题"},
+                    ]},
+                ],
+            },
+        }
+
+    def test_chat_edit_resets_submitted_block_to_pending_and_archives_response(self):
+        async def scenario():
+            await blocks.upsert_block(
+                self._drawer(), main_id="m1", user_id="u1", conversation_id="c1",
+                message_id="msg1", tool_call_id="t1", action_id="a1",
+            )
+            submitted = await blocks.submit_action(
+                "cfg_chat_1",
+                {"actionKey": "submit", "values": {"templateId": "tpl-a", "options": {}, "fields": {"title": "旧标题", "subtitle": "旧副标题"}}},
+                main_id="m1", user_id="u1",
+            )
+            self.assertEqual(submitted["state"], "submitted")
+
+            patched = await blocks.patch_block_from_chat(
+                "cfg_chat_1",
+                payload_patch={"steps": [
+                    {"id": "template", "kind": "template-gallery", "items": [
+                        {"id": "tpl-a", "name": "A", "recommended": False},
+                        {"id": "tpl-b", "name": "B", "recommended": True},
+                    ]},
+                    {"id": "config", "kind": "form", "fields": [
+                        {"name": "title", "label": "主标题", "value": "新标题"},
+                        {"name": "subtitle", "label": "副标题", "value": "旧副标题"},
+                    ]},
+                ]},
+                values_patch={"templateId": "tpl-b", "fields": {"title": "新标题"}},
+                main_id="m1", user_id="u1", conversation_id="c1", note="用户改标题",
+            )
+            self.assertEqual(patched["state"], "pending")
+            self.assertNotIn("response", patched)
+            self.assertEqual(patched["draftValues"]["templateId"], "tpl-b")
+            self.assertEqual(patched["draftValues"]["fields"]["title"], "新标题")
+            self.assertEqual(patched["draftValues"]["fields"]["subtitle"], "旧副标题")
+            stored = self.coll.docs["cfg_chat_1"]
+            self.assertNotIn("response", stored)
+            self.assertEqual(stored["previous_response"]["values"]["fields"]["title"], "旧标题")
+            self.assertEqual(stored["events"][-1]["type"], "chat_edit")
+            self.assertEqual(stored["events"][-1]["state"], "pending")
+            self.assertEqual(patched["payload"]["steps"][1]["fields"][0]["value"], "新标题")
+            self.assertEqual(patched["payload"]["steps"][0]["items"][1]["recommended"], True)
+            self.assertGreater(patched["version"], submitted["version"])
+
+            # Confirming again records the merged draft values as the new submission.
+            reconfirmed = await blocks.record_chat_submission(
+                "cfg_chat_1", patched["draftValues"], action_key="submit",
+                main_id="m1", user_id="u1", conversation_id="c1", note="用户确认",
+            )
+            self.assertEqual(reconfirmed["state"], "submitted")
+            self.assertEqual(reconfirmed["response"]["values"]["templateId"], "tpl-b")
+            self.assertEqual(reconfirmed["response"]["values"]["fields"]["title"], "新标题")
+            self.assertEqual(reconfirmed["response"]["via"], "chat")
+            self.assertNotIn("draftValues", reconfirmed)
+            self.assertNotIn("chat_values", self.coll.docs["cfg_chat_1"])
+
+        asyncio.run(scenario())
+
+    def test_card_resubmit_clears_pending_chat_draft(self):
+        async def scenario():
+            await blocks.upsert_block(
+                self._drawer("cfg_chat_2"), main_id="m1", user_id="u1", conversation_id="c1",
+                message_id="msg1", tool_call_id="t1", action_id="a1",
+            )
+            await blocks.patch_block_from_chat(
+                "cfg_chat_2", values_patch={"fields": {"title": "草稿标题"}},
+                main_id="m1", user_id="u1", conversation_id="c1",
+            )
+            self.assertIn("chat_values", self.coll.docs["cfg_chat_2"])
+            submitted = await blocks.submit_action(
+                "cfg_chat_2",
+                {"actionKey": "submit", "values": {"templateId": "tpl-a", "options": {}, "fields": {"title": "卡片标题", "subtitle": "旧副标题"}}},
+                main_id="m1", user_id="u1",
+            )
+            self.assertEqual(submitted["state"], "submitted")
+            self.assertNotIn("chat_values", self.coll.docs["cfg_chat_2"])
+            self.assertEqual(submitted["response"]["values"]["fields"]["title"], "卡片标题")
 
         asyncio.run(scenario())
 

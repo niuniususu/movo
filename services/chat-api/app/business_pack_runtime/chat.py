@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
+from datetime import date, timedelta
 from typing import Any
 
 from app.movo_ui import blocks as block_hub
@@ -260,7 +262,235 @@ def _apply_config_drawer_patch(
             if isinstance(field, dict) and str(field.get("name") or "") in fields:
                 field["value"] = fields[str(field["name"])]
         patch["fields"] = updated_fields
+    # Keep the design brief snapshot (image_design config-drawers) in sync with
+    # the edited form values so the drawer's own data and the steps never
+    # disagree.
+    marker = payload.get("imageDesign")
+    if isinstance(marker, dict) and (fields or template_id or options):
+        updated_marker = copy.deepcopy(marker)
+        if template_id:
+            updated_marker["templateId"] = template_id
+        if fields:
+            merged_fields = updated_marker.get("fields") if isinstance(updated_marker.get("fields"), dict) else {}
+            merged_fields = copy.deepcopy(merged_fields)
+            for key, value in fields.items():
+                if key == "styleHint":
+                    updated_marker["styleHint"] = value
+                else:
+                    merged_fields[str(key)] = value
+            updated_marker["fields"] = merged_fields
+        if options:
+            merged_options = updated_marker.get("options") if isinstance(updated_marker.get("options"), dict) else {}
+            merged_options = copy.deepcopy(merged_options)
+            merged_options.update(options)
+            updated_marker["options"] = merged_options
+        patch["imageDesign"] = updated_marker
     return patch
+
+
+_TRIP_FIELD_KEYS = ("destination", "startDate", "days", "travelers", "budget", "pace", "transport", "notes")
+
+
+def _interests_list(value: Any) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        return [item.strip() for item in re.split(r"[,，、;/；\n]+", value) if item.strip()]
+    return []
+
+
+def _parse_iso_date(value: Any) -> date | None:
+    match = re.search(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}", str(value or ""))
+    if not match:
+        return None
+    try:
+        return date.fromisoformat(match.group(0).replace("/", "-").replace(".", "-"))
+    except ValueError:
+        return None
+
+
+def _trip_patch_from_drawer(fields: dict[str, Any] | None, template_id: str) -> dict[str, Any]:
+    """Map config-drawer fields onto the itinerary-plan trip metadata."""
+    trip: dict[str, Any] = {}
+    for key in _TRIP_FIELD_KEYS:
+        if fields and key in fields and fields[key] not in (None, ""):
+            trip[key] = copy.deepcopy(fields[key])
+    if fields and "interests" in fields:
+        interests = _interests_list(fields["interests"])
+        if interests:
+            trip["interests"] = interests
+    if template_id and str(template_id).startswith("rb-"):
+        trip["templateId"] = template_id
+    return trip
+
+
+def _drawer_fields_from_trip(trip: dict[str, Any]) -> dict[str, Any]:
+    """Map itinerary-plan trip metadata back onto config-drawer form fields."""
+    fields: dict[str, Any] = {}
+    for key in _TRIP_FIELD_KEYS:
+        if key in trip and trip[key] not in (None, ""):
+            fields[key] = trip[key]
+    if "interests" in trip:
+        interests = _interests_list(trip["interests"])
+        if interests:
+            fields["interests"] = ", ".join(interests)
+    if "startDate" not in fields:
+        parsed = _parse_iso_date(trip.get("dateRange"))
+        if parsed is not None:
+            fields["startDate"] = parsed.isoformat()
+    return fields
+
+
+def _augment_trip_dates(trip_patch: dict[str, Any], existing_trip: dict[str, Any]) -> None:
+    """Recompute endDate/dateRange when a chat edit changes startDate or days."""
+    if "startDate" not in trip_patch and "days" not in trip_patch:
+        return
+    start = _parse_iso_date(trip_patch.get("startDate")) or _parse_iso_date(existing_trip.get("startDate"))
+    try:
+        days = int(trip_patch.get("days") or existing_trip.get("days") or 0)
+    except (TypeError, ValueError):
+        days = 0
+    if start is None or days <= 0:
+        return
+    end = start + timedelta(days=days - 1)
+    trip_patch["startDate"] = start.isoformat()
+    trip_patch["endDate"] = end.isoformat()
+    trip_patch["dateRange"] = f"{start.isoformat()} – {end.isoformat()}"
+
+
+async def _sync_linked_blocks(
+    context: Any,
+    source: dict[str, Any],
+    *,
+    fields: dict[str, Any] | None,
+    template_id: str,
+    trip: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Propagate a conversational edit to the sibling configuration block.
+
+    In the travel-roadbook flow the config-drawer and the itinerary-plan carry
+    the same trip configuration (destination / dates / days / budget / pace /
+    template). Editing either one from chat updates the other block of the same
+    conversation so the two cards never disagree. The linked block goes through
+    the same chat-edit path (it returns to pending when it was submitted) and
+    its gate run is rewound as needed.
+    """
+    linked: list[dict[str, Any]] = []
+    block_type = str(source.get("type") or "")
+    if block_type not in ("config-drawer", "itinerary-plan"):
+        return linked
+    conversation = str(getattr(context, "conversation_id", "") or "")
+    if not conversation:
+        return linked
+    try:
+        blocks = await block_hub.list_blocks(
+            conversation,
+            main_id=str(getattr(context, "tenant_id", "") or ""),
+            user_id=str(getattr(context, "user_id", "") or ""),
+            limit=500,
+        )
+    except Exception:  # noqa: BLE001 - linkage is best effort
+        logger.warning("chat edit: linked block lookup failed", exc_info=True)
+        return linked
+    turn = context.turn_context if isinstance(getattr(context, "turn_context", None), dict) else {}
+    agent_key = str(turn.get("agent_key") or turn.get("agentKey") or source.get("agent_key") or "")
+    target: dict[str, Any] | None = None
+    target_type = ""
+    linked_payload: dict[str, Any] = {}
+    linked_values: dict[str, Any] = {}
+    if block_type == "config-drawer":
+        trip_patch = _trip_patch_from_drawer(fields, template_id)
+        if not trip_patch:
+            return linked
+        target = next((item for item in reversed(blocks) if str(item.get("type") or "") == "itinerary-plan"), None)
+        if target is None:
+            return linked
+        target_payload = target.get("payload") if isinstance(target.get("payload"), dict) else {}
+        existing_trip = target_payload.get("trip") if isinstance(target_payload.get("trip"), dict) else {}
+        _augment_trip_dates(trip_patch, existing_trip)
+        linked_payload = {"trip": trip_patch}
+        linked_values = {"trip": trip_patch}
+        if template_id and str(template_id).startswith("rb-"):
+            linked_payload["templateId"] = template_id
+            linked_values["templateId"] = template_id
+        target_type = "itinerary-plan"
+    else:
+        plan_trip = dict(trip or {})
+        plan_template = str(template_id or plan_trip.get("templateId") or "").strip()
+        if plan_trip.get("templateId"):
+            plan_template = str(plan_trip.get("templateId") or "").strip()
+        fields_patch = _drawer_fields_from_trip(plan_trip)
+        if not fields_patch and not plan_template:
+            return linked
+        target = next((item for item in reversed(blocks) if str(item.get("type") or "") == "config-drawer"), None)
+        if target is None:
+            return linked
+        target_payload = target.get("payload") if isinstance(target.get("payload"), dict) else {}
+        known_fields = set()
+        known_templates = set()
+        for step in target_payload.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            for field in step.get("fields") or []:
+                if isinstance(field, dict) and field.get("name"):
+                    known_fields.add(str(field["name"]))
+            for item in step.get("items") or []:
+                if isinstance(item, dict) and item.get("id"):
+                    known_templates.add(str(item["id"]))
+        # Only a roadbook-style config drawer shares these fields; unrelated
+        # drawers (for example image design) are left untouched.
+        fields_patch = {key: value for key, value in fields_patch.items() if key in known_fields}
+        if plan_template and known_templates and plan_template not in known_templates:
+            plan_template = ""
+        if not fields_patch and not plan_template:
+            return linked
+        linked_payload = _apply_config_drawer_patch(
+            target_payload, fields=fields_patch or None, template_id=plan_template, options=None,
+        )
+        if not linked_payload:
+            return linked
+        linked_values = {}
+        if fields_patch:
+            linked_values["fields"] = fields_patch
+        if plan_template:
+            linked_values["templateId"] = plan_template
+        target_type = "config-drawer"
+    target_id = str(target.get("id") or "")
+    if not target_id:
+        return linked
+    try:
+        patched = await block_hub.patch_block_from_chat(
+            target_id,
+            payload_patch=linked_payload or None,
+            values_patch=linked_values or None,
+            main_id=str(getattr(context, "tenant_id", "") or ""),
+            user_id=str(getattr(context, "user_id", "") or ""),
+            conversation_id=conversation,
+            note=f"linked from {block_type} chat edit",
+        )
+    except block_hub.BlockError as exc:
+        logger.warning("chat edit: linked block sync failed target=%s code=%s", target_id, exc.code)
+        return linked
+    linked.append({
+        "blockId": str(patched.get("id") or target_id),
+        "type": target_type,
+        "state": str(patched.get("state") or ""),
+        "version": int(patched.get("version") or 0),
+    })
+    if str(patched.get("state") or "") == "pending":
+        from . import guard
+
+        try:
+            await guard.rewind_for_unsubmitted_block({
+                "main_id": str(getattr(context, "tenant_id", "") or ""),
+                "conversationId": conversation,
+                "agent_key": agent_key,
+                "type": target_type,
+                "id": target_id,
+            })
+        except Exception:  # noqa: BLE001 - rewind is best effort
+            logger.warning("chat edit: linked block rewind failed", exc_info=True)
+    return linked
 
 
 async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -284,6 +514,8 @@ async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None 
     block_type = str(doc.get("type") or "")
     if str(doc.get("family") or "") != block_hub.INTERACTION_FAMILY:
         return _failure("block_not_editable", "只有表单/交互类块支持对话修改。")
+    previous_state = str(doc.get("state") or "")
+    was_submitted = isinstance(doc.get("response"), dict) or previous_state in ("submitted", "done")
     payload_patch = copy.deepcopy(args.get("payload")) if isinstance(args.get("payload"), dict) else {}
     meta_patch = copy.deepcopy(args.get("meta")) if isinstance(args.get("meta"), dict) else {}
     values_patch = copy.deepcopy(args.get("values")) if isinstance(args.get("values"), dict) else {}
@@ -311,9 +543,20 @@ async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None 
         if plan is not None:
             payload_patch = block_hub.deep_merge(payload_patch, {"plan": plan})
             values_patch = block_hub.deep_merge(values_patch, {"plan": plan})
+        trip_patch: dict[str, Any] = {}
         if trip is not None:
-            payload_patch = block_hub.deep_merge(payload_patch, {"trip": trip})
-            values_patch = block_hub.deep_merge(values_patch, {"trip": trip})
+            trip_patch = block_hub.deep_merge(trip_patch, trip)
+        if fields:
+            for key in _TRIP_FIELD_KEYS + ("interests",):
+                if key in fields and fields[key] not in (None, ""):
+                    trip_patch[key] = copy.deepcopy(fields[key])
+        if template_id:
+            payload_patch = block_hub.deep_merge(payload_patch, {"templateId": template_id})
+            values_patch = block_hub.deep_merge(values_patch, {"templateId": template_id})
+            trip_patch["templateId"] = template_id
+        if trip_patch:
+            payload_patch = block_hub.deep_merge(payload_patch, {"trip": trip_patch})
+            values_patch = block_hub.deep_merge(values_patch, {"trip": trip_patch})
     if not payload_patch and not meta_patch and not values_patch:
         return _failure(
             "nothing_to_update",
@@ -332,12 +575,32 @@ async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None 
         )
     except block_hub.BlockError as exc:
         return _failure(exc.code, exc.message)
-    return {
+    from . import guard
+
+    saved_state = str(saved.get("state") or "")
+    rewound = False
+    if saved_state == "pending" and was_submitted:
+        try:
+            rewound = await guard.rewind_for_unsubmitted_block({
+                **doc,
+                "type": block_type,
+                "state": saved_state,
+                "agent_key": doc.get("agent_key") or str((context.turn_context or {}).get("agent_key") or ""),
+            })
+        except Exception:  # noqa: BLE001 - rewind is best effort
+            logger.warning("chat edit: gate rewind failed block=%s", block_id, exc_info=True)
+    linked = await _sync_linked_blocks(
+        context, doc, fields=fields, template_id=template_id, trip=trip if isinstance(trip, dict) else None,
+    )
+    result: dict[str, Any] = {
         "success": True,
         "ok": True,
         "blockId": str(saved.get("id") or block_id),
         "type": block_type,
-        "state": str(saved.get("state") or ""),
+        "state": saved_state,
+        "previousState": previous_state,
+        "resetToPending": saved_state == "pending" and was_submitted,
+        "rewound": rewound,
         "version": int(saved.get("version") or 0),
         "seq": int(saved.get("seq") or 0),
         "updated": {
@@ -347,11 +610,22 @@ async def update_block_from_chat(context: Any, arguments: dict[str, Any] | None 
             )
             if value
         },
-        "next": (
+    }
+    if linked:
+        result["linked"] = linked
+    if saved_state == "pending":
+        result["next"] = (
+            "已按用户在对话中的要求更新该表单/块，并已重置为未提交（state=pending）；同一会话里的关联配置已联动更新。"
+            "必须等用户再次明确确认后，才能调用后续生成工具：用户在对话中说确认/可以/重新生成 → 调用 business_pack_confirm；"
+            "或请用户在卡片上重新提交。不要拿旧提交直接生成，也不要说配置已提交。"
+            "请用一两句话向用户复述改动并请其确认；若用户本条消息已明确要求按新值直接生成，可在更新后调用 business_pack_confirm 再继续。"
+        )
+    else:
+        result["next"] = (
             "已按用户在对话中的要求原地更新该表单/块。后续工具必须使用更新后的值；"
             "如果用户已经确认，调用 business_pack_confirm 推进闸门；如果只是修改，用一两句话向用户复述改动并询问是否继续。"
-        ),
-    }
+        )
+    return result
 
 
 __all__ = ["confirm_stage", "update_block_from_chat", "values_from_block_payload"]
