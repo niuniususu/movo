@@ -13,6 +13,7 @@ The type whitelist below mirrors `apps/user-web/src/blocks/specs.ts` exactly
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -782,6 +783,7 @@ async def remove_block(
     principal: Any = None,
     main_id: str = "",
     user_id: str | None = None,
+    conversation_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Delete one block inside the caller's scope. Returns the removed public block or None."""
     if not isinstance(block_id, str) or not BLOCK_ID_RE.match(block_id.strip()):
@@ -796,8 +798,29 @@ async def remove_block(
     query: dict[str, Any] = {"_id": block_id.strip(), "main_id": main_id}
     if user_id is not None:
         query["user_id"] = user_id
+    if conversation_id is not None:
+        query["conversationId"] = str(conversation_id or "")
     doc = await _collection().find_one_and_delete(query)
     return public_block(doc) if doc is not None else None
+
+
+def scoped_block_id(block_id: str, *, conversation_id: str) -> str:
+    """Derive a deterministic per-conversation id for a colliding model-chosen id.
+
+    Block documents are keyed by their model-facing id, which is global across
+    tenants and conversations. Models tend to reuse readable ids such as
+    ``roadbook_config_7k2m`` in a new conversation, so a write must never leak
+    across scopes or fail just because another conversation used the same id.
+    The suffix keeps the original id readable while making the derived id
+    stable for retries and updates inside the same conversation.
+    """
+    original = str(block_id or "").strip()
+    conversation = str(conversation_id or "").strip()
+    if not original or not conversation:
+        return original
+    suffix = "__c" + hashlib.sha1(conversation.encode("utf-8")).hexdigest()[:10]
+    head = original[: max(3, MAX_BLOCK_ID_CHARS - len(suffix))]
+    return f"{head}{suffix}"
 
 
 async def submit_action(

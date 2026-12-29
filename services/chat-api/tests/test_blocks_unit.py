@@ -23,6 +23,7 @@ if str(CHAT_API) not in sys.path:
 
 from app.movo_ui import blocks, protocol  # noqa: E402
 from app.movo_ui.protocol import UiContext  # noqa: E402
+from app.enterprise_capabilities.blocks.service import ui_block  # noqa: E402
 
 # pymongo is not needed for these tests; the storage functions import it lazily.
 try:  # pragma: no cover - depends on the host environment
@@ -710,6 +711,96 @@ class BlockDirectiveTests(unittest.TestCase):
                 # missing block -> None
                 missing = protocol.normalize_directive({"v": 2, "type": "block", "blockId": "blk_missing_1"})
                 self.assertIsNone(await handler(ctx, missing))
+
+        asyncio.run(scenario())
+
+
+class UiBlockToolScopeTests(unittest.TestCase):
+    """The model-facing ui_block tool must not leak or fail across conversations."""
+
+    def setUp(self):
+        self.coll = FakeCollection()
+        self._orig_collection = blocks._collection
+        blocks._collection = lambda: self.coll
+
+    def tearDown(self):
+        blocks._collection = self._orig_collection
+
+    def _ctx(self, conversation_id: str, user_id: str = "u1"):
+        return SimpleNamespace(
+            tenant_id="m1",
+            user_id=user_id,
+            conversation_id=conversation_id,
+            message_id=f"msg-{conversation_id}",
+            action_id=f"act-{conversation_id}",
+            turn_context={"agent_key": "travel-roadbook"},
+        )
+
+    def _raw(self, block_id: str, label: str = "A"):
+        return {
+            "id": block_id,
+            "type": "metrics",
+            "payload": {"items": [{"label": label, "value": 1}]},
+        }
+
+    def test_same_model_block_id_in_another_conversation_is_scoped(self):
+        async def scenario():
+            first = await ui_block({"block": self._raw("roadbook_config_7k2m", "old")}, self._ctx("c1", "u1"))
+            self.assertTrue(first["success"])
+            self.assertEqual(first["blockId"], "roadbook_config_7k2m")
+
+            second = await ui_block({"block": self._raw("roadbook_config_7k2m", "new")}, self._ctx("c2", "u2"))
+            self.assertTrue(second["success"])
+            self.assertNotEqual(second["blockId"], first["blockId"])
+            self.assertTrue(second["blockId"].startswith("roadbook_config_7k2m"))
+            self.assertIn(second["blockId"], second["next"])
+            self.assertEqual(self.coll.docs[second["blockId"]]["conversationId"], "c2")
+            self.assertEqual(self.coll.docs[second["blockId"]]["user_id"], "u2")
+            # The original conversation's block is untouched.
+            self.assertEqual(self.coll.docs[first["blockId"]]["payload"]["items"][0]["label"], "old")
+            self.assertEqual(self.coll.docs[first["blockId"]]["seq"], 1)
+
+            # A retry using the original model-chosen id updates the scoped
+            # block instead of creating another duplicate.
+            third = await ui_block({"block": self._raw("roadbook_config_7k2m", "newer")}, self._ctx("c2", "u2"))
+            self.assertTrue(third["success"])
+            self.assertEqual(third["blockId"], second["blockId"])
+            self.assertEqual(third["seq"], 2)
+            self.assertEqual(self.coll.docs[second["blockId"]]["payload"]["items"][0]["label"], "newer")
+            self.assertEqual(len(self.coll.docs), 2)
+
+        asyncio.run(scenario())
+
+    def test_flat_envelope_is_accepted(self):
+        async def scenario():
+            saved = await ui_block(
+                {
+                    "id": "roadbook_plan_flat",
+                    "type": "metrics",
+                    "meta": {"title": "平坦信封"},
+                    "payload": {"items": [{"label": "A", "value": 1}]},
+                },
+                self._ctx("c1"),
+            )
+            self.assertTrue(saved["success"])
+            self.assertEqual(saved["blockId"], "roadbook_plan_flat")
+            self.assertEqual(self.coll.docs["roadbook_plan_flat"]["meta"]["title"], "平坦信封")
+
+        asyncio.run(scenario())
+
+    def test_remove_is_scoped_to_the_current_conversation(self):
+        async def scenario():
+            first = await ui_block({"block": self._raw("blk_shared_remove", "old")}, self._ctx("c1", "u1"))
+            second = await ui_block({"block": self._raw("blk_shared_remove", "new")}, self._ctx("c2", "u1"))
+            self.assertTrue(first["success"] and second["success"])
+            self.assertNotEqual(first["blockId"], second["blockId"])
+
+            # Removing by the original id in c2 must not delete c1's block.
+            removed = await ui_block({"op": "remove", "blockId": "blk_shared_remove"}, self._ctx("c2", "u1"))
+            self.assertTrue(removed["removed"])
+            self.assertEqual(removed["blockId"], second["blockId"])
+            self.assertIn(first["blockId"], self.coll.docs)
+            self.assertNotIn(second["blockId"], self.coll.docs)
 
         asyncio.run(scenario())
 

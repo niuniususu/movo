@@ -123,6 +123,16 @@ def ui_block_input_schema() -> dict[str, Any]:
                 **BLOCK_ID_SCHEMA,
                 "description": "For remove: the block id to delete. For upsert it may supply the id when block.id is omitted.",
             },
+            # Models sometimes pass the envelope fields at the top level
+            # instead of nesting them under `block`. Accept that shape so a
+            # harmless wrapping difference does not fail a user-visible card.
+            "id": block_schema["properties"]["id"],
+            "type": block_schema["properties"]["type"],
+            "family": block_schema["properties"]["family"],
+            "meta": block_schema["properties"]["meta"],
+            "state": block_schema["properties"]["state"],
+            "payload": block_schema["properties"]["payload"],
+            "actions": block_schema["properties"]["actions"],
         },
         "additionalProperties": False,
     }
@@ -159,6 +169,56 @@ def _error_result(exc: block_hub.BlockError) -> dict[str, Any]:
     }
 
 
+_ENVELOPE_KEYS = ("id", "type", "family", "meta", "state", "payload", "actions")
+
+
+def _block_envelope(args: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the block envelope from the nested or flat tool-argument shape."""
+    nested = args.get("block")
+    if isinstance(nested, dict):
+        return nested
+    flat = {key: args[key] for key in _ENVELOPE_KEYS if key in args}
+    if "id" in flat or "type" in flat or "payload" in flat:
+        return flat
+    return None
+
+
+async def _upsert_in_current_scope(
+    raw: dict[str, Any],
+    *,
+    context: "CapabilityExecutionContext",
+    agent_key: str,
+    agent_version: int | None,
+) -> tuple[dict[str, Any], str]:
+    """Upsert a model-chosen block id, scoping it to this conversation on conflict.
+
+    Returns the saved block and the original requested id (which differs from
+    the saved id when a remap happened). The first write keeps the readable id;
+    only a real cross-scope collision pays the scoped suffix.
+    """
+    kwargs = dict(
+        main_id=context.tenant_id,
+        user_id=context.user_id,
+        conversation_id=context.conversation_id,
+        message_id=context.message_id,
+        tool_call_id=context.action_id,
+        action_id=context.action_id,
+        agent_key=agent_key,
+        agent_version=agent_version,
+    )
+    requested_id = str(raw.get("id") or "").strip()
+    try:
+        return await block_hub.upsert_block(raw, **kwargs), requested_id
+    except block_hub.BlockError as exc:
+        if exc.code != "block_id_conflict" or not str(context.conversation_id or "").strip():
+            raise
+        scoped_id = block_hub.scoped_block_id(requested_id, conversation_id=context.conversation_id)
+        if not scoped_id or scoped_id == requested_id:
+            raise
+        saved = await block_hub.upsert_block({**raw, "id": scoped_id}, **kwargs)
+        return saved, requested_id
+
+
 async def ui_block(arguments: dict[str, Any], context: "CapabilityExecutionContext") -> dict[str, Any]:
     """Render/update/remove exactly one business block in the current conversation."""
     args = arguments if isinstance(arguments, dict) else {}
@@ -189,16 +249,29 @@ async def ui_block(arguments: dict[str, Any], context: "CapabilityExecutionConte
 
     try:
         if op == "remove":
-            raw_block = args.get("block")
+            raw_block = _block_envelope(args)
             if not block_id_arg and isinstance(raw_block, dict) and isinstance(raw_block.get("id"), str):
                 block_id_arg = raw_block["id"].strip()
             if not block_id_arg:
                 raise block_hub.BlockError("invalid_block_id", 400, "blockId is required for remove")
+            conversation_id = str(context.conversation_id or "").strip()
             removed = await block_hub.remove_block(
                 block_id_arg,
                 main_id=context.tenant_id,
                 user_id=context.user_id,
+                conversation_id=conversation_id,
             )
+            if removed is None and conversation_id:
+                scoped_id = block_hub.scoped_block_id(block_id_arg, conversation_id=conversation_id)
+                if scoped_id != block_id_arg:
+                    removed = await block_hub.remove_block(
+                        scoped_id,
+                        main_id=context.tenant_id,
+                        user_id=context.user_id,
+                        conversation_id=conversation_id,
+                    )
+                    if removed is not None:
+                        block_id_arg = scoped_id
             return {
                 "success": True,
                 "ok": True,
@@ -211,23 +284,19 @@ async def ui_block(arguments: dict[str, Any], context: "CapabilityExecutionConte
                 ),
             }
 
-        raw = args.get("block")
+        raw = _block_envelope(args)
         if not isinstance(raw, dict):
             raise block_hub.BlockError("invalid_block", 400, "block is required for upsert and must be an object")
+        raw = dict(raw)
         if block_id_arg:
             raw_id = raw.get("id")
             if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
                 raw = {**raw, "id": block_id_arg}
             elif str(raw_id).strip() != block_id_arg:
                 raise block_hub.BlockError("invalid_block_id", 400, "blockId does not match block.id")
-        saved = await block_hub.upsert_block(
+        saved, requested_id = await _upsert_in_current_scope(
             raw,
-            main_id=context.tenant_id,
-            user_id=context.user_id,
-            conversation_id=context.conversation_id,
-            message_id=context.message_id,
-            tool_call_id=context.action_id,
-            action_id=context.action_id,
+            context=context,
             agent_key=agent_key,
             agent_version=agent_version,
         )
@@ -235,6 +304,12 @@ async def ui_block(arguments: dict[str, Any], context: "CapabilityExecutionConte
         return _error_result(exc)
 
     block_id = saved["id"]
+    next_hint = _next_hint(saved)
+    if requested_id and block_id != requested_id:
+        next_hint = (
+            f"原 blockId {requested_id} 已被其他会话占用，已自动改用 {block_id}；"
+            f"后续更新或移除必须使用返回的 blockId {block_id}。{next_hint}"
+        )
     return {
         "success": True,
         "ok": True,
@@ -243,6 +318,6 @@ async def ui_block(arguments: dict[str, Any], context: "CapabilityExecutionConte
         "state": saved["state"],
         "seq": saved["seq"],
         "version": saved["version"],
-        "next": _next_hint(saved),
+        "next": next_hint,
         "__movo_ui": {"v": 2, "type": "block", "blockId": block_id},
     }
