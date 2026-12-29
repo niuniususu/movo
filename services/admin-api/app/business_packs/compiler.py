@@ -17,7 +17,12 @@ from .models import (
 )
 from .ui_capabilities import UI_PRESETS
 
-RUNTIME_TOOL_NAMES: tuple[str, ...] = ("business_pack_status", "business_pack_restart")
+RUNTIME_TOOL_NAMES: tuple[str, ...] = (
+    "business_pack_status",
+    "business_pack_restart",
+    "business_pack_confirm",
+    "business_pack_update_block",
+)
 
 # Snapshot of built-in tool names available to business agents. Plugin/external
 # tools are deployment-specific, so unknown names are warnings, not hard errors.
@@ -123,8 +128,9 @@ def _gate_text(gate: StageGate) -> str:
     actions = ", ".join(gate.actionKeys) if gate.actionKeys else "默认提交动作"
     description = gate.description or "等待用户提交该确认块"
     return (
-        f"必须先让用户完成标准块 `{gate.blockType}`（块 id 必须属于本阶段），并收到该块的 `[块提交]` 后才可继续；"
-        f"动作键：{actions}。{description}。未收到提交前不得调用下一阶段工具，也不得自行确认。"
+        f"阶段闸门需要用户确认：用户点击标准块 `{gate.blockType}` 提交（收到 `[块提交]`，块 id 属于本阶段），"
+        f"或在对话中明确确认/同意/要求跳过确认后调用 `business_pack_confirm`，两种方式等效；"
+        f"动作键：{actions}。{description}。只有用户确实确认后才能继续，不要把助手自己的提问或建议当成确认。"
     )
 
 
@@ -154,8 +160,10 @@ def _render_instructions(
         "",
         "## 统一交互规范（所有阶段必须遵守）",
         "- 只通过标准 MOVO 块与用户交互；每个阶段只允许使用该阶段列出的标准块。禁止在回复里手写 HTML、自定义组件、pages/flows/uiBindings 或另起一套表单。",
-        "- 需求或配置确认统一使用 config-drawer；结构化方案确认使用本阶段列出的 itinerary-plan / outline-plan / confirm。不得用纯文本代替确认，也不得把确认卡一次塞进多个互斥流程。",
-        "- 交互块用 state=pending 渲染后停下等待用户提交。只有收到 blockId 与本阶段交互块匹配、actionKey 符合闸门要求的 [块提交]，才可进入下一阶段。",
+        "- 【对话最高优先级】用户自然语言说的话优先于卡片上的旧状态和旧值。用户在对话中明确确认、同意、说“继续/就这样/直接生成”，或明确要求跳过确认时，调用 `business_pack_confirm`（可带 actionKey、values、note）推进当前阶段闸门；这与用户点击确认卡等效，调用成功后直接继续下一阶段工具，不要再让用户点卡片或重复确认。只有用户确实确认或明确要求跳过时才可调用，绝不能把助手自己的提问/建议当成确认。",
+        "- 【对话修改配置】用户在对话中修改任何表单/配置（如改天数、人数、预算、模板、行程景点）时，以对话中的最新值为最高优先级：调用 `business_pack_update_block` 原地更新对应表单块（config-drawer 用 fields/templateId/options；itinerary-plan 用 plan/trip），再按新值继续后续工具；下游工具（如 roadbook_generate）要带上已确认的新值。不要要求用户再打开表单手改，也不要被卡片里的旧值覆盖。",
+        "- 需求或配置确认统一使用 config-drawer；结构化方案确认使用本阶段列出的 itinerary-plan / outline-plan / confirm。确认卡是确认界面而不是必经步骤：用户已在对话中给出足够信息时，可以直接整理出结构化方案并展示，或直接进入后续工具；当用户说“不用再确认/直接生成”时，可用 `business_pack_confirm` 按当前方案确认。不得把确认卡一次塞进多个互斥流程。",
+        "- 交互块用 state=pending 渲染后可停下等待用户提交；用户点击提交（收到 blockId 与本阶段交互块匹配、actionKey 符合闸门要求的 [块提交]）或对话确认（business_pack_confirm）都能通过闸门。",
         "- 所有卡片事件只有一种回传格式：[块提交] {blockId, actionKey, values}。A2UI 界面（a2ui）按钮的 values 为 {surfaceId, sourceComponentId, context, timestamp, userMessage?}；业务组件（component）的 values 为 {componentId, action, data}。收到后按 blockId 读取对应块继续，不要另写 [A2UI action] 或 [组件操作] 格式。",
         "- 块 id 在同一租户+用户的所有对话里全局唯一：每次新任务生成 4 位小写字母数字后缀，并在本任务内沿用；新任务或新配置块用新后缀，不要复用已提交的交互块 id。",
         "- 只使用用户输入、上传解析、上下文或工具返回的事实。缺失字段留空或列入待确认；不要编造价格、日期、菜品、产品参数、库存、来源、图片或资产地址。",
@@ -243,7 +251,7 @@ def _render_instructions(
     else:
         lines.append("- 遵循各阶段目标、工具边界与统一交互规范。")
     lines += [
-        "- 全局验收：阶段顺序正确；闸门未经提交不越级；只使用本阶段声明的标准块；事实有来源且不编造；失败与缺项如实说明；最终产物来自真实工具。",
+        "- 全局验收：阶段顺序正确；闸门未经用户确认（卡片提交或对话确认）不越级；只使用本阶段声明的标准块；事实有来源且不编造；失败与缺项如实说明；最终产物来自真实工具。",
     ]
     if pack.examples:
         lines += ["", "## 示例开场"]

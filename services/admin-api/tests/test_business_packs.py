@@ -126,7 +126,7 @@ def test_image_design_pack_composes_intake_and_visual_with_precise_stage_tools()
         {"id": "intake", "name": "需求官", "version": "1.1.0"},
         {"id": "visual", "name": "视觉官", "version": "1.1.0"},
     ]
-    assert compiled["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart"]
+    assert compiled["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
     assert compiled["ui"]["standardBlocks"] == ["config-drawer", "image"]
     stages = {stage["id"]: stage for stage in compiled["ui"]["stages"]}
     assert stages["prepare-brief"]["tools"] == ["image_design_prepare"]
@@ -146,9 +146,9 @@ def test_image_design_pack_composes_intake_and_visual_with_precise_stage_tools()
 def test_roadbook_pack_reuses_planner_and_document_with_confirmation_gate():
     pack = get_pack("travel-roadbook")
     assert pack is not None
-    compiled = compile_pack(pack)
+    compiled = compile_pack(pack, sub_agents={"web-scout": {"key": "web-scout", "name": "web-scout", "description": "research"}})
     assert [item["id"] for item in compiled["baseAgents"]] == ["planner", "document"]
-    assert compiled["agent"]["toolAllowlist"] == ["ui_block", "roadbook_extract_plan", "roadbook_generate", "roadbook_fulfillment", "business_pack_status", "business_pack_restart"]
+    assert compiled["agent"]["toolAllowlist"] == ["ui_block", "roadbook_extract_plan", "delegate_to_web_scout", "roadbook_generate", "roadbook_fulfillment", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
     stages = {stage["id"]: stage for stage in compiled["ui"]["stages"]}
     assert stages["plan-itinerary"]["gate"]["blockType"] == "itinerary-plan"
     assert stages["plan-itinerary"]["gate"]["actionKeys"] == ["confirm"]
@@ -169,7 +169,7 @@ def test_builtin_custom_research_brief_pack_runs_without_any_base_agent():
     assert agent["key"] == "research-brief-agent"
     assert agent["toolAllowlist"] == [
         "ui_block", "external_search", "web_collect", "report_start", "report_section", "report_finish",
-        "business_pack_status", "business_pack_restart",
+        "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block",
     ]
     stages = compiled["ui"]["stages"]
     assert [stage["role"] for stage in stages] == ["调研策划", "调研撰稿", "报告交付"]
@@ -198,7 +198,7 @@ def test_stage_tools_override_base_defaults_and_unknown_tools_warn_only():
     # Stage 1 overrides intake defaults; stage 2 inherits visual's defaults.
     assert compiled["ui"]["stages"][0]["tools"] == ["custom_tool"]
     assert compiled["ui"]["stages"][1]["tools"] == ["ui_block", "image_design_prepare", "image_design_generate"]
-    assert compiled["agent"]["toolAllowlist"] == ["custom_tool", "ui_block", "image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart"]
+    assert compiled["agent"]["toolAllowlist"] == ["custom_tool", "ui_block", "image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
     assert any("custom_tool" in warning for warning in compiled["warnings"])
     assert "本阶段唯一允许的工具" in compiled["agent"]["instructions"]
 
@@ -296,7 +296,7 @@ def test_admin_catalog_and_compile_endpoints_are_read_only_previews(monkeypatch)
         assert compiled.status_code == 200, compiled.text
         data = compiled.json()
         assert data["agent"]["key"] == "image-designer"
-        assert data["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart"]
+        assert data["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
         assert business_agents.BusinessAgentPayload(**data["agent"]).key == "image-designer"
 
         draft = client.post("/api/business-packs/compile", json={"pack": _minimal_pack()})
@@ -335,7 +335,7 @@ def test_admin_apply_pack_is_draft_by_default_preserves_bindings_and_can_publish
         assert first["applied"] is True and first["created"] is True
         assert first["published"] is False and first["publishedVersion"] == 0
         assert first["agent"]["status"] == "draft"
-        assert first["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart"]
+        assert first["agent"]["toolAllowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
         assert first["agent"]["entry"]["businessPack"]["mode"] == "composed"
         agent_id = first["agent"]["id"]
         assert len(db[business_agents.AGENTS].rows) == 1
@@ -364,7 +364,7 @@ def test_admin_apply_pack_is_draft_by_default_preserves_bindings_and_can_publish
         assert third["agent"]["status"] == "active"
         assert db[business_agents.VERSIONS].rows[0]["version"] == 1
         snapshot = db[business_agents.VERSIONS].rows[0]["snapshot"]
-        assert snapshot["tool_allowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart"]
+        assert snapshot["tool_allowlist"] == ["image_design_prepare", "image_design_generate", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
         assert snapshot["entry"]["businessPack"]["packId"] == "image-design"
         assert snapshot["plugin_ids"] == ["plugin-bound-by-admin"]
 
@@ -411,7 +411,7 @@ def test_custom_mode_allows_no_base_agent_but_keeps_standard_blocks_and_gates():
     assert compiled["mode"] == "custom" and compiled["baseAgents"] == []
     agent = compiled["agent"]
     assert agent["key"] == "legal-review-agent"
-    assert agent["toolAllowlist"] == ["custom_legal_check", "custom_legal_export", "business_pack_status", "business_pack_restart"]
+    assert agent["toolAllowlist"] == ["custom_legal_check", "custom_legal_export", "business_pack_status", "business_pack_restart", "business_pack_confirm", "business_pack_update_block"]
     assert any("custom_legal_check" in warning for warning in compiled["warnings"])
     assert compiled["ui"]["standardBlocks"] == ["checklist", "confirm", "artifact"]
     stages = compiled["ui"]["stages"]

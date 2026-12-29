@@ -50,6 +50,7 @@ LOCAL_CAPABILITIES = frozenset({
     "image_design.prepare@v1", "image_design.generate@v1",
     "intake.extract_brief@v1", "review.check@v1", "trade.compare_offers@v1",
     "business_pack.status@v1", "business_pack.restart@v1",
+    "business_pack.confirm@v1", "business_pack.update_block@v1",
     "roadbook.extract_plan@v1", "roadbook.fulfillment@v1", "roadbook.booking@v1",
 })
 

@@ -1,4 +1,5 @@
-"""Business pack runtime: stage gate enforcement plus status/restart capabilities."""
+"""Business pack runtime: stage gate enforcement plus status/restart/chat-control capabilities."""
+from .chat import confirm_stage, update_block_from_chat
 from .guard import (
     RUNS_COLLECTION,
     RUNTIME_TOOL_NAMES,
@@ -8,7 +9,12 @@ from .guard import (
     restart_run,
     status_snapshot,
 )
-from .service import business_pack_restart, business_pack_status
+from .service import (
+    business_pack_confirm,
+    business_pack_restart,
+    business_pack_status,
+    business_pack_update_block,
+)
 
 __all__ = [
     "RUNS_COLLECTION",
@@ -18,6 +24,10 @@ __all__ = [
     "enforce_capability",
     "status_snapshot",
     "restart_run",
+    "confirm_stage",
+    "update_block_from_chat",
     "business_pack_status",
     "business_pack_restart",
+    "business_pack_confirm",
+    "business_pack_update_block",
 ]

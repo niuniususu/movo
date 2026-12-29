@@ -4,9 +4,11 @@ Flow (standard MOVO blocks):
   optional task (parse progress) -> config-drawer (template previews + dynamic trip form)
   -> [block submission] -> task (planning) -> roadbook_generate -> artifact (editable HTML roadbook).
 
-The tool reads the submitted config-drawer response ({templateId, fields}), normalises an optional
-model-authored plan (days / route / navigation / practical info / sources) and renders one of the
-three preset Xiaohongshu-style HTML templates. The returned __movo_ui artifact directive makes the
+The tool reads config values from chat-confirmed `fields` (highest priority), the submitted
+config-drawer response ({templateId, fields}) or the confirmed plan's trip metadata, normalises an
+optional model-authored plan (days / route / navigation / practical info / sources) and renders one
+of the five preset HTML templates (journal / route / film / ink / pop). The returned __movo_ui
+artifact directive makes the
 existing artifact pipeline persist it as an editable HTML document (artefact drawer: edit, comment,
 versions, export).
 """
@@ -179,10 +181,14 @@ def _normalize_plan(plan: Any, fields: dict[str, Any], title: str) -> dict[str, 
     start = _parse_date(fields.get("startDate")) or _parse_date(raw.get("startDate") or raw.get("start_date"))
     days_count = fields.get("days") or 0
     raw_days = raw.get("days") if isinstance(raw.get("days"), list) else []
-    if raw_days:
+    if days_count > 0:
+        # Chat-confirmed / edited days win over the stored plan length: the
+        # conversation is the source of truth.
+        count = max(1, min(MAX_PLAN_DAYS, days_count))
+    elif raw_days:
         count = min(MAX_PLAN_DAYS, len(raw_days))
     else:
-        count = max(1, min(MAX_PLAN_DAYS, days_count or 3))
+        count = 3
 
     trip_days: list[dict[str, Any]] = []
     for index in range(count):
@@ -392,48 +398,27 @@ async def _latest_block_of_type(context: "CapabilityExecutionContext", types: tu
 async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecutionContext") -> dict[str, Any]:
     """Render an editable roadbook HTML artifact from a submitted config drawer and a plan."""
     args = arguments if isinstance(arguments, dict) else {}
+    # The config-drawer is an optional confirmation surface, not a prerequisite:
+    # the user may give or change every value directly in chat. Fields resolve
+    # from a submitted drawer when present, then from the confirmed plan's trip
+    # metadata, and finally from the chat-confirmed `fields` argument (highest).
+    args_fields = args.get("fields") if isinstance(args.get("fields"), dict) else {}
+    chat_days = _int(args_fields.get("days"), 0)
     drawer_explicit = _text(args.get("drawerBlockId"), 64)
     drawer_doc: dict[str, Any] | None = None
-    drawer_error: dict[str, Any] | None = None
     if drawer_explicit:
         drawer_doc = await _read_owned_block(drawer_explicit, context)
         if drawer_doc is None:
-            drawer_error = {"success": False, "ok": False, "code": "config_drawer_not_found",
-                            "message": f"未找到路书配置抽屉块 {drawer_explicit}，请让用户通过右上角入口打开配置抽屉并提交。"}
+            return {"success": False, "ok": False, "code": "config_drawer_not_found",
+                    "message": f"未找到路书配置抽屉块 {drawer_explicit}，可省略 drawerBlockId 改用对话中确认的配置。"}
     else:
         drawer_doc = await _latest_block_of_type(context, ("config-drawer",))
-    if drawer_doc is None and not drawer_explicit:
-        # The upload-entry flow (roadbook_extract_plan) goes straight to the
-        # confirmed itinerary-plan without a config drawer; it is allowed to
-        # fall back to fields derived from that confirmed plan below.
-        drawer_error = {
-            "success": False, "ok": False, "code": "config_drawer_not_found",
-            "message": "本会话还没有路书配置抽屉，不能生成路书。",
-            "next": "先调用 ui_block 渲染 config-drawer（模板 + 行程表单），等用户在右上角抽屉提交后再调用 roadbook_generate。",
-        }
+    values: dict[str, Any] = {}
     if drawer_doc is not None:
         response = drawer_doc.get("response")
-        if not isinstance(response, dict) or not isinstance(response.get("values"), dict):
-            return {
-                "success": False, "ok": False, "code": "config_drawer_not_submitted",
-                "blockId": str(drawer_doc.get("id") or ""),
-                "message": "用户尚未在路书配置抽屉中确认并提交，不能生成路书。",
-                "next": "请让用户点击对话里的「路书配置」卡片（或页面右上角入口），在抽屉里完成模板与行程需求后点「确认并生成路书」；收到 [块提交] 后先渲染 itinerary-plan 行程规划卡并等用户确认，再调用 roadbook_generate。",
-            }
-        values = response["values"] if isinstance(response["values"], dict) else {}
-        fields = _fields_from_response(values)
-        if not fields.get("destination") and not fields.get("days"):
-            return {
-                "success": False, "ok": False, "code": "config_fields_missing",
-                "message": "已提交的路书配置缺少目的地等必要信息，无法生成。",
-                "next": "请让用户在配置抽屉里补全目的地 / 出发日期 / 天数后重新提交（可新建一个配置抽屉块）。",
-            }
-    else:
-        # An explicitly named drawer that cannot be found is still an error.
-        if drawer_explicit and drawer_error:
-            return drawer_error
-        values = {}
-        fields = {}
+        if isinstance(response, dict) and isinstance(response.get("values"), dict):
+            values = response["values"]
+    fields = _fields_from_response(values) if values else {}
 
     # Confirmed-plan gate: the itinerary must be rendered as a standard
     # `itinerary-plan` block and explicitly confirmed by the user before any
@@ -470,6 +455,7 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
     edited_plan = plan_values.get("plan") if isinstance(plan_values, dict) else None
     edited_trip = plan_values.get("trip") if isinstance(plan_values, dict) and isinstance(plan_values.get("trip"), dict) else {}
     edited_title = ""
+    response_days = 0
     if isinstance(edited_plan, dict) and isinstance(edited_plan.get("days"), list) and edited_plan.get("days"):
         plan = edited_plan
         # An explicit user edit of the plan title must win over the title the
@@ -490,6 +476,7 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
             edited_days = _int(edited_trip.get("days"), 0)
             if edited_days > 0:
                 merged_fields["days"] = min(MAX_PLAN_DAYS, edited_days)
+                response_days = min(MAX_PLAN_DAYS, edited_days)
             edited_interests = edited_trip.get("interests")
             if isinstance(edited_interests, (list, tuple)):
                 merged_fields["interests"] = [str(item).strip() for item in edited_interests if str(item).strip()][:10]
@@ -505,8 +492,9 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
                 "message": "已确认的行程规划缺少每日行程数据，无法生成路书。",
                 "next": "请重新渲染 itinerary-plan，payload.plan.days 至少包含一天完整安排，再让用户确认。"}
     plan_meta = plan_payload.get("trip") if isinstance(plan_payload.get("trip"), dict) else {}
-    if drawer_doc is None:
-        # Upload-entry fallback: derive the roadbook fields from the confirmed
+    if not values:
+        # No submitted drawer (upload-entry flow, or the user skipped the config
+        # form and talked to the agent): derive the fields from the confirmed
         # itinerary-plan trip metadata (same keys the config drawer submits).
         trip_fallback = {
             "destination": plan_meta.get("destination") or plan.get("destination") or "",
@@ -524,8 +512,23 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
                 if edited_trip.get(key) not in (None, "", []):
                     trip_fallback[key] = edited_trip[key]
         fields = _fields_from_response({"fields": trip_fallback})
+    if args_fields:
+        # The latest values the user confirmed/changed in chat win over every
+        # stored form or plan value ("conversation is the source of truth").
+        overlay = _fields_from_response({"fields": args_fields})
+        for key in ("title", "destination", "startDate", "days", "travelers", "budget", "interests", "pace", "transport", "notes"):
+            value = overlay.get(key)
+            if value not in (None, "", []):
+                fields[key] = value
+    if not fields.get("destination") and not fields.get("days"):
+        return {
+            "success": False, "ok": False, "code": "config_fields_missing",
+            "message": "缺少目的地或天数，无法生成路书。",
+            "next": "请让用户在对话中补充目的地、出发日期和天数，或填写配置卡后再生成；也可在 fields 参数里带上已确认的值。",
+        }
     plan_block_id = str(plan_doc.get("id") or "")
-    template_raw = (_text(args.get("templateId"), 60) or _text(values.get("templateId"), 60)
+    template_raw = (_text(args.get("templateId"), 60) or _text(args_fields.get("templateId"), 60)
+                    or _text(values.get("templateId"), 60)
                     or _text(plan_payload.get("templateId"), 60) or _text(plan_meta.get("templateId"), 60))
     lookup = _template_lookup()
     template = lookup.get(template_raw.lower()) if template_raw else None
@@ -544,11 +547,19 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
         else:
             template_note = "未指定模板，使用推荐模板"
 
-    days = fields.get("days") or (len(plan.get("days")) if isinstance(plan.get("days"), list) else 0) or 3
+    # Only a day count the user gave/changed in conversation (chat fields or an
+    # edited confirmed plan) overrides the length of the confirmed plan; a stale
+    # drawer value never silently truncates or pads the itinerary.
+    override_days = chat_days or response_days
+    days = (override_days
+            or (len(plan.get("days")) if isinstance(plan.get("days"), list) else 0)
+            or fields.get("days") or 3)
     title = (edited_title or _text(args.get("title"), 120) or _text(plan.get("title"), 120)
              or _text(plan_payload.get("title"), 120) or fields.get("title")
              or f"{fields.get('destination') or '我的旅行'} {days} 天路书")
-    data = _normalize_plan(plan, fields, title)
+    plan_fields = dict(fields)
+    plan_fields["days"] = override_days if override_days > 0 else 0
+    data = _normalize_plan(plan, plan_fields, title)
     data["templateName"] = str(template.get("name") or "")
     data["templateId"] = str(template.get("id") or "")
 
@@ -754,7 +765,12 @@ def roadbook_generate_input_schema() -> dict[str, Any]:
                 "type": "string",
                 "description": "Block id of the CONFIRMED itinerary-plan block you rendered with ui_block (for example roadbook_plan_ab12) and the user confirmed by clicking its confirm button. The tool reads payload.plan from that block. Omit to let the tool find the newest itinerary-plan block in this conversation; it must be state=submitted with actionKey=confirm, otherwise the tool refuses (plan_not_confirmed) and you must first render/re-render an itinerary-plan card and wait for confirmation.",
             },
-            "templateId": {"type": "string", "description": "Optional template id override (rb-journal / rb-route / rb-film). Normally omit: read from the submitted drawer / itinerary-plan block."},
+            "templateId": {"type": "string", "description": "Optional template id override (rb-journal / rb-route / rb-film / rb-ink / rb-pop). Normally omit: read from the chat-confirmed fields / submitted drawer / itinerary-plan block."},
+            "fields": {
+                "type": "object",
+                "description": "Config values the user gave, changed or confirmed in chat; highest priority over the stored drawer and plan. Keys: destination, startDate, days, travelers, budget, interests (string or list), pace, transport, notes, templateId. The config-drawer is optional: when the user talked through the requirements, pass the final values here (or ensure payload.trip of the confirmed plan carries them).",
+                "additionalProperties": True,
+            },
             "title": {"type": "string", "maxLength": 120, "description": "Optional roadbook title; default is the confirmed plan title or '<destination> <days> 天路书'."},
             "summary": {"type": "string", "maxLength": 160, "description": "Optional version summary."},
             "mediaLimit": {"type": "integer", "minimum": 0, "maximum": 12, "description": "How many itinerary items get an illustration (default 6; 0 disables). Images are filled asynchronously after the roadbook is shown; the image areas show a loading placeholder first."},

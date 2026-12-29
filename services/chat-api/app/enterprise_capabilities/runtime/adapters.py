@@ -47,7 +47,12 @@ from app.enterprise_capabilities.image_design import image_design_prepare, image
 from app.enterprise_capabilities.intake import intake_extract_brief
 from app.enterprise_capabilities.reviewer import review_check
 from app.enterprise_capabilities.trade import trade_compare_offers
-from app.business_pack_runtime.service import business_pack_status, business_pack_restart
+from app.business_pack_runtime.service import (
+    business_pack_confirm,
+    business_pack_restart,
+    business_pack_status,
+    business_pack_update_block,
+)
 from app.enterprise_capabilities.roadbook import roadbook_generate
 from app.enterprise_capabilities.roadbook.itinerary_ingest import roadbook_extract_plan
 from app.enterprise_capabilities.roadbook.fulfillment import roadbook_fulfillment
@@ -344,6 +349,8 @@ def build_default_registry() -> CapabilityHandlerRegistry:
     registry.register("trade.compare_offers@v1", trade_compare_offers)
     registry.register("business_pack.status@v1", business_pack_status)
     registry.register("business_pack.restart@v1", business_pack_restart)
+    registry.register("business_pack.confirm@v1", business_pack_confirm)
+    registry.register("business_pack.update_block@v1", business_pack_update_block)
     registry.register("roadbook.generate@v1", roadbook_generate)
     registry.register("roadbook.extract_plan@v1", roadbook_extract_plan)
     registry.register("roadbook.fulfillment@v1", roadbook_fulfillment)

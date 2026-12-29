@@ -35,8 +35,10 @@ from app.enterprise_capabilities.intake.service import intake_extract_brief_inpu
 from app.enterprise_capabilities.reviewer.service import review_check_input_schema
 from app.enterprise_capabilities.trade.service import trade_compare_offers_input_schema
 from app.business_pack_runtime.service import (
+    business_pack_confirm_input_schema,
     business_pack_restart_input_schema,
     business_pack_status_input_schema,
+    business_pack_update_block_input_schema,
 )
 from app.enterprise_capabilities.roadbook.service import roadbook_generate_input_schema
 from app.enterprise_capabilities.roadbook.itinerary_ingest import roadbook_extract_plan_input_schema
@@ -510,12 +512,43 @@ class InternalCapabilityCatalog:
                 risk_level="write", timeout_ms=30_000, idempotent=False,
             ),
             _definition(
+                capability_ref="business_pack.confirm@v1", tool_name="business_pack_confirm", domain="ui",
+                display_name="按用户对话确认推进阶段闸门",
+                description=(
+                    "Apply the user's conversational confirmation to the current business-pack stage gate. "
+                    "Call this when the user clearly confirms, approves, says to proceed, or explicitly asks to skip a confirmation "
+                    "in natural language (for example '确认', '可以，就这样', '不用再问我，直接生成'). It is equivalent to the user clicking the stage's confirmation block: "
+                    "the newest matching gate block (config-drawer / itinerary-plan / confirm / choice / form) is recorded as submitted with via=chat, "
+                    "or, when the gate block was never rendered, a stage-level confirmation is recorded. Optional values carry edits the user confirmed in chat; "
+                    "optional actionKey selects a gate action (defaults to the gate's first allowed action). "
+                    "Never call it on the assistant's own assumption: only after the user actually confirmed or asked to skip. "
+                    "After success continue with the next stage's tools directly and do not ask the user to click the card again."
+                ),
+                input_schema=business_pack_confirm_input_schema(),
+                risk_level="write", timeout_ms=30_000, idempotent=True,
+            ),
+            _definition(
+                capability_ref="business_pack.update_block@v1", tool_name="business_pack_update_block", domain="ui",
+                display_name="按用户对话修改表单/卡片配置",
+                description=(
+                    "Edit an existing interaction block (config-drawer, itinerary-plan, confirm, choice, form ...) in place from natural-language instructions. "
+                    "Use it whenever the user changes a form value in chat (for example '天数改成 6 天', '预算 8000', '换个胶片杂志模板', '第 2 天别去石林'). "
+                    "For config-drawer pass fields/templateId/options; for itinerary-plan pass plan (full replacement) and/or trip (metadata patch); "
+                    "or pass a generic payload/values/meta patch. The shown card and the effective response values are updated together, so later tools read the new values. "
+                    "The conversation has the highest priority: chat edits override the old card values. After editing, briefly tell the user what changed; "
+                    "if the user already confirmed, call business_pack_confirm (or continue the stage tools) instead of asking them to click the card."
+                ),
+                input_schema=business_pack_update_block_input_schema(),
+                risk_level="write", timeout_ms=30_000, idempotent=False,
+            ),
+            _definition(
                 capability_ref="roadbook.generate@v1", tool_name="roadbook_generate", domain="artifact",
                 display_name="生成可编辑路书",
                 description=(
-                    "Render an editable HTML travel roadbook (Xiaohongshu-style templates: 手账拼贴 rb-journal / 路线图攻略 rb-route / 胶片杂志 rb-film) from the user-confirmed roadbook config-drawer and the user-CONFIRMED itinerary-plan block. "
-                    "Call ONLY after the user confirmed the itinerary: first render an itinerary-plan block (type=itinerary-plan, pending, payload.plan = the structured plan) with ui_block and wait for its [块提交] with actionKey=confirm. Then pass drawerBlockId and planBlockId (the confirmed itinerary-plan block id). The tool reads the plan from that block; IT REFUSES (plan_not_confirmed) when the newest itinerary-plan is not confirmed or when the user only submitted revision feedback. Never generate a roadbook before the plan is confirmed. "
-                    "The template is chosen in the drawer; the tool builds a route-map SVG illustration (real OSRM geometry when available), navigation section, day-by-day cards, budget/practical info and persists the result as an editable HTML artifact card. Use real information only; when unsure write '以官方为准'. "
+                    "Render an editable HTML travel roadbook from the user-confirmed itinerary-plan block. Five templates: 手账拼贴 rb-journal / 路线图攻略 rb-route / 胶片杂志 rb-film / 水墨山河 rb-ink / 晴空假日 rb-pop. "
+                    "Call ONLY after the user confirmed the itinerary, either by clicking the itinerary-plan confirm button ([块提交] actionKey=confirm) or by confirming in chat (business_pack_confirm). Pass planBlockId (the confirmed itinerary-plan block id). "
+                    "The config-drawer is optional: when the user gave or changed requirements directly in chat, pass the final values in the `fields` argument (destination, startDate, days, travelers, budget, interests, pace, transport, notes, templateId) — chat values have the highest priority over any stored drawer/plan value. Without a submitted drawer the tool also derives fields from the confirmed plan's payload.trip. "
+                    "The tool reads the plan from the confirmed block; it refuses (plan_not_confirmed) when the newest itinerary-plan has neither a confirm submission nor a chat confirmation. The template comes from templateId / fields.templateId / the drawer. It builds a route-map SVG illustration (real OSRM geometry when available), navigation section, day-by-day cards, budget/practical info and persists the result as an editable HTML artifact card. Use real information only; when unsure write '以官方为准'. "
                     "After success reply with 2-3 highlights, mention the template, and tell the user they can click the roadbook card to edit text, add comments, view versions or export. Never paste the HTML."
                 ),
                 input_schema=roadbook_generate_input_schema(),

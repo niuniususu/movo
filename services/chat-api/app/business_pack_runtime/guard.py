@@ -21,7 +21,12 @@ RUNS_COLLECTION = "movo_business_pack_runs"
 PACK_SCHEMA_VERSION = 1
 RUNTIME_CAPABILITY_STATUS = "business_pack.status@v1"
 RUNTIME_CAPABILITY_RESTART = "business_pack.restart@v1"
-RUNTIME_TOOL_NAMES = ("business_pack_status", "business_pack_restart")
+RUNTIME_TOOL_NAMES = (
+    "business_pack_status",
+    "business_pack_restart",
+    "business_pack_confirm",
+    "business_pack_update_block",
+)
 STAGE_BLOCKED = "business_pack_stage_blocked"
 UI_BLOCKED = "business_pack_ui_blocked"
 RUNTIME_ERROR = "business_pack_runtime_error"
@@ -216,6 +221,28 @@ def _matching_gate_block(run: dict[str, Any], stage: dict[str, Any], blocks: lis
     return None
 
 
+def _matching_chat_confirm(run: dict[str, Any], stage: dict[str, Any], stage_started_at: datetime | None) -> dict[str, Any] | None:
+    """A conversational confirmation recorded by business_pack_confirm for this stage."""
+    gate = stage.get("gate")
+    if not isinstance(gate, dict):
+        return None
+    allowed = [str(item) for item in gate.get("actionKeys") or []]
+    confirms = run.get("chatConfirms") if isinstance(run.get("chatConfirms"), list) else []
+    for item in reversed(confirms):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("stageId") or "") != str(stage.get("id") or ""):
+            continue
+        action = str(item.get("actionKey") or "")
+        if not action or (allowed and action not in allowed):
+            continue
+        at = _parse_time(item.get("at"))
+        if stage_started_at is not None and (at is None or at < stage_started_at):
+            continue
+        return item
+    return None
+
+
 def _advance_run(run: dict[str, Any], meta: dict[str, Any], blocks: list[dict[str, Any]], now: datetime) -> bool:
     stages = [stage for stage in meta.get("stages") or [] if isinstance(stage, dict)]
     if not stages:
@@ -230,15 +257,28 @@ def _advance_run(run: dict[str, Any], meta: dict[str, Any], blocks: list[dict[st
     while index < len(stages) - 1:
         stage = stages[index]
         block = _matching_gate_block(run, stage, blocks)
+        chat_confirm = None
         if block is None:
+            chat_confirm = _matching_chat_confirm(run, stage, _parse_time(run.get("stageStartedAt")))
+        if block is None and chat_confirm is None:
             break
-        response = block.get("response") if isinstance(block.get("response"), dict) else {}
-        completed.append({
-            "stageId": str(stage.get("id") or ""),
-            "blockId": str(block.get("id") or ""),
-            "actionKey": str(response.get("actionKey") or ""),
-            "submittedAt": str(response.get("submittedAt") or block.get("updatedAt") or ""),
-        })
+        if block is not None:
+            response = block.get("response") if isinstance(block.get("response"), dict) else {}
+            completed.append({
+                "stageId": str(stage.get("id") or ""),
+                "blockId": str(block.get("id") or ""),
+                "actionKey": str(response.get("actionKey") or ""),
+                "submittedAt": str(response.get("submittedAt") or block.get("updatedAt") or ""),
+                "source": "block",
+            })
+        else:
+            completed.append({
+                "stageId": str(stage.get("id") or ""),
+                "blockId": str(chat_confirm.get("blockId") or ""),
+                "actionKey": str(chat_confirm.get("actionKey") or ""),
+                "submittedAt": str(chat_confirm.get("at") or ""),
+                "source": "chat",
+            })
         index += 1
         run["stageStartedAt"] = _iso(now)
         run["updatedAt"] = _iso(now)
@@ -292,7 +332,11 @@ def _stage_blocked(code: str, message: str, stage: dict[str, Any], tool_name: st
         "currentStage": {"id": str(stage.get("id") or ""), "title": str(stage.get("title") or "")},
         "allowedTools": allowed_tools,
         "allowedUiBlocks": allowed_blocks,
-        "next": "当前流程有阶段闸门：请严格按当前阶段继续。未收到匹配的 [块提交] 前不要调用下一阶段工具；用户要继续上一个结果时留在当前阶段，用户要开始全新任务时先调用 business_pack_restart。",
+        "next": (
+            "当前流程有阶段闸门：若用户已在对话中明确确认/同意或要求跳过确认，调用 business_pack_confirm "
+            "推进当前闸门；否则请按当前阶段继续，不要自行确认。用户要继续上一个结果时留在当前阶段，"
+            "用户要开始全新任务时先调用 business_pack_restart。"
+        ),
     }
     result.update(extra)
     return result
@@ -365,6 +409,12 @@ async def enforce_capability(capability_ref: str, arguments: dict[str, Any], con
             op = str(args.get("op") or "upsert").strip().lower()
             if op == "upsert":
                 block = args.get("block")
+                if not isinstance(block, dict):
+                    # Accept the flat tool-argument envelope too (id/type/payload at top level).
+                    if any(key in args for key in ("id", "type", "payload")):
+                        block = {key: args[key] for key in ("id", "type", "payload") if key in args}
+                    else:
+                        block = {}
                 block_type = str(block.get("type") or "") if isinstance(block, dict) else ""
                 allowed_blocks = [str(item) for item in stage.get("uiBlocks") or []]
                 allowed_components = _component_keys(allowed_blocks)
@@ -382,11 +432,27 @@ async def enforce_capability(capability_ref: str, arguments: dict[str, Any], con
                     # type or componentId: treat the key as missing (fail closed).
                     return _component_block_blocked(allowed_components, "", stage, tool_name)
                 elif block_type not in allowed_blocks:
-                    return _stage_blocked(
-                        UI_BLOCKED,
-                        f"当前阶段不允许渲染标准块 {block_type or '(缺少 type)'}。",
-                        stage, tool_name,
+                    # Editing an existing form/config block the user already
+                    # has in this conversation is allowed from any stage: the
+                    # conversation is the source of truth, so a plan or config
+                    # can be adjusted without starting the flow over.
+                    existing_id = str(block.get("id") or args.get("blockId") or "").strip()
+                    existing = next(
+                        (
+                            item for item in blocks
+                            if isinstance(item, dict)
+                            and existing_id
+                            and str(item.get("id") or "") == existing_id
+                            and str(item.get("type") or "") == block_type
+                        ),
+                        None,
                     )
+                    if existing is None:
+                        return _stage_blocked(
+                            UI_BLOCKED,
+                            f"当前阶段不允许渲染标准块 {block_type or '(缺少 type)'}。",
+                            stage, tool_name,
+                        )
         if tool_name == "a2ui" or tool_name.endswith((".a2ui", "/a2ui")):
             # A2UI surfaces are persisted as `a2ui` blocks; the stage must
             # declare that capability in uiBlocks just like any other block.

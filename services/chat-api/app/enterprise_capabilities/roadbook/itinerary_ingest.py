@@ -53,7 +53,13 @@ MAX_SOURCE_ITEMS = 12
 MAX_BUDGET_ITEMS = 20
 MAX_INTERESTS = 10
 VALID_ITEM_KINDS = ("traffic", "spot", "food", "stay", "show", "tip", "other")
-TEMPLATE_NAMES = {"rb-journal": "手账拼贴", "rb-route": "路线图攻略", "rb-film": "胶片杂志"}
+TEMPLATE_NAMES = {
+    "rb-journal": "手账拼贴",
+    "rb-route": "路线图攻略",
+    "rb-film": "胶片杂志",
+    "rb-ink": "水墨山河",
+    "rb-pop": "晴空假日",
+}
 DEFAULT_TEMPLATE_ID = "rb-route"
 DEFAULT_TEMPLATE_NAME = TEMPLATE_NAMES[DEFAULT_TEMPLATE_ID]
 

@@ -1,0 +1,316 @@
+"""Conversational control of business-pack forms and gates (no pytest needed).
+
+Run inside the chat-api container:
+    python tests/test_business_pack_chat_control.py
+"""
+import copy
+import os
+import sys
+import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+_SERVICE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _SERVICE_ROOT not in sys.path:
+    sys.path.insert(0, _SERVICE_ROOT)
+
+from app.business_pack_runtime import chat, guard
+from app.enterprise_capabilities.roadbook import service
+from app.enterprise_capabilities.runtime.contracts import CapabilityExecutionContext
+
+
+def _context(tool_name: str = "") -> CapabilityExecutionContext:
+    return CapabilityExecutionContext(
+        tenant_id="tenant-a",
+        user_id="user-a",
+        conversation_id="conv-a",
+        kernel_session_id="session-a",
+        profile_version="profile-a",
+        action_id="action-a",
+        message_id="msg-a",
+        tool_name=tool_name,
+        turn_context={"agent_key": "travel-roadbook", "agent_version": 1},
+    )
+
+
+META = {
+    "schemaVersion": 1, "packId": "travel-roadbook", "packVersion": "1.3.0", "fingerprint": "fp-chat",
+    "mode": "composed",
+    "stages": [
+        {"id": "plan-itinerary", "title": "确认行程", "role": "", "baseAgent": "", "tools": ["ui_block"], "uiBlocks": ["task", "config-drawer", "itinerary-plan"],
+         "gate": {"type": "block-submitted", "blockType": "itinerary-plan", "actionKeys": ["confirm"], "description": "confirm"}},
+        {"id": "generate-roadbook", "title": "生成路书", "role": "", "baseAgent": "", "tools": ["ui_block", "roadbook_generate"], "uiBlocks": ["task", "table"]},
+    ],
+}
+
+
+class FakeRuns:
+    def __init__(self):
+        self.docs = {}
+
+    async def find_one(self, query):
+        return copy.deepcopy(self.docs.get(query.get("_id")))
+
+    async def update_one(self, query, update, upsert=False):
+        key = query.get("_id")
+        doc = self.docs.get(key)
+        if doc is None and not upsert:
+            return
+        if doc is None:
+            doc = {"_id": key}
+        doc.update(copy.deepcopy(update.get("$set", {})))
+        self.docs[key] = doc
+
+
+class FakeDB:
+    def __init__(self):
+        self.runs = FakeRuns()
+
+    def __getitem__(self, name):
+        assert name == guard.RUNS_COLLECTION
+        return self.runs
+
+
+def _setup(meta=META):
+    db = FakeDB()
+    state = {"blocks": []}
+
+    async def fake_binding(tenant_id, conversation_id):
+        return {"agent_key": "travel-roadbook", "agent_version": 1}
+
+    async def fake_load(tenant_id, key):
+        return {
+            "key": key, "agent_id": "agent-1", "published_version": 1,
+            "entry": {"businessPack": copy.deepcopy(meta)},
+        }
+
+    async def fake_blocks(conversation_id, **kwargs):
+        return copy.deepcopy(state["blocks"])
+
+    patches = [
+        patch.object(guard, "get_db", lambda: db),
+        patch.object(guard, "conversation_agent", fake_binding),
+        patch.object(guard, "load_published_agent", fake_load),
+        patch.object(guard.block_hub, "list_blocks", fake_blocks),
+    ]
+    for item in patches:
+        item.start()
+    return db, state, patches
+
+
+def _stop(patches):
+    for item in patches:
+        item.stop()
+
+
+class ConfirmStageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_confirm_advances_gate_without_any_block(self):
+        db, state, patches = _setup()
+        try:
+            result = await chat.confirm_stage(_context(), {"note": "用户说：确认，就这样"})
+        finally:
+            _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertTrue(result["confirmed"])
+        self.assertEqual(result["stageIndex"], 1)
+        self.assertEqual(result["previousStageId"], "plan-itinerary")
+        run = next(iter(db.runs.docs.values()))
+        self.assertEqual(run["completedStages"][0]["source"], "chat")
+        self.assertEqual(run["completedStages"][0]["actionKey"], "confirm")
+
+    async def test_chat_confirm_marks_pending_plan_submitted_with_payload_values(self):
+        db, state, patches = _setup()
+        plan_payload = {"plan": {"title": "云南 6 天", "days": [{"title": "D1"}]}, "trip": {"destination": "云南", "days": 6}}
+        state["blocks"] = [{
+            "id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "pending",
+            "payload": plan_payload, "response": None,
+        }]
+        raw_doc = {
+            "_id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "pending",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a", "payload": plan_payload,
+        }
+        recorded = {}
+
+        async def fake_record(block_id, values, **kwargs):
+            recorded.update({"block_id": block_id, "values": values, **kwargs})
+            return {"id": block_id, "state": "submitted"}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "record_chat_submission", side_effect=fake_record):
+            try:
+                result = await chat.confirm_stage(_context(), {"blockId": "plan-1", "note": "确认"})
+            finally:
+                _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["stageIndex"], 1)
+        self.assertEqual(recorded["block_id"], "plan-1")
+        self.assertEqual(recorded["action_key"], "confirm")
+        self.assertEqual(recorded["values"]["decision"], "confirm")
+        self.assertEqual(recorded["values"]["plan"], plan_payload["plan"])
+        self.assertEqual(recorded["values"]["trip"]["days"], 6)
+
+    async def test_chat_confirm_rejects_action_outside_gate(self):
+        db, state, patches = _setup()
+        try:
+            result = await chat.confirm_stage(_context(), {"actionKey": "revise"})
+        finally:
+            _stop(patches)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["code"], "invalid_action_key")
+        self.assertEqual(result["allowedActionKeys"], ["confirm"])
+
+
+class UpdateBlockTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_edit_updates_config_drawer_payload_and_values(self):
+        raw_doc = {
+            "_id": "cfg-1", "type": "config-drawer", "family": "interaction", "state": "pending",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": {
+                "steps": [
+                    {"id": "template", "kind": "template-gallery", "items": [
+                        {"id": "rb-journal", "recommended": True}, {"id": "rb-ink", "recommended": False},
+                    ]},
+                    {"id": "config", "kind": "form", "fields": [
+                        {"name": "days", "value": 5}, {"name": "budget", "value": ""},
+                    ]},
+                ],
+            },
+        }
+        captured = {}
+
+        async def fake_patch(block_id, **kwargs):
+            captured.update({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": "config-drawer", "state": "pending", "version": 2, "seq": 2}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            result = await chat.update_block_from_chat(_context(), {
+                "blockId": "cfg-1", "fields": {"days": 6, "budget": "8000"}, "templateId": "rb-ink",
+            })
+        self.assertTrue(result["success"], result)
+        steps = captured["payload_patch"]["steps"]
+        self.assertEqual(steps[1]["fields"][0]["value"], 6)
+        self.assertEqual(steps[1]["fields"][1]["value"], "8000")
+        self.assertEqual(steps[0]["items"][1]["recommended"], True)
+        self.assertEqual(captured["values_patch"]["templateId"], "rb-ink")
+        self.assertEqual(captured["values_patch"]["fields"]["days"], 6)
+
+    async def test_chat_edit_plan_replaces_plan_and_trip(self):
+        raw_doc = {
+            "_id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": {"plan": {"days": [{"title": "D1"}]}, "trip": {"days": 5}},
+        }
+        captured = {}
+
+        async def fake_patch(block_id, **kwargs):
+            captured.update({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": "itinerary-plan", "state": "submitted", "version": 3, "seq": 3}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            result = await chat.update_block_from_chat(_context(), {
+                "blockId": "plan-1", "plan": {"days": [{"title": "D1"}, {"title": "D2"}]}, "trip": {"days": 6},
+            })
+        self.assertTrue(result["success"], result)
+        self.assertEqual(len(captured["payload_patch"]["plan"]["days"]), 2)
+        self.assertEqual(captured["payload_patch"]["trip"]["days"], 6)
+        self.assertEqual(len(captured["values_patch"]["plan"]["days"]), 2)
+
+
+class GuardChatControlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ui_block_can_edit_existing_form_type_in_later_stage(self):
+        db, state, patches = _setup()
+        state["blocks"] = [{"id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "pending"}]
+        raw_plan = {
+            "_id": "plan-1", "type": "itinerary-plan", "family": "interaction", "state": "pending",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": {"plan": {"days": [{"title": "D1"}]}},
+        }
+        # Advance to stage 2 through a conversational confirmation.
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_plan)), \
+                patch.object(chat.block_hub, "record_chat_submission", AsyncMock(return_value={"id": "plan-1"})):
+            advanced = await chat.confirm_stage(_context(), {})
+        try:
+            ctx = _context("ui_block")
+            allowed = await guard.enforce_capability(
+                "ui.block@v1",
+                {"block": {"id": "plan-1", "type": "itinerary-plan", "state": "pending", "payload": {"plan": {"days": []}}}},
+                ctx,
+            )
+            blocked = await guard.enforce_capability(
+                "ui.block@v1",
+                {"block": {"id": "plan-new", "type": "itinerary-plan", "state": "pending", "payload": {}}},
+                ctx,
+            )
+        finally:
+            _stop(patches)
+        self.assertTrue(advanced.get("confirmed"), advanced)
+        self.assertEqual(advanced.get("stageIndex"), 1)
+        self.assertIsNone(allowed)
+        self.assertIsInstance(blocked, dict)
+        self.assertEqual(blocked["code"], guard.UI_BLOCKED)
+
+
+class RoadbookConversationalTests(unittest.IsolatedAsyncioTestCase):
+    async def _generate(self, *, drawer, plan, args):
+        async def read_block(block_id, context):
+            return {"drawer-1": drawer, "plan-1": plan}.get(block_id)
+
+        captured = {}
+
+        def fake_normalize(plan_arg, fields, title):
+            captured["fields"] = dict(fields)
+            captured["title"] = title
+            return {"days": fields.get("days") or 5, "route": [{"name": "昆明"}], "title": title}
+
+        with (
+            patch.object(service, "_read_owned_block", side_effect=read_block),
+            patch.object(service, "_normalize_plan", side_effect=fake_normalize),
+            patch.object(service.roadbook_templates, "render_roadbook", return_value="<html>ok</html>"),
+            patch("app.enterprise_capabilities.roadbook.geo.build_route_geo",
+                  new=AsyncMock(return_value={"status": "unavailable", "reason": "test"})),
+            patch("app.enterprise_capabilities.roadbook.media.select_image_slots", return_value=[]),
+            patch("app.enterprise_capabilities.roadbook.media.start_fill", return_value=None),
+            patch("app.enterprise_capabilities.roadbook.progress.write_task_block", new=AsyncMock(return_value=True)),
+        ):
+            result = await service.roadbook_generate(args, _context())
+        return result, captured
+
+    async def test_generate_without_drawer_uses_chat_fields_with_highest_priority(self):
+        plan = {
+            "id": "plan-1", "type": "itinerary-plan",
+            "payload": {"plan": {"title": "云南 5 天", "days": [{"title": "D1"}]},
+                        "trip": {"destination": "云南", "days": 5, "pace": "轻松"}},
+            "response": {"actionKey": "confirm", "values": {"decision": "confirm"}},
+        }
+        result, captured = await self._generate(
+            drawer=None, plan=plan,
+            args={"planBlockId": "plan-1", "fields": {"days": 6, "budget": "8000", "templateId": "rb-ink"}},
+        )
+        self.assertTrue(result.get("success"), result)
+        self.assertEqual(result["templateId"], "rb-ink")
+        self.assertEqual(captured["fields"]["days"], 6)
+        self.assertEqual(captured["fields"]["budget"], "8000")
+        self.assertEqual(captured["fields"]["destination"], "云南")
+
+    async def test_generate_ignores_unsubmitted_drawer_and_uses_plan_trip(self):
+        drawer = {"id": "drawer-1", "type": "config-drawer", "payload": {}, "response": None}
+        plan = {
+            "id": "plan-1", "type": "itinerary-plan",
+            "payload": {"plan": {"title": "云南 5 天", "days": [{"title": "D1"}]},
+                        "trip": {"destination": "云南", "days": 5, "pace": "轻松", "templateId": "rb-pop"}},
+            "response": {"actionKey": "confirm", "values": {"decision": "confirm"}},
+        }
+        result, captured = await self._generate(
+            drawer=drawer, plan=plan,
+            args={"drawerBlockId": "drawer-1", "planBlockId": "plan-1"},
+        )
+        self.assertTrue(result.get("success"), result)
+        self.assertEqual(result["templateId"], "rb-pop")
+        self.assertEqual(captured["fields"]["destination"], "云南")
+
+
+if __name__ == "__main__":
+    unittest.main()

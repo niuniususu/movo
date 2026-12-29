@@ -13,6 +13,7 @@ The type whitelist below mirrors `apps/user-web/src/blocks/specs.ts` exactly
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -979,6 +980,177 @@ async def submit_action(
             await rewind_for_resubmitted_block(updated, now=moment)
         except Exception:  # noqa: BLE001 - the block update itself already succeeded
             logger.exception("business pack rewind after resubmit failed block=%s", block_id)
+    return public_block(updated)
+
+
+def deep_merge(base: Any, patch: Any) -> Any:
+    """Return ``patch`` merged over ``base``: dicts merge, everything else replaces."""
+    if isinstance(patch, dict):
+        out = dict(base) if isinstance(base, dict) else {}
+        for key, value in patch.items():
+            name = str(key)
+            if isinstance(value, dict) and isinstance(out.get(name), dict):
+                out[name] = deep_merge(out[name], value)
+            else:
+                out[name] = copy.deepcopy(value)
+        return out
+    return copy.deepcopy(patch)
+
+
+def _load_owned_interaction(
+    block_id: str, *, main_id: str, user_id: str, conversation_id: str,
+) -> dict[str, Any]:
+    if not isinstance(block_id, str) or not BLOCK_ID_RE.match(block_id.strip()):
+        raise BlockError("invalid_block_id", 400, "invalid block id")
+    query: dict[str, Any] = {"_id": block_id.strip(), "main_id": str(main_id or "")}
+    if user_id:
+        query["user_id"] = str(user_id)
+    if conversation_id:
+        query["conversationId"] = str(conversation_id)
+    return query
+
+
+async def record_chat_submission(
+    block_id: str,
+    values: dict[str, Any],
+    *,
+    action_key: str,
+    main_id: str,
+    user_id: str = "",
+    conversation_id: str = "",
+    note: str = "",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Record a user decision made in natural language as the block's submission.
+
+    Unlike ``submit_action`` (a one-shot browser click), this accepts any
+    interaction block in the caller's conversation, including one already
+    submitted with a different action (for example a ``revise`` followed by a
+    chat "确认"). The response carries ``via='chat'`` so audit trails can tell
+    conversational confirmations apart from card clicks.
+    """
+    from pymongo import ReturnDocument
+
+    if not isinstance(values, dict):
+        raise BlockError("invalid_action", 400, "values must be a JSON object")
+    raw_key = str(action_key or "").strip()
+    if not raw_key or len(raw_key) > MAX_ACTION_KEY_CHARS or any(ord(ch) < 32 for ch in raw_key):
+        raise BlockError("invalid_action_key", 400, "actionKey is invalid")
+    try:
+        _check_json(values, path="values")
+    except BlockValidationError as exc:
+        raise BlockError("invalid_action", 400, exc.message) from exc
+    size = _json_chars(values)
+    if size is None or size > MAX_ACTION_VALUES_CHARS:
+        raise BlockError("invalid_action", 400, f"values exceeds {MAX_ACTION_VALUES_CHARS} chars")
+    clean_values = json.loads(compact_json(values))
+    query = _load_owned_interaction(
+        block_id, main_id=main_id, user_id=user_id, conversation_id=conversation_id,
+    )
+    coll = _collection()
+    doc = await coll.find_one(query)
+    if doc is None:
+        raise BlockError("block_not_found", 404, "block not found")
+    if str(doc.get("family") or "") != INTERACTION_FAMILY:
+        raise BlockError("block_not_interactive", 409, "only interaction blocks accept action submissions")
+    moment = now or _now()
+    submitted_at = iso(moment)
+    response: dict[str, Any] = {
+        "actionKey": raw_key, "values": clean_values, "submittedAt": submitted_at, "via": "chat",
+    }
+    if note:
+        response["note"] = str(note)[:300]
+    event = {"type": "submitted", "at": submitted_at, "actionKey": raw_key, "via": "chat"}
+    updated = await coll.find_one_and_update(
+        query,
+        {
+            "$set": {"state": "submitted", "response": response, "updated_at": moment},
+            "$unset": {"chat_values": ""},
+            "$inc": {"seq": 1, "version": 1},
+            "$push": {"events": {"$each": [event], "$slice": -MAX_BLOCK_EVENTS}},
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated is None:
+        raise BlockError("block_upsert_failed", 500, "block could not be saved")
+    return public_block(updated)
+
+
+async def patch_block_from_chat(
+    block_id: str,
+    *,
+    payload_patch: dict[str, Any] | None = None,
+    meta_patch: dict[str, Any] | None = None,
+    values_patch: dict[str, Any] | None = None,
+    main_id: str,
+    user_id: str = "",
+    conversation_id: str = "",
+    note: str = "",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Apply a conversational edit to an interaction block in the caller's scope.
+
+    ``payload_patch`` / ``meta_patch`` are deep-merged into the stored envelope.
+    ``values_patch`` is merged into ``response.values`` when the block was
+    already submitted, otherwise kept in ``chat_values`` until a conversational
+    confirmation consumes it.
+    """
+    from pymongo import ReturnDocument
+
+    query = _load_owned_interaction(
+        block_id, main_id=main_id, user_id=user_id, conversation_id=conversation_id,
+    )
+    coll = _collection()
+    doc = await coll.find_one(query)
+    if doc is None:
+        raise BlockError("block_not_found", 404, "block not found")
+    if str(doc.get("family") or "") != INTERACTION_FAMILY:
+        raise BlockError("block_not_editable", 409, "only interaction blocks can be edited from chat")
+    moment = now or _now()
+    sets: dict[str, Any] = {"updated_at": moment}
+    if isinstance(payload_patch, dict) and payload_patch:
+        payload = deep_merge(doc.get("payload") if isinstance(doc.get("payload"), dict) else {}, payload_patch)
+        try:
+            _check_json(payload, path="payload")
+        except BlockValidationError as exc:
+            raise BlockError("invalid_block", 400, exc.message) from exc
+        sets["payload"] = json.loads(compact_json(payload))
+    if isinstance(meta_patch, dict) and meta_patch:
+        meta = deep_merge(doc.get("meta") if isinstance(doc.get("meta"), dict) else {}, meta_patch)
+        sets["meta"] = json.loads(compact_json(meta))
+    if isinstance(values_patch, dict) and values_patch:
+        try:
+            _check_json(values_patch, path="values")
+        except BlockValidationError as exc:
+            raise BlockError("invalid_action", 400, exc.message) from exc
+        response = doc.get("response") if isinstance(doc.get("response"), dict) else None
+        if response is not None:
+            values = deep_merge(response.get("values") if isinstance(response.get("values"), dict) else {}, values_patch)
+            size = _json_chars(values)
+            if size is None or size > MAX_ACTION_VALUES_CHARS:
+                raise BlockError("invalid_action", 400, f"values exceeds {MAX_ACTION_VALUES_CHARS} chars")
+            updated_response = dict(response)
+            updated_response["values"] = json.loads(compact_json(values))
+            updated_response["via"] = "chat"
+            updated_response["editedAt"] = iso(moment)
+            sets["response"] = updated_response
+        else:
+            chat_values = deep_merge(doc.get("chat_values") if isinstance(doc.get("chat_values"), dict) else {}, values_patch)
+            sets["chat_values"] = json.loads(compact_json(chat_values))
+    event = {"type": "chat_edit", "at": iso(moment), "fields": sorted(k for k in sets if k not in ("updated_at",))}
+    if note:
+        event["note"] = str(note)[:300]
+    updated = await coll.find_one_and_update(
+        query,
+        {
+            "$set": sets,
+            "$inc": {"seq": 1, "version": 1},
+            "$push": {"events": {"$each": [event], "$slice": -MAX_BLOCK_EVENTS}},
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated is None:
+        raise BlockError("block_upsert_failed", 500, "block could not be saved")
     return public_block(updated)
 
 

@@ -1,7 +1,8 @@
 """Original, self-contained HTML templates for MOVO editable roadbooks.
 
-Three visual directions are provided: a hand-drawn journal (rb-journal), a bold
-route-map guide (rb-route) and a film-magazine layout (rb-film).  Every render
+Five visual directions are provided: a hand-drawn journal (rb-journal), a bold
+route-map guide (rb-route), a film-magazine layout (rb-film), an ink-wash
+notebook (rb-ink) and a sunny pop card set (rb-pop).  Every render
 returns one complete HTML document that only uses inline CSS / inline SVG and
 system fonts: no scripts, remote images, web fonts or stylesheet links.
 
@@ -45,10 +46,34 @@ ROADBOOK_TEMPLATES: list[dict] = [
         "recommended": False,
         "palette": "ivory #f2ede2, forest green #203a30, sage #7e8f7c, ochre #b08a55, dusty rose #b47b6b",
     },
+    {
+        "id": "rb-ink",
+        "name": "水墨山河",
+        "mood": "宣纸 · 朱印 · 宋体竖韵",
+        "description": "宣纸底纹配朱红印章与细线分栏，宋体标题和山水留白，适合人文与自然之旅。",
+        "previewUrl": "",
+        "recommended": False,
+        "palette": "rice paper #f7f1e3, ink #25302c, vermilion #b5452f, moss #7d8a7f",
+    },
+    {
+        "id": "rb-pop",
+        "name": "晴空假日",
+        "mood": "多巴胺 · 圆角卡片 · 贴纸",
+        "description": "晴空渐变封面、粗描边贴纸与圆角日程卡，明快活泼，适合亲子、周末与轻松度假。",
+        "previewUrl": "",
+        "recommended": False,
+        "palette": "sky #bfe9ff, sunny #ffd23f, coral #ff6b5b, teal #00a6a6, ink navy #17324d",
+    },
 ]
 
-_TEMPLATE_IDS = ("rb-journal", "rb-route", "rb-film")
-_TEMPLATE_NAMES = {"rb-journal": "手账拼贴", "rb-route": "路线图攻略", "rb-film": "胶片杂志"}
+_TEMPLATE_IDS = ("rb-journal", "rb-route", "rb-film", "rb-ink", "rb-pop")
+_TEMPLATE_NAMES = {
+    "rb-journal": "手账拼贴",
+    "rb-route": "路线图攻略",
+    "rb-film": "胶片杂志",
+    "rb-ink": "水墨山河",
+    "rb-pop": "晴空假日",
+}
 _DEFAULT_DISCLAIMER = "行程为规划建议，票价、开放时间、班次与天气以官方最新公告为准；页面插画为示意，非实景照片。"
 _ILLUSTRATION_NOTE = "图为主视觉插画 · 非实景照片"
 
@@ -2068,6 +2093,14 @@ def render_roadbook(template_id: str, data: dict) -> str:
         return _render_route(prepared)
     if tid == "rb-film":
         return _render_film(prepared)
+    if tid == "rb-ink":
+        from .templates_more import _render_ink
+
+        return _render_ink(prepared)
+    if tid == "rb-pop":
+        from .templates_more import _render_pop
+
+        return _render_pop(prepared)
     return _render_journal(prepared)
 
 
