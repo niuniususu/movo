@@ -1,8 +1,8 @@
 # MOVO 对话 UI 三轨统一：清点 · 重复项 · 规则差异 · 目标协议
 
-> 状态：分析 + 设计提案（2026-12-29）+ 第二轮实施记录（§10）。§1–§7 是清点/目标，§10 是本次落地与剩余缺口。
+> 状态：**滚动设计与实施日志，非现状权威**。§0–§5 是清点与目标模型，§10 起是多轮实施记录（当前到 §20）。接手先读 [`docs/README.md`](README.md)、[`docs/architecture.md`](architecture.md)、[`docs/adr/0001-unified-conversation-ui-cards.md`](adr/0001-unified-conversation-ui-cards.md)；判断现状以代码为准，本文只用于追溯设计与某轮改动。
 > 口径：只统计 `apps/user-web` 里真正会渲染到对话消息里的内容；后台 admin 设计器里的编辑器 UI 不在内。
-> 代码基线：工作区 `movo/` 当前改动（2026-12-29 01:20），块数量以 `src/blocks/specs.ts` 为准。
+> 代码基线：2026-12-29 01:20 的 `movo/` 工作区；块数量以 `src/blocks/specs.ts` 为准（当前 6 族 52 类型）。
 
 ## 0. 一句话结论
 

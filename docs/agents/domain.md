@@ -6,8 +6,9 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
-- **`GLOSSARY.md`** at the repo root, once the first domain term has been written down.
+- **`GLOSSARY.md`** at the repo root — MOVO's domain language (business agent, business pack, standard block, artifact, tool catalog, …).
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in.
+- **`docs/README.md`** — the doc map: which documents are authoritative and which are historical.
 
 If any of these files or directories don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 

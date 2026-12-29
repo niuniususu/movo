@@ -102,6 +102,10 @@ ppt/
 /docs/*
 !/docs/agents/
 !/docs/adr/
+!/docs/README.md
+!/docs/architecture.md
+!/docs/business-agent-block-protocol.md
+!/docs/conversation-ui-foundation-alignment.md
 !/docs/conversation-ui-unification.md
 !/docs/conversation-ui-unification-todo.md
 !/docs/movo-vs-dsh-architecture-flow.html

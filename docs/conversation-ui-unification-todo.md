@@ -1,6 +1,6 @@
-# MOVO 对话 UI 统一：未完成清单（更新于 2026-12-29 上午，第四轮之后）
+# MOVO 对话 UI 统一：未完成清单与轮次记录（滚动日志，非现状权威）
 
-> 已落地内容与证据见 `docs/conversation-ui-unification.md` §10（第二轮）、§11（第三轮）与 §12（第四轮：Docker 重建 + 真实会话 E2E + 暗色截图），决策见 `docs/adr/0001-unified-conversation-ui-cards.md`。这份文件只列**还没做**的。
+> 已落地内容与证据见 `docs/conversation-ui-unification.md` §10 起各轮（第二轮至今），决策见 `docs/adr/0001-unified-conversation-ui-cards.md`。本文件混合了「还没做」与「已完成轮次记录」；接手时以代码、ADR 与本地 `.scratch/` 工单为准，本文只作待办线索与历史。文档地图见 `docs/README.md`。
 
 ## 已完成（从旧清单移除）
 

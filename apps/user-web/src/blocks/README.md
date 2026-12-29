@@ -1,8 +1,8 @@
-本文件随代码提交；同步自工作区 docs/business-agent-block-protocol.md（docs/ 在 .gitignore 中）。
-
 # MOVO 业务 Agent 标准块协议（v1）
 
 > 目标：**业务只配主题、默认文案与动作绑定；壳与状态机由平台拥有；AI 在运行时只填数据与文案。**
+
+> 本文件是标准块协议的现行权威文档（随代码提交）。`docs/business-agent-block-protocol.md` 已收口为指向本文件的指针；增量见 §6–§9。
 
 代码：前端类型与注册表在 `apps/user-web/src/blocks/types.ts`、`apps/user-web/src/blocks/specs.ts`；后端规范在 `services/chat-api/app/movo_ui/blocks.py`。
 
