@@ -104,6 +104,7 @@ ppt/
 !/docs/adr/
 !/docs/conversation-ui-unification.md
 !/docs/conversation-ui-unification-todo.md
+!/docs/movo-vs-dsh-architecture-flow.html
 .github/
 !.github/
 .github/*
