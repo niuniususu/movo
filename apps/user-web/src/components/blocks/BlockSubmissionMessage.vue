@@ -79,6 +79,8 @@ const summary = computed(() => {
   return describeBlockSubmission(payload.value, b)
 })
 const hasDetails = computed(() => summary.value.rows.length > 0 || summary.value.chips.length > 0)
+/** Submission of a soft-retired block: keep the readable text instead of a receipt card. */
+const retired = computed(() => block.value?.hidden === true)
 
 function readAuthToken(): string | undefined {
   const explicit = typeof props.authToken === 'string' ? props.authToken.trim() : ''
@@ -140,6 +142,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div
+    v-if="retired"
+    class="movo-receipt movo-receipt--retired"
+    role="group"
+    data-block-submission
+    data-block-submission-retired="true"
+  >
+    <p class="movo-receipt__retired-text">{{ payload.prefix || '已提交选择' }}</p>
+  </div>
+  <div
+    v-else
     class="movo-receipt"
     role="group"
     aria-label="配置提交回执"
@@ -225,6 +237,20 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
+}
+.movo-receipt--retired {
+  background-image: none;
+  background-color: var(--m-bg-subtle, #eff6ff);
+  border-color: transparent;
+  box-shadow: none;
+}
+.movo-receipt__retired-text {
+  margin: 0;
+  color: var(--m-text, #1e293b);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .movo-receipt__icon {
   flex: none;

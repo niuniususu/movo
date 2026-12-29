@@ -625,6 +625,22 @@ class BlockStorageTests(unittest.TestCase):
 
         self.run_async(scenario())
 
+    def test_hidden_blocks_are_never_listed_or_visible(self):
+        async def scenario():
+            await self._upsert(self._confirm())
+            self.coll.docs["blk_confirm_1"]["hidden"] = True
+            end_user = SimpleNamespace(kind="end_user", main_id="m1", user_id="u1")
+            admin = SimpleNamespace(kind="admin_service", main_id="m1", user_id="")
+            self.assertEqual(await blocks.list_blocks("c1", principal=end_user), [])
+            self.assertEqual(await blocks.list_blocks("c1", principal=admin), [])
+            doc = await blocks.get_block("blk_confirm_1")
+            self.assertFalse(blocks.block_visible(doc, end_user))
+            self.assertFalse(blocks.block_visible(doc, admin))
+            # The row itself is untouched: soft-retired, not deleted.
+            self.assertIn("blk_confirm_1", self.coll.docs)
+
+        self.run_async(scenario())
+
 
 class BlockDirectiveTests(unittest.TestCase):
     def test_normalize_block_directive_projection(self):

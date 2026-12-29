@@ -37,6 +37,14 @@ def _context(tool_name: str = "") -> CapabilityExecutionContext:
 META = {
     "schemaVersion": 1, "packId": "travel-roadbook", "packVersion": "1.3.0", "fingerprint": "fp-chat",
     "mode": "composed",
+    # Chat-edit linkage is declared by the pack manifest; the shared runtime
+    # only executes it. This mirrors packs/travel-roadbook.json.
+    "linkages": [{
+        "id": "roadbook-config-plan", "source": "config-drawer", "target": "itinerary-plan",
+        "fields": ["destination", "startDate", "days", "travelers", "budget", "pace", "transport", "notes", "interests"],
+        "listFields": ["interests"], "templateField": "templateId", "templatePrefixes": ["rb-"],
+        "dateRange": True, "reverse": True,
+    }],
     "stages": [
         {"id": "plan-itinerary", "title": "确认行程", "role": "", "baseAgent": "", "tools": ["ui_block"], "uiBlocks": ["task", "config-drawer", "itinerary-plan"],
          "gate": {"type": "block-submitted", "blockType": "itinerary-plan", "actionKeys": ["confirm"], "description": "confirm"}},
@@ -221,6 +229,149 @@ class UpdateBlockTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(captured["payload_patch"]["plan"]["days"]), 2)
         self.assertEqual(captured["payload_patch"]["trip"]["days"], 6)
         self.assertEqual(len(captured["values_patch"]["plan"]["days"]), 2)
+
+    async def test_chat_edit_applies_payload_mirrors_declaration(self):
+        """A drawer payload can declare derived views to keep in sync (no business code)."""
+        raw_doc = {
+            "_id": "cfg-2", "type": "config-drawer", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": {
+                "steps": [
+                    {"id": "template", "kind": "template-gallery", "items": [{"id": "tpl-a", "recommended": True}]},
+                    {"id": "config", "kind": "form", "fields": [{"name": "title", "value": "old"}]},
+                ],
+                "brief": {"templateId": "tpl-a", "fields": {"title": "old", "secret": "keep"}, "styleHint": "old", "options": {"ratio": "1:1"}},
+                "mirrors": {
+                    "brief": {
+                        "templateId": {"source": "templateId"},
+                        "fields": {"source": "fields", "exclude": ["secret", "styleHint"]},
+                        "styleHint": {"source": "fields.styleHint"},
+                        "options": {"source": "options"},
+                    },
+                },
+            },
+        }
+        captured = {}
+
+        async def fake_patch(block_id, **kwargs):
+            captured.update({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": "config-drawer", "state": "pending", "version": 2, "seq": 2}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "list_blocks", AsyncMock(return_value=[])), \
+                patch.object(guard, "record_chat_edit", AsyncMock(return_value=True)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            result = await chat.update_block_from_chat(_context(), {
+                "blockId": "cfg-2",
+                "fields": {"title": "new", "styleHint": "calm", "secret": "should-not-mirror"},
+                "templateId": "tpl-b",
+                "options": {"ratio": "4:3"},
+            })
+        self.assertTrue(result["success"], result)
+        brief = captured["payload_patch"]["brief"]
+        self.assertEqual(brief["templateId"], "tpl-b")
+        self.assertEqual(brief["fields"]["title"], "new")
+        self.assertEqual(brief["fields"]["secret"], "keep")   # excluded key keeps its own value
+        self.assertNotIn("styleHint", brief["fields"])        # excluded from the nested merge
+        self.assertEqual(brief["styleHint"], "calm")       # dotted source path
+        self.assertEqual(brief["options"]["ratio"], "4:3")
+
+    async def test_chat_edit_skips_mirrors_when_payload_declares_none(self):
+        raw_doc = {
+            "_id": "cfg-3", "type": "config-drawer", "family": "interaction", "state": "pending",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": {"steps": [{"id": "config", "kind": "form", "fields": [{"name": "title", "value": "old"}]}]},
+        }
+        captured = {}
+
+        async def fake_patch(block_id, **kwargs):
+            captured.update({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": "config-drawer", "state": "pending", "version": 2, "seq": 2}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "list_blocks", AsyncMock(return_value=[])), \
+                patch.object(guard, "record_chat_edit", AsyncMock(return_value=True)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch):
+            result = await chat.update_block_from_chat(_context(), {"blockId": "cfg-3", "fields": {"title": "new"}})
+        self.assertTrue(result["success"], result)
+        self.assertEqual(set(captured["payload_patch"].keys()), {"steps"})
+
+    async def test_chat_edit_without_declared_linkage_leaves_siblings_untouched(self):
+        """No linkage in the pack manifest → the shared runtime syncs nothing."""
+        meta = copy.deepcopy(META)
+        meta["linkages"] = []
+        _db, state, patches = _setup(meta=meta)
+        drawer_payload = {"steps": [{"id": "config", "kind": "form", "fields": [{"name": "days", "value": 5}]}]}
+        raw_doc = {
+            "_id": "cfg-1", "type": "config-drawer", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": drawer_payload,
+            "response": {"actionKey": "submit", "values": {"fields": {"days": 5}}},
+        }
+        state["blocks"] = [
+            {"id": "cfg-1", "type": "config-drawer", "state": "submitted", "payload": drawer_payload},
+            {"id": "plan-1", "type": "itinerary-plan", "state": "submitted", "payload": {"trip": {"days": 5}}},
+        ]
+        calls = []
+
+        async def fake_patch(block_id, **kwargs):
+            calls.append(block_id)
+            return {"id": block_id, "state": "pending", "version": 3, "seq": 3}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch), \
+                patch.object(guard, "record_chat_edit", AsyncMock(return_value=True)):
+            try:
+                result = await chat.update_block_from_chat(_context(), {"blockId": "cfg-1", "fields": {"days": 6}})
+            finally:
+                _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(calls, ["cfg-1"])
+        self.assertNotIn("linked", result)
+
+    async def test_chat_edit_follows_pack_declared_generic_linkage(self):
+        """Linkage field names come from the manifest, not from shared runtime code."""
+        meta = copy.deepcopy(META)
+        meta["linkages"] = [{
+            "id": "generic-pair", "source": "config-drawer", "target": "itinerary-plan",
+            "fields": ["origin", "nights"], "listFields": [], "templateField": "",
+            "templatePrefixes": [], "dateRange": False, "reverse": False,
+        }]
+        _db, state, patches = _setup(meta=meta)
+        drawer_payload = {"steps": [{"id": "config", "kind": "form", "fields": [
+            {"name": "origin", "value": "上海"}, {"name": "nights", "value": 2},
+        ]}]}
+        raw_doc = {
+            "_id": "cfg-1", "type": "config-drawer", "family": "interaction", "state": "submitted",
+            "main_id": "tenant-a", "user_id": "user-a", "conversationId": "conv-a",
+            "payload": drawer_payload,
+            "response": {"actionKey": "submit", "values": {"fields": {"origin": "上海", "nights": 2}}},
+        }
+        state["blocks"] = [
+            {"id": "cfg-1", "type": "config-drawer", "state": "submitted", "payload": drawer_payload},
+            {"id": "plan-1", "type": "itinerary-plan", "state": "submitted", "payload": {"trip": {"origin": "上海", "nights": 2}}},
+        ]
+        calls = []
+
+        async def fake_patch(block_id, **kwargs):
+            calls.append({"block_id": block_id, **kwargs})
+            return {"id": block_id, "type": "itinerary-plan", "state": "pending", "version": 4, "seq": 4}
+
+        with patch.object(chat.block_hub, "get_block", AsyncMock(return_value=raw_doc)), \
+                patch.object(chat.block_hub, "patch_block_from_chat", side_effect=fake_patch), \
+                patch.object(guard, "record_chat_edit", AsyncMock(return_value=True)):
+            try:
+                result = await chat.update_block_from_chat(_context(), {
+                    "blockId": "cfg-1", "fields": {"origin": "北京", "nights": 3},
+                })
+            finally:
+                _stop(patches)
+        self.assertTrue(result["success"], result)
+        self.assertEqual([call["block_id"] for call in calls], ["cfg-1", "plan-1"])
+        trip_patch = calls[1]["payload_patch"]["trip"]
+        self.assertEqual(trip_patch, {"origin": "北京", "nights": 3})
+        self.assertEqual(calls[1]["values_patch"]["trip"], {"origin": "北京", "nights": 3})
+        self.assertEqual(result["linked"][0]["blockId"], "plan-1")
 
 
 class GuardChatControlTests(unittest.IsolatedAsyncioTestCase):

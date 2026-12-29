@@ -565,6 +565,17 @@ async def image_design_prepare(
                 extra_templates=[ref_template] if ref_template else None,
             ),
             "imageDesign": snapshot,
+            # Declarative mirror: the generic chat-edit path keeps the brief
+            # snapshot in sync with the edited form values without knowing what
+            # an "imageDesign" snapshot is.
+            "mirrors": {
+                "imageDesign": {
+                    "templateId": {"source": "templateId"},
+                    "fields": {"source": "fields", "exclude": ["styleHint"]},
+                    "styleHint": {"source": "fields.styleHint"},
+                    "options": {"source": "options"},
+                },
+            },
         },
     }
     writer = save_block if save_block is not None else (lambda raw: _persist_block(raw, context))

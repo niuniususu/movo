@@ -238,6 +238,44 @@ class Requirement(BaseModel):
     required: bool = True
 
 
+class PackLinkage(BaseModel):
+    """Declarative sibling-block linkage for conversational edits.
+
+    When the user edits a block of type ``source`` in chat, the runtime copies
+    the listed ``fields`` onto the newest block of type ``target`` in the same
+    conversation (and back again when ``reverse`` is true). Field names, the
+    template field and its allowed prefixes are business data: they live in the
+    pack manifest so shared runtime code stays business-agnostic.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default="", max_length=64)
+    source: str = Field(pattern=BLOCK_PATTERN)
+    target: str = Field(pattern=BLOCK_PATTERN)
+    fields: list[str] = Field(default_factory=list, max_length=60)
+    listFields: list[str] = Field(default_factory=list, max_length=20)
+    templateField: str = Field(default="", max_length=64)
+    templatePrefixes: list[str] = Field(default_factory=list, max_length=10)
+    dateRange: bool = False
+    reverse: bool = True
+
+    @field_validator("fields", "listFields", "templatePrefixes")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("items must be unique")
+        return value
+
+    @field_validator("fields", "listFields")
+    @classmethod
+    def _field_names(cls, value: list[str]) -> list[str]:
+        for item in value:
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", item):
+                raise ValueError(f"invalid field name: {item!r}")
+        return value
+
+
 class BusinessPackSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -265,6 +303,8 @@ class BusinessPackSpec(BaseModel):
     # Declarative runtime dependencies (plugins, models, knowledge, skills, tools,
     # UI components, published sub-agents). Optional so older manifests stay valid.
     requires: list[Requirement] = Field(default_factory=list, max_length=50)
+    # Declarative chat-edit linkage between two standard blocks of this pack.
+    linkages: list[PackLinkage] = Field(default_factory=list, max_length=10)
 
     @field_validator("stages")
     @classmethod
@@ -287,6 +327,14 @@ class BusinessPackSpec(BaseModel):
         seen = [(item.kind, item.key) for item in value]
         if len(seen) != len(set(seen)):
             raise ValueError("requirement kind+key pairs must be unique")
+        return value
+
+    @field_validator("linkages")
+    @classmethod
+    def _unique_linkages(cls, value: list[PackLinkage]) -> list[PackLinkage]:
+        seen = [(item.source, item.target) for item in value]
+        if len(seen) != len(set(seen)):
+            raise ValueError("linkage source+target pairs must be unique")
         return value
 
 

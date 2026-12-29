@@ -26,12 +26,6 @@ test('does not hydrate blocks of another message', () => {
   assert.equal(shouldHydrateMessageBlock(TASK, scope), false)
 })
 
-test('never hydrates retired booking choice or receipt cards', () => {
-  const scope = { messageId: TASK.messageId, directiveIds: new Set<string>() }
-  assert.equal(shouldHydrateMessageBlock({ ...TASK, id: 'roadbook_booking_d938a97e' }, scope), false)
-  assert.equal(shouldHydrateMessageBlock({ ...TASK, id: 'roadbook_booking_done_a1ef8d03' }, scope), false)
-})
-
 test('without a message id only running blocks born with this turn are hydrated', () => {
   const hostStartedAt = Date.parse('2026-12-29T14:14:52.000Z')
   const scope = { directiveIds: new Set<string>(), hostStartedAt }

@@ -44,7 +44,7 @@ interface SummaryOptionRow { name: string; label: string; value: string; valueLa
 interface SummaryFieldRow { name: string; label: string; value: string }
 
 const FIELD_TYPES: DrawerFieldType[] = ['text', 'textarea', 'number', 'date', 'select', 'checkbox']
-const DEFAULT_FOLLOW_UP = '我已确认海报配置，请按所选模板和参数生成海报。'
+const DEFAULT_FOLLOW_UP = '我已确认配置，请按所选模板和参数继续。'
 
 /** Only http(s), single-slash same-origin paths, or MOVO file paths may become img src. */
 function safePreviewUrl(raw: unknown): string {
@@ -118,20 +118,13 @@ const title = computed(() => asString(meta.value.title).trim() || '配置')
 const subtitle = computed(() => asString(meta.value.subtitle).trim())
 const entryLabel = computed(() => asString(payload.value.entryLabel).trim() || asString(meta.value.title).trim() || '配置')
 const followUpPrompt = computed(() => asString(payload.value.followUpPrompt).trim() || DEFAULT_FOLLOW_UP)
-/**
- * Prompt used when an already-submitted drawer is edited and submitted again.
- * An image-design drawer regenerates directly from itself (no new prepare
- * round); other flows keep their normal follow-up prompt.
- */
+/** Prompt used when an already-submitted drawer is edited and submitted again. */
 const resubmitPrompt = computed(() => {
   const explicit = asString(payload.value.resubmitPrompt).trim()
   if (explicit) return explicit
-  if (isRecord(payload.value.imageDesign)) {
-    return '我已修改设计配置并重新提交（同一张设计确认块的本次提交）。请直接调用 image_design_generate，drawerBlockId 使用本次 [块提交] 的 blockId，按本次提交的模板、文案和参数重新生成，不要再次调用 image_design_prepare，也不要新建配置块。'
-  }
   return followUpPrompt.value
 })
-const submitLabel = computed(() => asString(configStep.value.submitLabel).trim() || asString(payload.value.submitLabel).trim() || '确认并生成海报')
+const submitLabel = computed(() => asString(configStep.value.submitLabel).trim() || asString(payload.value.submitLabel).trim() || '确认')
 const templateTitle = computed(() => asString(templateStep.value.title).trim() || '选择模板')
 const configTitle = computed(() => asString(configStep.value.title).trim() || '确认配置信息')
 const templateDescription = computed(() => asString(templateStep.value.description).trim())

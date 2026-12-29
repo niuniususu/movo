@@ -77,6 +77,8 @@ export interface BlockEnvelope {
   conversationId?: string
   /** Assistant message that produced (or most recently updated) this block. */
   messageId?: string
+  /** Soft-retired block (feature switched off): never listed or rendered as a card. */
+  hidden?: boolean
 }
 
 export interface BlockActionContext {

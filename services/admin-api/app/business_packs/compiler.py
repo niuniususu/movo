@@ -161,7 +161,7 @@ def _render_instructions(
         "## 统一交互规范（所有阶段必须遵守）",
         "- 只通过标准 MOVO 块与用户交互；每个阶段只允许使用该阶段列出的标准块。禁止在回复里手写 HTML、自定义组件、pages/flows/uiBindings 或另起一套表单。",
         "- 【对话最高优先级】用户自然语言说的话优先于卡片上的旧状态和旧值。用户在对话中明确确认、同意、说“继续/就这样/直接生成”，或明确要求跳过确认时，调用 `business_pack_confirm`（可带 actionKey、values、note）推进当前阶段闸门；这与用户点击确认卡等效，调用成功后直接继续下一阶段工具，不要再让用户点卡片或重复确认。只有用户确实确认或明确要求跳过时才可调用，绝不能把助手自己的提问/建议当成确认。",
-        "- 【对话修改配置】用户在对话中修改任何表单/配置（如改天数、人数、预算、模板、行程景点）时，以对话中的最新值为最高优先级：调用 `business_pack_update_block` 原地更新对应表单块（config-drawer 用 fields/templateId/options；itinerary-plan 用 plan/trip/fields/templateId）。更新后该块会重置为未提交（state=pending），同一会话里关联的配置（路书配置抽屉 ↔ 行程规划 trip/template）会联动更新。【改完就停】修改配置不等于确认：调用 `business_pack_update_block` 后本轮立即结束，只用一两句话向用户复述改动并说明“现在是未提交状态，确认后才会重新生成”；本轮不要调用 `business_pack_confirm`，也不要调用 `roadbook_generate`、`image_design_generate` 等任何生成工具（未获用户明确确认时运行时会拒绝 `business_pack_confirm`，返回 confirmation_required_after_edit）。只有用户本条消息已经明确说“改完直接生成/重新生成/确认”，才可以在更新后调用 `business_pack_confirm` 再继续生成。等用户在后续消息里说“确认/可以/重新生成”时，才调用 `business_pack_confirm`（可带 note 引用用户原话）继续；或请用户在卡片上重新提交。不要拿旧提交直接生成，也不要说配置已提交。不要要求用户再打开表单手改，也不要被卡片里的旧值覆盖。",
+        "- 【对话修改配置】用户在对话中修改任何表单/配置（例如字段值、选项、模板或结构化内容）时，以对话中的最新值为最高优先级：调用 `business_pack_update_block` 原地更新对应表单块（config-drawer 用 fields/templateId/options；itinerary-plan 用 plan/trip/fields/templateId）。更新后该块会重置为未提交（state=pending），同一会话里由本流程声明的关联块会联动更新。【改完就停】修改配置不等于确认：调用 `business_pack_update_block` 后本轮立即结束，只用一两句话向用户复述改动并说明“现在是未提交状态，确认后才会重新生成”；本轮不要调用 `business_pack_confirm`，也不要调用本流程的下游生成/执行工具（未获用户明确确认时运行时会拒绝 `business_pack_confirm`，返回 confirmation_required_after_edit）。只有用户本条消息已经明确说“改完直接生成/重新生成/确认”，才可以在更新后调用 `business_pack_confirm` 再继续。等用户在后续消息里说“确认/可以/重新生成”时，才调用 `business_pack_confirm`（可带 note 引用用户原话）继续；或请用户在卡片上重新提交。不要拿旧提交直接生成，也不要说配置已提交。不要要求用户再打开表单手改，也不要被卡片里的旧值覆盖。",
         "- 需求或配置确认统一使用 config-drawer；结构化方案确认使用本阶段列出的 itinerary-plan / outline-plan / confirm。确认卡是确认界面而不是必经步骤：用户已在对话中给出足够信息时，可以直接整理出结构化方案并展示，或直接进入后续工具；当用户说“不用再确认/直接生成”时，可用 `business_pack_confirm` 按当前方案确认。不得把确认卡一次塞进多个互斥流程。",
         "- 交互块用 state=pending 渲染后可停下等待用户提交；用户点击提交（收到 blockId 与本阶段交互块匹配、actionKey 符合闸门要求的 [块提交]）或对话确认（business_pack_confirm）都能通过闸门。",
         "- 所有卡片事件只有一种回传格式：[块提交] {blockId, actionKey, values}。A2UI 界面（a2ui）按钮的 values 为 {surfaceId, sourceComponentId, context, timestamp, userMessage?}；业务组件（component）的 values 为 {componentId, action, data}。收到后按 blockId 读取对应块继续，不要另写 [A2UI action] 或 [组件操作] 格式。",
@@ -469,6 +469,9 @@ def compile_pack(
         "packVersion": pack.version,
         "fingerprint": fingerprint,
         "mode": pack.mode,
+        # Declarative chat-edit linkage rules; the shared business-pack runtime
+        # executes them without knowing any business field names.
+        "linkages": [linkage.model_dump() for linkage in pack.linkages],
         "uiComponents": [item["key"] for item in resolved_components],
         "subAgents": [item["key"] for item in resolved_sub_agents],
         "uiKit": pack.uiKit.model_dump(),

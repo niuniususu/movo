@@ -20,7 +20,6 @@ import {
 } from '../../blocks/actions'
 import { blockErrorMessage, fetchMovoBlock, listMovoBlocks, submitMovoBlockAction } from '../../api/movoUiBlocks'
 import { collectBlockRefs } from '../../blocks/collect'
-import { isRetiredBlockId } from '../../blocks/retiredBlocks'
 import { shouldHydrateMessageBlock } from '../../blocks/messageBlockHydration'
 import {
   isProcessBlockState,
@@ -392,13 +391,11 @@ const entries = computed<BlockEntry[]>(() =>
 )
 
 /**
- * Dismissed blocks are hidden locally (dismiss action); everything else renders,
- * except retired card families (pre-trip mock booking) that older conversations
- * may still carry as persisted directives.
+ * Dismissed blocks are hidden locally (dismiss action); everything else renders.
+ * Soft-retired blocks are filtered by the server (they never reach the browser).
  */
 const visibleEntries = computed<BlockEntry[]>(() =>
   entries.value.filter(entry => {
-    if (isRetiredBlockId(entry.id)) return false
     if (blockStore.isLocalHidden(entry.id)) return false
     // config-drawer blocks render inline as a config card (ConfigDrawerBlock);
     // the card's open action raises an explicit drawer request below, while

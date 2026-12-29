@@ -625,11 +625,17 @@ def public_block(doc: dict[str, Any]) -> dict[str, Any]:
         # again (the block was reset to pending). Public so the UI can show
         # the draft in the form while the block is unsubmitted.
         out["draftValues"] = draft
+    if doc.get("hidden") is True:
+        # Soft-retired block (a feature switched off): still resolvable by id
+        # for the message that references it, but never listed or rendered.
+        out["hidden"] = True
     return out
 
 
 def block_visible(doc: dict[str, Any], principal: Any) -> bool:
     """Same visibility rule as jobs: tenant always; end-user rows also by user."""
+    if doc.get("hidden") is True:
+        return False
     if str(doc.get("main_id") or "") != str(getattr(principal, "main_id", "") or ""):
         return False
     if str(getattr(principal, "kind", "") or "") == "admin_service":
@@ -754,7 +760,7 @@ async def list_blocks(
         cap = 200
     cursor = _collection().find(query).sort([("created_at", 1), ("_id", 1)]).limit(cap)
     docs = await cursor.to_list(length=cap)
-    return [public_block(doc) for doc in docs]
+    return [public_block(doc) for doc in docs if not (isinstance(doc, dict) and doc.get("hidden") is True)]
 
 
 async def upsert_block(

@@ -8,7 +8,6 @@
  * cards visible after the turn ends, a reply is sent or the page is reloaded.
  */
 import { isTerminalState } from './specs'
-import { isRetiredBlockId } from './retiredBlocks'
 
 export interface HydratableMessageBlock {
   id?: unknown
@@ -48,7 +47,6 @@ export function shouldHydrateMessageBlock(
   if (!block || typeof block !== 'object') return false
   const id = typeof block.id === 'string' ? block.id.trim() : ''
   if (!id) return false
-  if (isRetiredBlockId(id)) return false
   if (scope.directiveIds.has(id)) return false
   const mid = String(scope.messageId || '').trim()
   if (mid) return String(block.messageId || '') === mid

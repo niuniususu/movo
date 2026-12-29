@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "image-design",
   "name": "通用视觉设计",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "把文本、文档或参考图整理成可确认的视觉设计需求，按用户选择的风格生成并登记图片资产。",
   "mode": "composed",
   "agentKey": "image-designer",

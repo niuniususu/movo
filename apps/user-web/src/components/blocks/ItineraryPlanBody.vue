@@ -48,11 +48,11 @@ const revisePrompt = computed(() => asString(payload.value.revisePrompt).trim() 
 /**
  * Prompt sent when an already-confirmed plan is edited and confirmed again.
  * It must read as an explicit "regenerate now": otherwise the agent may treat
- * a similar plan as the same version and skip `roadbook_generate`.
+ * a similar plan as the same version and skip the downstream generation tool.
  */
 const resubmitPrompt = computed(() =>
   asString(payload.value.resubmitPrompt).trim()
-  || '我已修改并重新确认行程规划（同一张行程规划块的本次提交，改版内容见 [块提交] 的 values.plan/trip）。请立即调用 roadbook_generate，planBlockId 使用本块，按本次提交的行程重新生成一版路书；这是用户明确的重提交，必须生成新版本，不要再次询问，也不要因为与上一版相似而跳过。',
+  || '我已修改并重新确认行程规划（同一张行程规划块的本次提交，改版内容见 [块提交] 的 values.plan/trip）。请立即按本次提交的行程继续后续生成（planBlockId 使用本块）；这是用户明确的重提交，必须生成新版本，不要再次询问，也不要因为与上一版相似而跳过。',
 )
 
 // ---------------- state / response ----------------

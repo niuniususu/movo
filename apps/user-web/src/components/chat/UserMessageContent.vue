@@ -10,7 +10,6 @@ import InteractionSubmission from '../interaction/InteractionSubmission.vue'
 import { parseInteractionSubmission } from '../interaction/interactionSubmission'
 import BlockSubmissionMessage from '../blocks/BlockSubmissionMessage.vue'
 import { parseBlockSubmission } from '../../blocks/blockSubmission'
-import { isRetiredBlockId } from '../../blocks/retiredBlocks'
 import ComponentActionMessage from './structured/ComponentActionMessage.vue'
 import ArtifactCommentsMessage from './structured/ArtifactCommentsMessage.vue'
 import A2uiActionMessage from './structured/A2uiActionMessage.vue'
@@ -61,19 +60,13 @@ const submission = computed(() => (props.message.question_answer ? null : parseI
 // Standard-block submissions (`[块提交] {json}` appended to the follow-up prompt)
 // are also a machine contract the agent must receive verbatim. Render them as a
 // readable receipt card; the original text stays in `message.content`.
-// Submissions of a retired card family (pre-trip mock booking) keep their
-// readable prefix as a plain bubble instead of a receipt card.
 const parsedBlockSubmission = computed(() => {
   if (props.message.question_answer || submission.value) return null
   return parseBlockSubmission(props.message.content)
 })
 const blockSubmission = computed(() => {
   const parsed = parsedBlockSubmission.value
-  return parsed && !isRetiredBlockId(parsed.blockId) ? parsed : null
-})
-const retiredSubmission = computed(() => {
-  const parsed = parsedBlockSubmission.value
-  return parsed && isRetiredBlockId(parsed.blockId) ? parsed : null
+  return parsed || null
 })
 // Display-only cards for the other machine-shaped user messages. The text
 // itself is untouched, so the agent still receives / history still stores the
@@ -82,7 +75,7 @@ const retiredSubmission = computed(() => {
 // Malformed [路书批注] payloads degrade to a readable receipt (degraded: true);
 // other malformed payloads return null here and keep the original blue bubble.
 const structured = computed(() => {
-  if (props.message.question_answer || submission.value || blockSubmission.value || retiredSubmission.value) return null
+  if (props.message.question_answer || submission.value || blockSubmission.value) return null
   return parseStructuredMessage(props.message.content)
 })
 const componentAction = computed(() => (structured.value?.kind === 'component-action' ? structured.value.payload : null))
@@ -92,7 +85,7 @@ const a2uiAction = computed(() => (structured.value?.kind === 'a2ui-action' ? st
 // structured protocol above) must never be rendered as HTML source text in
 // the blue bubble. The original content still goes to the agent verbatim.
 const omittedDocumentLength = computed(() => {
-  if (props.message.question_answer || submission.value || blockSubmission.value || retiredSubmission.value || structured.value) return 0
+  if (props.message.question_answer || submission.value || blockSubmission.value || structured.value) return 0
   const raw = String(props.message.content || '')
   return containsRawHtmlDocument(raw) ? raw.length : 0
 })
@@ -125,9 +118,6 @@ function normalizeUserContent(content: string): string {
     :content="message.content"
     :auth-token="authToken"
   />
-  <div v-else-if="retiredSubmission" class="rounded-2xl rounded-br-sm bg-blue-50 p-4 shadow-sm">
-    <CollapsibleUserText :text="retiredSubmission.prefix || '已提交选择'" :locale="locale" />
-  </div>
   <ComponentActionMessage
     v-else-if="componentAction"
     :payload="componentAction"
