@@ -10,7 +10,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { BlockEnvelope, BlockSubmit } from '../../blocks/types'
 import { asArray, asRecord, asString, isHttpUrl, isRecord, makeUid } from './blockForm'
 
-const props = defineProps<{ block: BlockEnvelope }>()
+const props = defineProps<{ block: BlockEnvelope; hideTitle?: boolean }>()
 
 const emit = defineEmits<{
   (e: 'submit', payload: BlockSubmit): void
@@ -22,13 +22,22 @@ const metaTitle = computed(() => asString(props.block && props.block.meta && pro
 const metaSubtitle = computed(() => asString(props.block && props.block.meta && props.block.meta.subtitle).trim())
 
 // ---------------- payload-level copy ----------------
-const payloadTitle = computed(() => asString(payload.value.title).trim())
-const payloadSubtitle = computed(() => asString(payload.value.subtitle).trim())
+const payloadTitle = computed(() => {
+  const own = asString(payload.value.title).trim()
+  if (own) return own
+  return asString(asRecord(payload.value.plan).title).trim()
+})
+const payloadSubtitle = computed(() => {
+  const own = asString(payload.value.subtitle).trim()
+  if (own) return own
+  return asString(asRecord(payload.value.plan).subtitle).trim()
+})
+const planSummary = computed(() => asString(asRecord(payload.value.plan).summary).trim())
 const templateName = computed(() => asString(payload.value.templateName).trim())
 const templateId = computed(() => asString(payload.value.templateId).trim())
 const revisionNote = computed(() => asString(payload.value.revisionNote).trim())
 /** 抽屉标题已显示 meta.title / meta.subtitle；正文只在 payload 提供了不同文案时再展示。 */
-const showPayloadTitle = computed(() => payloadTitle.value !== '' && payloadTitle.value !== metaTitle.value)
+const showPayloadTitle = computed(() => !props.hideTitle && payloadTitle.value !== '' && payloadTitle.value !== metaTitle.value)
 const showPayloadSubtitle = computed(() => payloadSubtitle.value !== '' && payloadSubtitle.value !== metaSubtitle.value)
 
 const confirmLabel = computed(() => asString(payload.value.confirmLabel).trim() || '确认行程，生成路书')
@@ -105,6 +114,9 @@ const receipt = computed<PlanReceipt>(() => {
 
 // ---------------- trip overview chips ----------------
 function textList(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return value.split(/[,，、;；]/).map((item) => item.trim()).filter((item) => item !== '')
+  }
   return asArray(value).map((item) => asString(item).trim()).filter((item) => item !== '')
 }
 
@@ -113,6 +125,7 @@ const trip = computed(() => {
   const fromPayload = asRecord(payload.value.trip)
   return Object.keys(fromPayload).length ? fromPayload : asRecord(asRecord(payload.value.plan).trip)
 })
+const tripNotes = computed(() => asString(trip.value.notes).trim())
 interface TripChip { key: string; label: string; value: string }
 const tripChips = computed<TripChip[]>(() => {
   const t = trip.value
@@ -122,7 +135,9 @@ const tripChips = computed<TripChip[]>(() => {
     if (text) chips.push({ key, label, value: text })
   }
   add('destination', '目的地', asString(t.destination))
-  add('dateRange', '日期', asString(t.dateRange))
+  const dateRangeText = asString(t.dateRange).trim()
+    || [asString(t.startDate).trim(), asString(t.endDate).trim()].filter(Boolean).join(' – ')
+  add('dateRange', '日期', dateRangeText)
   const daysRaw = t.days
   const daysNum = typeof daysRaw === 'number' ? daysRaw : Number(asString(daysRaw).trim())
   if (Number.isFinite(daysNum) && daysNum > 0) add('days', '天数', `${daysNum} 天`)
@@ -155,7 +170,7 @@ const ITEM_KINDS: Record<string, { icon: string; label: string }> = {
 }
 
 interface PlanItemView { time: string; title: string; detail: string; kind: string; icon: string; kindLabel: string }
-interface PlanDayView { key: string; day: number; date: string; city: string; theme: string; tip: string; items: PlanItemView[] }
+interface PlanDayView { key: string; day: number; date: string; city: string; title: string; theme: string; tip: string; items: PlanItemView[] }
 
 function normalizeDayNumber(raw: unknown, fallback: number): number {
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw)
@@ -169,8 +184,10 @@ function normalizePlanDay(raw: Record<string, any>, index: number): PlanDayView 
   for (const itemRaw of asArray(raw.items)) {
     if (!isRecord(itemRaw)) continue
     const time = asString(itemRaw.time).trim()
-    const title = asString(itemRaw.title).trim()
-    const detail = asString(itemRaw.detail).trim()
+    // Older roadbook prompts wrote { name, note } for schedule items; newer
+    // ones write { title, detail }. Read both shapes so nothing is dropped.
+    const title = (asString(itemRaw.title).trim() || asString(itemRaw.name).trim())
+    const detail = (asString(itemRaw.detail).trim() || asString(itemRaw.note).trim() || asString(itemRaw.description).trim())
     if (!time && !title && !detail) continue
     const rawKind = asString(itemRaw.kind).trim().toLowerCase()
     const kindMeta = ITEM_KINDS[rawKind] || ITEM_KINDS.other
@@ -183,15 +200,17 @@ function normalizePlanDay(raw: Record<string, any>, index: number): PlanDayView 
       kindLabel: kindMeta.label,
     })
   }
+  const rawTitle = asString(raw.title).trim().replace(/^day\s*\d+\s*[·:：\-—]?\s*/i, '').trim()
+  const rawTheme = asString(raw.theme).trim()
+  const title = rawTitle || rawTheme
   return {
     key: `${day}-${index}`,
     day,
     date: asString(raw.date).trim(),
     city: asString(raw.city).trim(),
-    // Plans written by newer prompts carry a single `title` per day
-    // (e.g. "Day2 太行山自然风光（陵川）") instead of city/theme; fall back to
-    // it so the drawer header and the compact preview stay informative.
-    theme: asString(raw.theme).trim() || asString(raw.title).trim().replace(/^day\s*\d+\s*[·:：\-—]?\s*/i, '').trim(),
+    title,
+    // Keep the theme as a secondary line only when a distinct title exists.
+    theme: rawTitle ? (rawTheme && rawTheme !== rawTitle ? rawTheme : '') : '',
     tip: asString(raw.tip).trim(),
     items,
   }
@@ -219,7 +238,7 @@ const routeNodes = computed<RouteNodeView[]>(() => {
 interface NavLegView { from: string; to: string; mode: string; duration: string; distance: string; tip: string }
 const navLegs = computed<NavLegView[]>(() => {
   if (!plan.value) return []
-  return asArray(plan.value.navigation)
+  const normalize = (value: unknown): NavLegView[] => asArray(value)
     .filter(isRecord)
     .map((raw) => ({
       from: asString(raw.from).trim(),
@@ -227,9 +246,14 @@ const navLegs = computed<NavLegView[]>(() => {
       mode: asString(raw.mode).trim(),
       duration: asString(raw.duration).trim(),
       distance: asString(raw.distance).trim(),
-      tip: asString(raw.tip).trim(),
+      tip: (asString(raw.tip).trim() || asString(raw.note).trim() || asString(raw.description).trim()),
     }))
     .filter((leg) => leg.from !== '' || leg.to !== '')
+  const topLevel = normalize(plan.value.navigation)
+  if (topLevel.length) return topLevel
+  // Older plans attach each leg to its day (days[].navigation) instead of
+  // plan.navigation; collect them so the drawer still shows transport details.
+  return asArray(plan.value.days).filter(isRecord).flatMap((day) => normalize(day.navigation))
 })
 
 // ---------------- practical info ----------------
@@ -389,8 +413,8 @@ function buildDraftFromPayload(): PlanDraft {
     for (const rawItem of asArray(rawDay.items)) {
       if (!isRecord(rawItem)) continue
       const time = asString(rawItem.time)
-      const title = asString(rawItem.title)
-      const detail = asString(rawItem.detail)
+      const title = asString(rawItem.title) || asString(rawItem.name)
+      const detail = asString(rawItem.detail) || asString(rawItem.note)
       // Mirror the read-only view: completely empty placeholder rows are not shown and not editable.
       if (!time.trim() && !title.trim() && !detail.trim()) continue
       items.push({
@@ -404,7 +428,7 @@ function buildDraftFromPayload(): PlanDraft {
     return {
       date: asString(rawDay.date),
       city: asString(rawDay.city),
-      theme: asString(rawDay.theme),
+      theme: asString(rawDay.theme) || asString(rawDay.title).replace(/^day\s*\d+\s*[·:：\-—]?\s*/i, '').trim(),
       tip: asString(rawDay.tip),
       items,
       origin: cloneJson(rawDay),
@@ -789,6 +813,11 @@ watch(canModify, (can) => {
           :title="templateId ? '模板 ID：' + templateId : undefined"
         >模板：{{ templateName }}</span>
       </header>
+      <p v-if="planSummary" class="plan__summary" data-plan-summary>{{ planSummary }}</p>
+      <p v-if="tripNotes" class="plan__notes" data-plan-notes>
+        <span class="plan__notes-label">出行说明</span>
+        <span class="plan__notes-text">{{ tripNotes }}</span>
+      </p>
 
       <ul v-if="tripChips.length" class="plan-trip" aria-label="行程概览">
         <li
@@ -817,7 +846,8 @@ watch(canModify, (can) => {
                 <span v-if="day.date" class="plan-day__date">{{ day.date }}</span>
                 <span v-if="day.city" class="plan-day__city">{{ day.city }}</span>
               </header>
-              <p v-if="day.theme" class="plan-day__theme">{{ day.theme }}</p>
+              <p v-if="day.title" class="plan-day__theme">{{ day.title }}</p>
+              <p v-if="day.theme" class="plan-day__subtheme" data-plan-day-theme>{{ day.theme }}</p>
               <ol v-if="day.items.length" class="plan-items">
                 <li
                   v-for="(item, ii) in day.items"
@@ -1105,6 +1135,34 @@ watch(canModify, (can) => {
 .plan-day__date { font-size: 12px; color: var(--m-muted, #6b7280); font-variant-numeric: tabular-nums; }
 .plan-day__city { font-size: 12.5px; font-weight: 600; color: var(--m-text, #111827); }
 .plan-day__theme { margin: 4px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--m-muted, #6b7280); }
+.plan-day__subtheme { margin: 2px 0 0; font-size: 12px; line-height: 1.55; color: var(--m-muted, #6b7280); }
+.plan__summary {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--m-border, #e5e7eb);
+  border-radius: var(--m-radius-sm, 8px);
+  background: var(--m-bg-subtle, #f9fafb);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--m-text, #111827);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.plan__notes {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--m-warning-border, #fde68a);
+  border-radius: var(--m-radius-sm, 8px);
+  background: var(--m-warning-soft, #fffbeb);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--m-text, #111827);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.plan__notes-label { flex: none; font-weight: 600; color: var(--m-muted, #6b7280); }
 .plan-items { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .plan-item { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
 .plan-item__icon { flex: none; width: 18px; text-align: center; font-size: 14px; line-height: 1.5; }

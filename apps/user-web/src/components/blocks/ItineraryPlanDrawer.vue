@@ -32,8 +32,19 @@ const emit = defineEmits<{
 }>()
 
 const meta = computed(() => asRecord(props.block && props.block.meta))
-const title = computed(() => asString(meta.value.title).trim() || '行程规划')
-const subtitle = computed(() => asString(meta.value.subtitle).trim())
+const title = computed(() => {
+  const payload = asRecord(props.block && props.block.payload)
+  const ownTitle = asString(payload.title).trim()
+  if (ownTitle) return ownTitle
+  const planTitle = asString(asRecord(payload.plan).title).trim()
+  if (planTitle) return planTitle
+  return asString(meta.value.title).trim() || '行程规划'
+})
+const subtitle = computed(() => {
+  const own = asString(meta.value.subtitle).trim()
+  if (own) return own
+  return asString(asRecord(asRecord(props.block && props.block.payload).plan).subtitle).trim()
+})
 const stateKey = computed(() => asString(props.block && props.block.state).trim() || 'pending')
 
 const open = ref(false)
@@ -173,7 +184,7 @@ onBeforeUnmount(() => {
           </button>
         </header>
         <div class="pd-body">
-          <ItineraryPlanBody :block="block" @submit="onBodySubmit" />
+          <ItineraryPlanBody :block="block" hide-title @submit="onBodySubmit" />
           <div v-if="submitError" class="pd-alert" role="alert" data-plan-drawer-error>
             <span class="pd-alert__text">提交失败：{{ submitError }}</span>
             <button type="button" class="pd-alert__retry" data-plan-retry :disabled="Boolean(submitting)" @click="retrySubmit">

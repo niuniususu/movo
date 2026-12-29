@@ -42,7 +42,7 @@ const heroTitle = computed(() => {
   return value && value !== asString(meta.value.title).trim() ? value : ''
 })
 const lead = computed(() => {
-  const value = asString(payload.value.subtitle).trim() || asString(plan.value.subtitle).trim()
+  const value = asString(payload.value.subtitle).trim() || asString(plan.value.subtitle).trim() || asString(plan.value.summary).trim()
   return value && value !== asString(meta.value.subtitle).trim() ? value : ''
 })
 const feedback = computed(() => {
@@ -93,7 +93,8 @@ const visibleDays = computed(() => days.value.slice(0, MAX_PREVIEW_DAYS).map((da
     const kind = asString(item.kind).trim().toLowerCase()
     return {
       label: ITEM_KIND_LABEL[kind] || '安排',
-      title: asString(item.title).trim() || asString(item.detail).trim(),
+      title: asString(item.title).trim() || asString(item.name).trim()
+        || asString(item.detail).trim() || asString(item.note).trim(),
       time: asString(item.time).trim(),
     }
   }).filter((item) => item.title)

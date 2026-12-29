@@ -765,3 +765,16 @@ collectMessageCards(state) -> MessageCard[]
 - **验证**：`tests/config-drawer.test.ts` 新增 surface claim 单测 → 14 passed；user-web typecheck 0；重建部署（自动 gateway reload）。浏览器实测：
   - 会话 `6b3353a29b9cdc5f9d4706ac`（config submitted + itinerary-plan pending）：`[data-drawer-trigger-root]` 仅 1 个、文本「配置 2」；打开行程抽屉后点对话区 (150,400) → plan drawer 关闭、overlay=0；再打开点「确认行程，生成路书」→ 0.8s 内抽屉关闭；全程触发器保持 1 个。
   - 会话 `6b33515d9b9cdc5f9d47062d`（v19）：之前同样 1 个触发器；截图为 `shots/unique-trigger-after-build.png`。
+
+
+## 20. 第十五轮：行程抽屉全量展示兼容旧版 payload（2026-12-29 14:40–14:48）
+
+- 现象：用户打开已确认的旧会话 `6b334fb89b9cdc5f9d470548` 行程抽屉，每日只剩「第 N 天 / 日期 / 主题」，看不到任何景点与说明；卡片预览也只剩标题。
+- 根因：该会话由旧提示词生成，payload 形状是 `days[].title + days[].theme + items[{kind,name,note,time?}] + days[].navigation[{from,to,note}]`、`plan.summary`、`trip.notes`、`trip.interests` 为逗号字符串；而抽屉/预览只认新形状 `items[{title,detail}]`、`plan.navigation`、数组 interests、`trip.dateRange`、`payload.title`。旧字段被静默丢弃 → 空抽屉。
+- 修复（只读兼容两种 shape）：
+  - `ItineraryPlanBody.vue`：items 标题读 `title || name`、说明读 `detail || note || description`；每日同时渲染 `title`（主标题，去掉 DayN 前缀）与 `theme`（副标题）；`planSummary` 渲染为摘要条 `[data-plan-summary]`；`trip.notes` 渲染为「出行说明」条 `[data-plan-notes]`；`plan.navigation` 为空时聚合 `days[].navigation`（字段 `tip || note`）；`tripChips` 日期支持 `startDate – endDate`；`interests` 支持字符串；草稿编辑同样兼容 `name/note`；`payloadTitle/Subtitle` 回退 `plan.title/subtitle`。
+  - `ItineraryPlanDrawer.vue`：标题回退顺序 `payload.title → plan.title → meta.title → 行程规划`，抽屉里向 Body 传 `hide-title` 避免重复显示同一标题。
+  - `ItineraryPlanBlock.vue`：预览 items 读 `title || name || detail || note`；lead 回退 `plan.summary`（旧会话卡片预览从 0 条→18 条可见 item，含每日前 3 条 + 还有 N 项）。
+- 真实验证：`6b334fb89b9cdc5f9d470548`（旧 shape、已提交）：抽屉标题「山西晋城 3 天行程规划：太行山水与古堡人文」，摘要「以王莽岭、皇城相府为两大核心…」，出行说明、8 个概览 chip（含日期 2027-01-01、兴趣）、每日主题 + day.title、12 条 items（皇城相府/王莽岭/锡崖沟等标题+门票与开放时间说明）、3 条 navigation（晋城市区 → 皇城相府/王莽岭/晋城站）。截图 `shots/itinerary-drawer-legacy-fixed.png`、结果 `itinerary-drawer-legacy.json`。
+- 说明：该会话里有两个几乎相同的 itinerary-plan 块（`roadbook_plan_jc7k` / `roadbook_plan_jc7m`，旧模型重复创建历史数据），只读不改历史块；现在单触发器「配置 3」列出 2 个行程 + 1 个配置。触发器仍为 1 个（上一轮 5c6d5c18 已修）。
+- user-web typecheck 0；重建部署 + gateway reload。
