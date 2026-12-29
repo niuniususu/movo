@@ -1,70 +1,141 @@
-"""Pure-logic tests for default-chat -> business-agent intent routing."""
+"""Tests for model-decided default-chat business-agent routing."""
 from __future__ import annotations
 
+import json
 import unittest
+from unittest.mock import AsyncMock, patch
 
-from app.business_agents import _intent_documents, _candidate_score, pick_routing_candidate, routing_metadata
+from app.business_agent_routing import (
+    build_routing_payload,
+    parse_agent_decision,
+    routing_system_prompt,
+)
+from app.business_agents import auto_route_agent, routing_metadata
 
 
-def _candidate(name, keywords, examples=(), capabilities=(), description=''):
-    agent = {
-        'name': name,
-        'description': description,
-        'entry': {
-            'routing': {'enabled': True, 'keywords': list(keywords)},
-            'examples': list(examples),
-            'capabilities': [{'title': t, 'description': d, 'prompt': p} for t, d, p in capabilities],
+def _agent(key="image-designer", name="视觉设计师"):
+    return {
+        "key": key,
+        "name": name,
+        "description": "海报、封面等视觉设计",
+        "entry": {
+            "routing": {"enabled": True, "keywords": ["海报", "封面"]},
+            "capabilities": [{"title": "旅行海报", "description": "生成旅行海报", "prompt": "帮我做一张旅行海报"}],
+            "examples": ["给云南线路做一张旅行海报"],
         },
     }
-    meta = routing_metadata(agent)
-    meta['documents'] = _intent_documents(agent, meta)
-    return {'agent': agent, 'meta': meta}
 
 
-class RoutingTests(unittest.TestCase):
-    def setUp(self):
-        self.candidates = [
-            _candidate(
-                '视觉设计师',
-                ['海报', '封面', '配图', '主视觉', '视觉设计', '做一张图', '设计一张'],
-                examples=['帮我给云南 5 天 4 晚慢游线路做一张旅行海报，主标题「云南慢游」，亮点苍山洱海、丽江古城。'],
-                capabilities=[('云南旅行海报', '按所选风格与比例生成一张旅行主题海报，先在设计配置抽屉确认。', '生成海报')],
-                description='面向旅游、科技产品、餐饮美食与社媒营销的通用视觉设计 Agent：先确认需求，再生成图片。',
-            ),
-            _candidate(
-                '路书规划师',
-                ['路书', '行程规划', '旅行攻略'],
-                examples=['帮我规划一次云南旅行：从杭州出发，2027年3月18日出发，5天4晚，2人同行，预算舒适，节奏轻松。'],
-            ),
-        ]
-
-    def test_generic_table_request_does_not_route_to_image_designer(self):
-        text = '帮我做一个 表格 盘点今年 最热门的游戏榜单'
-        self.assertIsNone(pick_routing_candidate(self.candidates, text))
-
-    def test_short_message_sharing_one_bigram_does_not_route(self):
-        self.assertIsNone(pick_routing_candidate(self.candidates, '帮我生成一个图表'))
-        self.assertIsNone(pick_routing_candidate(self.candidates, '做个表格'))
-
-    def test_explicit_keyword_still_routes(self):
-        picked = pick_routing_candidate(self.candidates, '帮我做一张云南旅行海报')
-        self.assertEqual(picked['name'], '视觉设计师')
-
-    def test_agent_name_still_routes(self):
-        picked = pick_routing_candidate(self.candidates, '请让路书规划师帮我看看')
-        self.assertEqual(picked['name'], '路书规划师')
-
-    def test_near_verbatim_example_prompt_routes(self):
-        text = '帮我规划一次云南旅行：从杭州出发，2027年3月18日出发，5天4晚，2人同行，预算舒适，节奏轻松。'
-        picked = pick_routing_candidate(self.candidates, text)
-        self.assertEqual(picked['name'], '路书规划师')
-
-    def test_keyword_documents_are_not_used_for_fuzzy_overlap(self):
-        candidate = self.candidates[0]
-        self.assertNotIn('做一张图', candidate['meta']['documents'])
-        score, qualifies = _candidate_score('帮我做一个 表格 盘点今年 最热门的游戏榜单', candidate['agent'], candidate['meta'])
-        self.assertFalse(qualifies)
+def _candidate(agent):
+    return {"agent": agent, "meta": routing_metadata(agent)}
 
 
-if __name__ == '__main__':
+class RoutingPromptTests(unittest.TestCase):
+    def test_prompt_tells_model_generic_chart_and_table_go_to_generic(self):
+        prompt = routing_system_prompt()
+        self.assertIn("tables, charts", prompt)
+        self.assertIn("generic", prompt)
+        self.assertIn("agentKey", prompt)
+
+    def test_payload_contains_catalog_message_context_and_binding(self):
+        payload = build_routing_payload(
+            text="帮我做一个表格",
+            options=[_candidate(_agent())],
+            current_agent_key="image-designer",
+            recent_messages=[{"role": "user", "content": "你好"}],
+        )
+        self.assertEqual(payload["userMessage"], "帮我做一个表格")
+        self.assertEqual(payload["currentAgentKey"], "image-designer")
+        self.assertEqual(payload["candidates"][0]["key"], "image-designer")
+        self.assertEqual(payload["recentMessages"][0]["content"], "你好")
+
+
+class DecisionParseTests(unittest.TestCase):
+    def test_valid_agent_key(self):
+        ok, key = parse_agent_decision('{"agentKey":"image-designer","reason":"poster"}', {"image-designer"})
+        self.assertTrue(ok)
+        self.assertEqual(key, "image-designer")
+
+    def test_null_or_generic_means_generic_assistant(self):
+        for raw in ('{"agentKey":null}', '{"agentKey":"null"}', '{"agentKey":"generic"}', '{"agentKey":""}'):
+            ok, key = parse_agent_decision(raw, {"image-designer"})
+            self.assertTrue(ok, raw)
+            self.assertEqual(key, "", raw)
+
+    def test_fenced_json_is_accepted(self):
+        raw = '```json\n{"agentKey":"image-designer"}\n```'
+        self.assertEqual(parse_agent_decision(raw, {"image-designer"}), (True, "image-designer"))
+
+    def test_unknown_key_or_garbage_is_invalid(self):
+        self.assertEqual(parse_agent_decision('{"agentKey":"made-up"}', {"image-designer"}), (False, ""))
+        self.assertEqual(parse_agent_decision("I think poster", {"image-designer"}), (False, ""))
+
+
+class AutoRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_decision_selects_business_agent(self):
+        agent = _agent()
+        with (
+            patch("app.business_agents._continuation_agent", AsyncMock(return_value=None)),
+            patch("app.business_agents.conversation_agent", AsyncMock(return_value=None)),
+            patch("app.business_agents.routing_candidates", AsyncMock(return_value=[_candidate(agent)])),
+            patch("app.business_agent_routing.recent_routing_messages", AsyncMock(return_value=[])),
+            patch("app.business_agent_routing.classify_agent_with_model", AsyncMock(return_value=(True, "image-designer", "poster"))) as classify,
+        ):
+            picked = await auto_route_agent("tenant", "conv", "帮我做一张云南旅行海报", model_instance_id="model-1")
+        self.assertEqual(picked, agent)
+        self.assertEqual(classify.await_args.kwargs["model_instance_id"], "model-1")
+
+    async def test_model_can_keep_generic_assistant(self):
+        agent = _agent()
+        with (
+            patch("app.business_agents._continuation_agent", AsyncMock(return_value=None)),
+            patch("app.business_agents.conversation_agent", AsyncMock(return_value=None)),
+            patch("app.business_agents.routing_candidates", AsyncMock(return_value=[_candidate(agent)])),
+            patch("app.business_agent_routing.recent_routing_messages", AsyncMock(return_value=[])),
+            patch("app.business_agent_routing.classify_agent_with_model", AsyncMock(return_value=(True, "", "generic table"))),
+        ):
+            picked = await auto_route_agent("tenant", "conv", "帮我做一个表格 盘点今年最热门的游戏榜单")
+        self.assertIsNone(picked)
+
+    async def test_invalid_model_answer_keeps_current_binding_without_guessing(self):
+        bound = _agent("travel-roadbook", "路书规划师")
+        with (
+            patch("app.business_agents._continuation_agent", AsyncMock(return_value=None)),
+            patch("app.business_agents.conversation_agent", AsyncMock(return_value={"agent_key": "travel-roadbook"})),
+            patch("app.business_agents.load_published_agent", AsyncMock(return_value=bound)),
+            patch("app.business_agents.routing_candidates", AsyncMock(return_value=[])),
+            patch("app.business_agent_routing.recent_routing_messages", AsyncMock(return_value=[])),
+            patch("app.business_agent_routing.classify_agent_with_model", AsyncMock(return_value=(False, "", ""))),
+        ):
+            picked = await auto_route_agent("tenant", "conv", "再来一张")
+        self.assertEqual(picked, bound)
+
+    async def test_model_failure_keeps_current_binding(self):
+        bound = _agent("travel-roadbook", "路书规划师")
+        with (
+            patch("app.business_agents._continuation_agent", AsyncMock(return_value=None)),
+            patch("app.business_agents.conversation_agent", AsyncMock(return_value={"agent_key": "travel-roadbook"})),
+            patch("app.business_agents.load_published_agent", AsyncMock(return_value=bound)),
+            patch("app.business_agents.routing_candidates", AsyncMock(return_value=[])),
+            patch("app.business_agent_routing.recent_routing_messages", AsyncMock(return_value=[])),
+            patch("app.business_agent_routing.classify_agent_with_model", AsyncMock(side_effect=TimeoutError("slow"))),
+        ):
+            picked = await auto_route_agent("tenant", "conv", "继续")
+        self.assertEqual(picked, bound)
+
+    async def test_block_submission_goes_to_block_owner_without_model_call(self):
+        owner = _agent("travel-roadbook", "路书规划师")
+        with (
+            patch("app.business_agents._continuation_agent", AsyncMock(return_value=owner)) as cont,
+            patch("app.business_agents.routing_candidates", AsyncMock(return_value=[])) as candidates,
+            patch("app.business_agent_routing.classify_agent_with_model", AsyncMock()) as classify,
+        ):
+            picked = await auto_route_agent("tenant", "conv", '[块提交] {"blockId":"roadbook_x","actionKey":"confirm"}')
+        self.assertEqual(picked, owner)
+        cont.assert_awaited_once()
+        candidates.assert_not_awaited()
+        classify.assert_not_awaited()
+
+
+if __name__ == "__main__":
     unittest.main()

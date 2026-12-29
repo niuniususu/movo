@@ -23,6 +23,12 @@
 - 修复：`_intent_documents` 不再把 keywords 放进模糊匹配文档；模糊路由要求消息 ≥6 个 bigram、与文档共享 ≥4 个 bigram 且 overlap ≥0.6；显式关键词命中与 Agent 名称命中保持不变。新增 `tests/test_routing_unit.py`（6 passed）。
 - 验证：chat-api 镜像重建后，默认对话发「请用 A2UI 做一张柱状图卡片…」→ 生成 `a2ui` 块；追问导出 CSV → 生成 `file` 块，未绑定任何业务 Agent。误路由的会话 `6b331e8eb24fded2186d5b17` 已解绑，误生成的 config-drawer 块置为 cancelled。
 
+### 第六轮（业务 Agent 选择改为模型决策，2026-12-29 11:10）
+- 按用户要求，默认对话的自动路由**不再做关键词/规则/bigram 匹配**：删除 `INTENT_ROUTES`、`detect_business_intent`、`pick_routing_candidate`、`_candidate_score` 等启发式；`auto_route_agent` 改为调用当前会话配置的 chat 模型，把用户本轮消息、最近 6 条对话、当前绑定 Agent 与 routing-enabled Agent 的公开目录（name/description/keywords/capabilities/examples）交给模型，输出 `{"agentKey": key|null, "reason"}`。
+- 新模块 `app/business_agent_routing.py`：严格 JSON 解析、12s 超时、仅允许目录中的 key；模型失败/超时/返回非法 key 时保持当前绑定或通用助手，**不猜**。`[块提交]`/旧事件文本仍按块归属确定性回原 Agent，不经过模型。
+- 管理员配置页 entryHint 文案改为「模型决策，keywords 只是给模型的提示，不做规则匹配」。
+- 验证：默认对话发「帮我做一个表格 盘点今年最热门的游戏榜单，用图表展示」→ 未绑定任何业务 Agent（模型选 generic），产出 ECharts 图表 + `2026年最热门游戏榜单.xlsx` 文件卡（会话 `6b332235a3cd48118c7924f3`）；发「帮我做一张云南旅行海报，主标题云南慢游」→ 模型选中 `image-designer`，产出待确认 `config-drawer`（会话 `6b332429a3cd48118c792582`）。`tests/test_routing_unit.py` 11 passed。
+
 ## 仍未做
 
 ### 协议 / 运行时

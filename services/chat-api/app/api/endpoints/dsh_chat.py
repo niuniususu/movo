@@ -301,7 +301,10 @@ async def _start_chat_completions(
         # continuations keep the conversation's bound agent; generic chat
         # questions still stay with the default assistant.
         from app.business_agents import auto_route_agent
-        agent = await auto_route_agent(tenant_id, conversation_id, text)
+        requested_model_id = str(request.model_id or output_spec.get("model_id") or "").strip() or None
+        agent = await auto_route_agent(
+            tenant_id, conversation_id, text, model_instance_id=requested_model_id,
+        )
     selected_skill_id = str(output_spec.get("selected_skill_id") or output_spec.get("selectedSkillId") or "").strip()
     if not selected_skill_id and agent:
         selected_skill_id = str(agent.get("default_skill_id") or "").strip()
