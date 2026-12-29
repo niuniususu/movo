@@ -14,6 +14,7 @@ price is a local mock quote and the receipt says so explicitly.
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 from datetime import datetime, timezone
 from typing import Any
@@ -33,6 +34,12 @@ logger = logging.getLogger(__name__)
 OPTIONS_PREFIX = "roadbook_booking_"
 RECEIPT_PREFIX = "roadbook_booking_done_"
 FOLLOW_UP_PROMPT = "我已选择要预订的项目（见 [块提交]），请为所选项目生成模拟预订结果。"
+BOOKING_ENABLED_ENV = "MOVO_ROADBOOK_BOOKING"
+
+
+def booking_enabled() -> bool:
+    """Pre-trip booking cards are temporarily retired; opt back in via env."""
+    return os.environ.get(BOOKING_ENABLED_ENV, "0").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _failure(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -372,6 +379,15 @@ async def _render_book(args: dict[str, Any], context: Any) -> dict[str, Any]:
 
 async def roadbook_booking(arguments: dict[str, Any], context: Any) -> dict[str, Any]:
     args = arguments if isinstance(arguments, dict) else {}
+    if not booking_enabled():
+        return _failure(
+            "booking_disabled",
+            "行前预订（模拟）暂时下线，不生成预订选项卡或回执。",
+            next=(
+                "不要调用本工具，也不要向用户提及预订卡；路书完成后用 2–3 句话说明亮点并提示可打开路书编辑、评论或导出。"
+                "用户主动询问预订时，如实说明该功能暂时不可用。"
+            ),
+        )
     op = str(args.get("op") or "options").strip().lower()
     try:
         if op in ("options", "show", "offer", "offers"):

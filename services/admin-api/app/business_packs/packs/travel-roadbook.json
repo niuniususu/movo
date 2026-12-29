@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "travel-roadbook",
   "name": "旅行路书",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "把用户需求或上传的行程文档整理成结构化行程，确认后生成可编辑路书，并可继续生成行前采购清单。",
   "mode": "composed",
   "agentKey": "travel-roadbook",
@@ -51,25 +51,20 @@
       "goal": "基于已确认的行程规划生成可编辑路书，并在用户需要时输出待预定清单。",
       "tools": [
         "roadbook_generate",
-        "roadbook_fulfillment",
-        "roadbook_booking"
+        "roadbook_fulfillment"
       ],
       "uiBlocks": [
         "task",
         "receipt",
-        "table",
-        "choice",
-        "result-receipt"
+        "table"
       ],
-      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，紧接着调用 roadbook_booking（op=options，带 planBlockId 和 roadbookAssetId），它会按已确认行程渲染一张标准 choice 预订选项卡（交通 / 门票 / 酒店，mock 报价）；用一两句话告诉用户路书已完成，并请用户在卡片上勾选想预订的项目后提交。用户提交该 choice 卡（[块提交]）后，调用 roadbook_booking（op=book，blockId 填该选项卡的 blockId）生成完成态 result-receipt 回执，并如实说明这是模拟预订、未扣款未出票。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。生成路书前如需补充景点、门票或开放时间信息，可先调用 delegate_to_web_scout 联网核实并在路书来源中注明；联网失败时如实说明，不要编造价格或来源。【产出卡只由工具渲染，禁止重复】roadbook_generate 返回的 artifact 指令就是唯一的「路书」产出卡，roadbook_fulfillment 会自己渲染唯一的「行前清单」checklist 卡。严禁再调用 ui_block 写 artifact / artifact-editor / deliverables / checklist 或任何卡去复述、重列路书或清单，也不要输出交付物清单卡或文档入口卡；用 2–3 句文字说明结果并提示可打开路书或清单即可。",
+      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，不要调用预订/下单类工具，也不要渲染预订选项卡或预订回执；只用一两句话告诉用户路书已完成，并提示可打开路书编辑、评论或导出。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。生成路书前如需补充景点、门票或开放时间信息，可先调用 delegate_to_web_scout 联网核实并在路书来源中注明；联网失败时如实说明，不要编造价格或来源。【产出卡只由工具渲染，禁止重复】roadbook_generate 返回的 artifact 指令就是唯一的「路书」产出卡，roadbook_fulfillment 会自己渲染唯一的「行前清单」checklist 卡。严禁再调用 ui_block 写 artifact / artifact-editor / deliverables / checklist 或任何卡去复述、重列路书或清单，也不要输出交付物清单卡或文档入口卡；用 2–3 句文字说明结果并提示可打开路书或清单即可。",
       "inputs": [
         "confirmed itinerary-plan planBlockId",
         "optional drawerBlockId"
       ],
       "outputs": [
         "editable HTML roadbook artifact",
-        "pending booking choice block (mock)",
-        "done mock booking receipt",
         "shopping-list deliverable when requested"
       ]
     }
@@ -79,7 +74,7 @@
     "上传文档解析失败、仍在解析或模型不可用时如实说明，不猜测行程、价格或库存。",
     "行程、价格、班次、可订状态以用户或工具返回为准；mock 供应商报价必须明确标注为模拟，不代表真实可订。",
     "路书与清单是可追溯交付物：修订应产生新版本并保留历史，不覆盖旧版本。",
-    "界面只用工具自动渲染的标准块（roadbook_generate 的 artifact 卡、roadbook_fulfillment 的 checklist 卡、roadbook_booking 的 choice/result-receipt 卡）与 task/config-drawer/itinerary-plan；不得用 ui_block 重复写 artifact/deliverables/checklist 复述产出，不用自定义 HTML 表单或自造结果组件。",
+    "界面只用工具自动渲染的标准块（roadbook_generate 的 artifact 卡、roadbook_fulfillment 的 checklist 卡）与 task/config-drawer/itinerary-plan；不得用 ui_block 重复写 artifact/deliverables/checklist 复述产出，不用自定义 HTML 表单或自造结果组件。",
     "本业务包不执行真实供应商下单、支付或出票；高风险动作必须单独人工确认。"
   ],
   "domain": {
@@ -95,15 +90,12 @@
     ],
     "outputs": [
       "editable-html-roadbook",
-      "mock-booking-choice",
-      "mock-booking-receipt",
       "shopping-list"
     ],
     "capabilities": [
       "roadbook.extract_plan@v1",
       "roadbook.generate@v1",
-      "roadbook.fulfillment@v1",
-      "roadbook.booking@v1"
+      "roadbook.fulfillment@v1"
     ],
     "suppliers": "mock|mcp"
   },

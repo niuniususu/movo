@@ -731,6 +731,14 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
         "disclaimer": DISCLAIMER,
         "next": "路书已渲染并保存为可编辑 HTML 产出物（artifact 卡片），真实路线图与里程已尽力接入 OSRM。配图（AI 插画优先）将在后台补齐，进度会更新在 task 卡片上，图片区先显示加载占位，不要等待配图、不要向用户说图片已经完成；用 2–3 句话告诉用户亮点、模板，以及点击路书卡片可在线编辑文字、圈选评论、查看版本与导出。不要复述整份 HTML。",
         "__movo_ui": directive,
+        # The progress task card is written directly to the block store while the
+        # roadbook renders. Reference it as a second directive on this tool
+        # result so the block stays part of the assistant message after a reload
+        # (live discovery alone only renders it while the turn is running).
+        **(
+            {"__movo_ui_extra": [{"v": 2, "type": "block", "blockId": progress_block_id}]}
+            if progress_block_id else {}
+        ),
     }
 
 

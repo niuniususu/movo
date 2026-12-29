@@ -20,6 +20,8 @@ import {
 } from '../../blocks/actions'
 import { blockErrorMessage, fetchMovoBlock, listMovoBlocks, submitMovoBlockAction } from '../../api/movoUiBlocks'
 import { collectBlockRefs } from '../../blocks/collect'
+import { isRetiredBlockId } from '../../blocks/retiredBlocks'
+import { shouldHydrateMessageBlock } from '../../blocks/messageBlockHydration'
 import BlockRenderer from './BlockRenderer.vue'
 import ConfigDrawer from './ConfigDrawer.vue'
 import ItineraryPlanDrawer from './ItineraryPlanDrawer.vue'
@@ -106,12 +108,15 @@ const directives = computed<BlockDirectiveRef[]>(() => {
 })
 
 /**
- * Live blocks: a long-running tool (for example image generation) writes its
- * block with state=running BEFORE the tool returns. Completed-tool directives
- * only exist at the end of the tool, so the running card would never be seen.
- * While this message is live we poll the conversation blocks of this message
- * and render them immediately; the completed tool's directive later takes over
- * under the same block id (deduped above).
+ * Live blocks: a long-running tool (for example image generation or the
+ * roadbook progress card) writes its block with state=running BEFORE the tool
+ * returns. Completed-tool directives only exist at the end of the tool, so the
+ * running card would never be seen. While this message is live we poll the
+ * conversation blocks of this message and render them immediately; the
+ * completed tool's directive later takes over under the same block id (deduped
+ * above). Settled messages hydrate once on mount for the same reason: blocks
+ * written directly to the store (no directive, e.g. roadbook_task_*) must stay
+ * visible after the turn ends, a reply is sent or the page is reloaded.
  */
 const liveBlocks = ref<BlockDirectiveRef[]>([])
 let liveBlocksSignature = ''
@@ -237,19 +242,16 @@ async function refreshLiveBlocks(): Promise<void> {
   try {
     const rows = await listMovoBlocks(sid, props.authToken, mid || undefined)
     if (disposed) return
+    const directiveIds = new Set(directives.value.map((d) => d.blockId))
     const kept: BlockDirectiveRef[] = []
     for (const block of rows) {
-      if (!block || typeof block.id !== 'string' || !block.id) continue
       // Prefer exact message attribution. When the host could not pass a
       // message id, fall back to the only safe signal: a non-terminal block of
       // this conversation while THIS message's execution store is running.
       // (A conversation runs one turn at a time, so it belongs to this turn.)
-      if (mid) {
-        if (String(block.messageId || '') !== mid) continue
-      } else if (isTerminalState(String(block.state || ''))) {
-        continue
-      }
-      if (directives.value.some((d) => d.blockId === block.id)) continue
+      // Retired card families and blocks already carried by a directive are
+      // skipped (see blocks/messageBlockHydration.ts).
+      if (!shouldHydrateMessageBlock(block, { messageId: mid, directiveIds })) continue
       ensureRuntime(block.id)
       blockStore.upsert(block)
       kept.push({ blockId: block.id, blockType: block.type, seq: block.seq, state: block.state })
@@ -274,18 +276,27 @@ const hasLiveRunningBlocks = computed(() =>
   }),
 )
 
+/** Last (session, message) pair whose store-only blocks were hydrated once. */
+let hydratedKey = ''
+
 function syncLiveBlocksPolling(): void {
   const sid = String(props.sessionId || '').trim()
-  const need = !disposed && !!sid && (Boolean(props.live) || storeRunStatus.value === 'running' || hasLiveRunningBlocks.value)
+  if (disposed || !sid) return
+  const key = `${sid}\u0000${String(props.messageId || '').trim()}`
+  const hydrate = hydratedKey !== key
+  hydratedKey = key
+  const need = Boolean(props.live) || storeRunStatus.value === 'running' || hasLiveRunningBlocks.value
   if (need) {
     if (!liveBlocksTimer) {
       liveBlocksTimer = setInterval(() => { void refreshLiveBlocks() }, 1200)
     }
-    void refreshLiveBlocks()
   } else if (liveBlocksTimer) {
     clearInterval(liveBlocksTimer)
     liveBlocksTimer = null
   }
+  // Hydrate once for settled messages too: without this, a block written
+  // directly to the store (no tool directive) disappears when the turn ends.
+  if (need || hydrate) void refreshLiveBlocks()
 }
 
 watch(
@@ -314,9 +325,14 @@ const entries = computed<BlockEntry[]>(() =>
   })),
 )
 
-/** Dismissed blocks are hidden locally (dismiss action); everything else renders. */
+/**
+ * Dismissed blocks are hidden locally (dismiss action); everything else renders,
+ * except retired card families (pre-trip mock booking) that older conversations
+ * may still carry as persisted directives.
+ */
 const visibleEntries = computed<BlockEntry[]>(() =>
   entries.value.filter(entry => {
+    if (isRetiredBlockId(entry.id)) return false
     if (blockStore.isLocalHidden(entry.id)) return false
     // config-drawer blocks render inline as a config card (ConfigDrawerBlock);
     // the card's open action raises an explicit drawer request below, while
