@@ -172,6 +172,8 @@ class DshChatService:
         reasoning_level: str | None = None,
         agent_key: str | None = None,
         tool_auth: dict[str, Any] | None = None,
+        subagent_parent_conversation_id: str | None = None,
+        subagent_agent_key: str | None = None,
     ) -> PreparedTurn:
         if self._topic_admission is None:
             raise RuntimeError("topic admission is not configured")
@@ -394,6 +396,8 @@ class DshChatService:
                 tenant_id=tenant_id,
                 user_id=user_id,
                 title=text[:120],
+                subagent_parent_id=subagent_parent_conversation_id,
+                subagent_agent_key=subagent_agent_key,
             )
             conversation_id = str(conversation["_id"])
             try:

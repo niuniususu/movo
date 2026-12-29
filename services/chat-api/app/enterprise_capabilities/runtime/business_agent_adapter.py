@@ -121,6 +121,10 @@ async def call_business_agent(arguments: dict[str, Any], context: CapabilityExec
             selected_skill_id=str(target.get("default_skill_id") or "").strip() or None,
             agent_key=target_key,
             tool_auth=inherited_tool_auth,
+            # Keep this delegated conversation out of the user's chat list:
+            # the delegation is part of the caller's turn, not a second chat.
+            subagent_parent_conversation_id=str(context.conversation_id or ""),
+            subagent_agent_key=target_key,
         )
     except Exception as exc:  # noqa: BLE001 - surface a bounded tool error, never crash the caller turn
         return {"success": False, "error": f"failed to start sub-agent turn: {str(exc)[:500]}"}

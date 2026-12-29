@@ -692,14 +692,14 @@ async def list_sessions(
             batch_offset += batch_size
         base_cursor = (
             db.chat_sessions.find(
-                add_main_scope({"_id": {"$in": [ObjectId(str(cid)) for cid in conversation_ids]}}, main_id),
+                add_main_scope({"_id": {"$in": [ObjectId(str(cid)) for cid in conversation_ids]}, "is_subagent": {"$ne": True}}, main_id),
                 {**projection, "next_message_seq": 1},
             )
             .sort([("updated_at", -1), ("_id", -1)])
         )
     else:
         base_cursor = (
-            db.chat_sessions.find(add_main_scope({"user_id": str(user_id), "side_parent_id": None}, main_id), projection)
+            db.chat_sessions.find(add_main_scope({"user_id": str(user_id), "side_parent_id": None, "is_subagent": {"$ne": True}}, main_id), projection)
             .sort([("updated_at", -1), ("_id", -1)])
             .hint([("user_id", 1), ("updated_at", -1), ("_id", -1)])
         )
@@ -812,6 +812,7 @@ async def search_sessions(
     async for doc in db.chat_sessions.find(
         add_main_scope({
             "user_id": str(user_id),
+            "is_subagent": {"$ne": True},
             "$or": [
                 {"title": {"$regex": regex}},
                 {"last_message_preview": {"$regex": regex}},
@@ -859,7 +860,7 @@ async def search_sessions(
         entry = candidates.get(sid)
         if entry is None:
             session_doc = await db.chat_sessions.find_one(
-                add_main_scope({"_id": raw_session_id, "user_id": str(user_id)}, main_id),
+                add_main_scope({"_id": raw_session_id, "user_id": str(user_id), "is_subagent": {"$ne": True}}, main_id),
                 projection,
             )
             if not session_doc:

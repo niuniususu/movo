@@ -172,13 +172,18 @@ class ConversationRepository:
             )
         return samples
 
-    async def create(self, *, tenant_id: str, user_id: str, title: str, side_parent_id: str | None = None, side_boundary: int = 0, side_recovery: dict | None = None) -> dict[str, Any]:
+    async def create(self, *, tenant_id: str, user_id: str, title: str, side_parent_id: str | None = None, side_boundary: int = 0, side_recovery: dict | None = None, subagent_parent_id: str | None = None, subagent_agent_key: str | None = None) -> dict[str, Any]:
         now = datetime.utcnow()
         document = {
             "user_id": user_id,
             "main_id": tenant_id,
             **({"side_parent_id": side_parent_id, "side_origin": True, "side_boundary": side_boundary} if side_parent_id else {}),
             **({"side_recovery": side_recovery} if side_parent_id and side_recovery else {}),
+            # A delegated business sub-agent runs its own turn in its own
+            # conversation (its own profile / tools / model), but it is an
+            # implementation detail of the caller's turn: it must never show
+            # up as a second chat in the user's sidebar.
+            **({"is_subagent": True, "subagent_parent_id": str(subagent_parent_id or ""), "subagent_agent_key": str(subagent_agent_key or "")[:128]} if subagent_parent_id else {}),
             "title": (title.strip() or "New Chat")[:160],
             "created_at": now,
             "updated_at": now,

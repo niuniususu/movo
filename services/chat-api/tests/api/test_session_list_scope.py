@@ -378,3 +378,27 @@ def test_shared_scope_participant_count_counts_active_rows_per_session(api_db, m
     counts = {item["id"]: item["participant_count"] for item in response.data["items"]}
     assert counts[shared_id] == 2  # viewer + third, both active
     assert counts[left_id] == 1  # the viewer's row; the removed third row does not count
+
+
+def test_owner_scope_excludes_delegated_subagent_sessions(api_db, monkeypatch) -> None:
+    harness = api_db
+    viewer_id = harness.run(_seed_user(harness.db, tenant_id=TENANT, name="Viewer"))
+    normal_id = harness.run(_seed_session(harness.db, tenant_id=TENANT, owner_id=viewer_id, title="Mine"))
+    harness.run(harness.db.chat_sessions.insert_one({
+        "user_id": viewer_id, "main_id": TENANT,
+        "title": "为一段云南旅行做景点检索",
+        "created_at": _now(), "updated_at": _now(),
+        "is_subagent": True, "subagent_parent_id": normal_id, "subagent_agent_key": "web-scout",
+    }))
+
+    response = _list(harness, monkeypatch, user_id=viewer_id)
+
+    assert [item.id for item in response.data] == [normal_id]
+
+    async def _fake_resolve(authorization: str | None) -> dict[str, Any]:
+        return {"user": {"_id": ObjectId(viewer_id)}, "main_id": TENANT}
+    monkeypatch.setattr(sessions, "_resolve_session_user", _fake_resolve)
+    found = harness.run(sessions.search_sessions(
+        user_id=viewer_id, main_id=TENANT, main_id_snake=None, q="云南", limit=20, offset=0, authorization=None,
+    ))
+    assert found.data["items"] == []
