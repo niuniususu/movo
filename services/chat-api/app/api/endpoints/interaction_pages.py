@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.principal import ApiPrincipal, require_api_principal
 from app.business_agents import conversation_agent, load_published_agent
+from app.core.db import get_db
 from app.movo_ui.service import normalize_page_actions
 
 logger = logging.getLogger(__name__)
@@ -72,9 +73,16 @@ def _flows_of(agent: dict[str, Any]) -> list[dict[str, Any]]:
     return [flow for flow in flows if isinstance(flow, dict)]
 
 
-async def _resolve_agent(principal: ApiPrincipal, session_id: str, agent_key: str) -> dict[str, Any] | None:
+async def _resolve_agent_candidates(principal: ApiPrincipal, session_id: str, agent_key: str) -> list[dict[str, Any]]:
+    """Resolve pages from the current published agent, then the conversation's bound version.
+
+    Old messages replay with their original pageId. Re-publishing an agent can
+    drop pages that the conversation was created with, so a historical session
+    must still find them in the version snapshot it was bound to.
+    """
     main_id = principal.main_id
     key = str(agent_key or "").strip()
+    binding: dict[str, Any] | None = None
     if session_id:
         try:
             binding = await conversation_agent(main_id, session_id)
@@ -83,11 +91,40 @@ async def _resolve_agent(principal: ApiPrincipal, session_id: str, agent_key: st
         if binding and binding.get("agent_key"):
             key = str(binding["agent_key"])
     if not key:
-        return None
+        return []
+    candidates: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
     try:
-        return await load_published_agent(main_id, key)
+        current = await load_published_agent(main_id, key)
     except Exception:  # pragma: no cover
-        return None
+        current = None
+    if current:
+        candidates.append(current)
+    agent_id = str((binding or {}).get("agent_id") or "").strip()
+    try:
+        version = int((binding or {}).get("agent_version") or 0)
+    except (TypeError, ValueError):
+        version = 0
+    current_version = int((current or {}).get("published_version") or 0)
+    if agent_id and version > 0 and version != current_version:
+        try:
+            row = await get_db()["business_agent_versions"].find_one({
+                "main_id": main_id, "agent_id": agent_id, "version": version,
+            })
+        except Exception:  # pragma: no cover
+            row = None
+        snapshot = row.get("snapshot") if isinstance(row, dict) else None
+        if isinstance(snapshot, dict):
+            historical = dict(snapshot)
+            historical["key"] = key
+            historical["published_version"] = version
+            candidates.append(historical)
+    return candidates
+
+
+async def _resolve_agent(principal: ApiPrincipal, session_id: str, agent_key: str) -> dict[str, Any] | None:
+    candidates = await _resolve_agent_candidates(principal, session_id, agent_key)
+    return candidates[0] if candidates else None
 
 
 @router.get("/interaction-pages")
@@ -96,14 +133,26 @@ async def list_interaction_pages(
     agentKey: str = Query(default=""),
     principal: ApiPrincipal = Depends(require_api_principal),
 ) -> dict[str, Any]:
-    agent = await _resolve_agent(principal, sessionId.strip(), agentKey)
-    if not agent:
+    agents = await _resolve_agent_candidates(principal, sessionId.strip(), agentKey)
+    if not agents:
         return {"pages": [], "agentKey": "", "flows": []}
-    pages = [_page_meta(p) for p in (agent.get("pages") or []) if isinstance(p, dict) and p.get("id")]
+    # Current pages first, then pages that only exist in the bound historical
+    # version (so old interaction entries keep working after a re-publish).
+    seen: set[str] = set()
+    pages: list[dict[str, Any]] = []
+    for agent in agents:
+        for page in agent.get("pages") or []:
+            if not isinstance(page, dict) or not page.get("id"):
+                continue
+            page_id = str(page.get("id"))
+            if page_id in seen:
+                continue
+            seen.add(page_id)
+            pages.append(_page_meta(page))
     return {
-        "agentKey": str(agent.get("key") or ""),
+        "agentKey": str(agents[0].get("key") or ""),
         "pages": pages,
-        "flows": _flows_of(agent),
+        "flows": _flows_of(agents[0]),
     }
 
 
@@ -116,18 +165,19 @@ async def get_interaction_page(
 ) -> dict[str, Any]:
     if not PAGE_ID_RE.match(page_id):
         raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
-    agent = await _resolve_agent(principal, sessionId.strip(), agentKey)
-    if not agent:
+    agents = await _resolve_agent_candidates(principal, sessionId.strip(), agentKey)
+    if not agents:
         raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
-    page = next((p for p in (agent.get("pages") or []) if isinstance(p, dict) and str(p.get("id") or "") == page_id), None)
-    if page is None:
-        raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
-    return {
-        "page": {**_page_meta(page), "html": str(page.get("html") or "")},
-        "agentKey": str(agent.get("key") or ""),
-        "version": int(agent.get("published_version") or 0),
-        "flows": _flows_of(agent),
-    }
+    for agent in agents:
+        page = next((p for p in (agent.get("pages") or []) if isinstance(p, dict) and str(p.get("id") or "") == page_id), None)
+        if page is not None:
+            return {
+                "page": {**_page_meta(page), "html": str(page.get("html") or "")},
+                "agentKey": str(agent.get("key") or ""),
+                "version": int(agent.get("published_version") or 0),
+                "flows": _flows_of(agent),
+            }
+    raise HTTPException(status_code=404, detail={"code": "interaction_page_not_found", "message": "interaction page not found"})
 
 
 # --------------------------------------------------------------------------

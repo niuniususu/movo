@@ -531,3 +531,33 @@ collectMessageCards(state) -> MessageCard[]
 - `requires[]` 依赖预检、模板市场、avatar/examplePrompts 启动页、`uiKit.copy` 前端消费未做。
 - 既有失败：`block-submission.test.ts` 1 failed（config-drawer 回执格式，属另一会话改动）。
 
+## 13. 多 agent 全量 UI 块审计（2026-12-29 12:00）
+
+> 由 3 个 AgentTeams 审计员（content-auditor / flow-auditor / protocol-auditor）用 headless Chrome 对 `block-gallery.html` 逐类实测；captain 汇总并修复。原始报告：`poc/ui-block-audit-20261229/{content-action,flow,protocols}/report.md`。
+
+### 13.1 结论
+
+- 标准块 **52/52 PASS**：content 13 + action 6 = 19 PASS；interaction 10 + task 7 + artifact 6 + system 8 = 31 PASS。每类单开页面、独立导航，检查可见根节点/高度/文本、console.error / Vue warn / pageerror / HTTP>=400 / 横向溢出；有交互的块做了真实点击抽查（checklist、tabs、collapse、action-entry、suggestions、wizard、link-card、confirm、choice、clarify、form、slots、auth、feedback、config-drawer open_panel、itinerary-plan/outline-plan submit、artifact open_artifact 等）。
+- content 首轮 6 个 FAIL 全部是审计脚本选择器/断言写错（metrics/risk-list 实际 DOM 是 div/article；file/wizard 的 any 选择器写成字符串；result-receipt 断言 `*`；image 默认 pending 显示生成骨架，done 才加载 img），不是产品渲染失败。
+- 协议路径 PASS：A2UI 真实会话（a2ui-demo 6b331d10…）与 gallery type=a2ui；component block iframe（6b331dad… / 6b3318b4…）；旧 open_form poster-demo-mock 6b2eb6b8…（点交互条→抽屉 iframe）；job 卡；artifact 卡；旧 custom.tripOptions（无 blockId）；custom.poster_hint 无 componentId 按设计安全忽略；Markdown 内嵌 movo-visual（.visual-block）正常。
+- 协议路径 FAIL：旧 open_form travel-form / bid-form / poster-form、旧 custom.posterResult / custom.bidReview 的 `GET /interaction-pages/{id}?sessionId=…` 404。根因：`_resolve_agent` 只按当前 published agent.pages 解析；这些会话绑定的 agent 版本（travel-roadbook v2 / bid-desk v1 / poster-agent v3）快照里有页面，但当前 published（v18/v8/v12）pages 已为空。
+
+### 13.2 ECharts「图表暂时无法显示」根因
+
+- 用户截图组件是 `AssistantDiagram`（Markdown 的 ```echarts / ```chart / ```mermaid 围栏，AssistantMarkdownTree.ts:117-120）；```movo-visual 走 AssistantVisualBlock，不是报错组件。
+- 不是 JSON/option/数据尺寸：两个会话的 echarts 围栏 541–1170 字符、节点 54–259，均 < 200k/30k/30 限制；JSON.parse 全部 OK；reload 后同一份数据 4/4 + 1/1 渲染出 canvas。
+- 真实根因：user-web/admin-web 03:11:48Z 被重建换了 IP，gateway nginx 02:03:32Z 启动后未 reload，`location /` 仍解析旧 IP（重建后归 admin-web）；`/assets/echartsAdapter-*.js`、`chartValidation-*.js` 返回 **HTTP 200 + 484B admin-web index.html**（不是 404）。`await import('./echartsAdapter')` 在 useDiagramRenderer 的 try 内按 MIME 拒绝 → catch 设 failed=true → `diagram.failed`「图表暂时无法显示，请检查下方配置或重试。」并显示源码区。CDP 拦截 `*echartsAdapter*` 可精确复现同一失败态。
+- gateway reload 后：6b3325bd 4/4 个 echarts 围栏 → canvas（bar / 7×line / radar / heatmap）；6b332235 1/1 → canvas；61 个 JS/CSS 全 200，exceptions 0。
+
+### 13.3 已修
+
+1. `deploy/local-overlay/build.ps1`：新增 `Invoke-GatewayReload`，在 compose recreate + Wait-Healthy 之后执行 `docker exec <gateway> nginx -t` + `nginx -s reload`；本轮 chat-api 重建实测打印 `gateway reloaded`。此后重建 web/chat-api 不再出现旧 IP 错路由。
+2. `services/chat-api/app/api/endpoints/interaction_pages.py`：新增 `_resolve_agent_candidates`（当前 published agent 优先，再按 `business_agent_sessions.agent_id + agent_version` 读 `business_agent_versions` 快照 pages）；`list_interaction_pages` 合并两代 pages（当前优先、去重），`get_interaction_page` 依次查找。旧 5 个 page 已由 404 → 200（travel-form/bid-form/bid-review/poster-form/poster-result），list travel 返回 `['travel-form']`。
+
+### 13.4 未做/非阻塞观察
+
+- `AssistantDiagram` 的失败文案仍不区分「chunk 加载失败」与「配置无效」，建议后续加 loading/network 文案与一次自动重试（本轮未改前端）。
+- gallery `?view=all` 未登录时 component 示例请求 `interaction-pages/trip-options` / `ui/payloads/pay_demo_trip_options` 得 401（真实聊天带 token 正常）；陈列墙要完全免登录需示例内联 data。
+- `action-panel` / `wizard` 表单容器 scrollWidth 各多 8px（未见文本裁切）；`itinerary-plan` 根节点 `<div class=plan>` 没有 `data-block-type`（其余 51 类为 `section.movo-card[data-block-type]`）。
+- 验证缺口：`tests/block-submission.test.ts` 仍 1 failed（config-drawer 回执格式，属另一会话改动）；admin-api `test_business_packs.py` 本地 5 failed / 9 passed（环境/既有）。
+

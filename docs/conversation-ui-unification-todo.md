@@ -66,3 +66,12 @@
 2. 配置页 E2E + gate 运行期实测（a2ui / component 阶段闸门）。
 3. `requires[]` 依赖预检 + 模板市场 + avatar/examplePrompts 启动页。
 4. 视觉收尾：BlockSubmissionMessage 暗色、iframe theme init、旧出口换壳。
+
+## 第七轮：多 agent 全量 UI 块审计（2026-12-29 12:00）
+
+- 3 个审计 agent（content-auditor / flow-auditor / protocol-auditor）用 headless Chrome 对 `block-gallery.html` 的 **52 个标准块**逐类实测：content 13 + action 6 = 19 PASS；interaction 10 + task 7 + artifact 6 + system 8 = 31 PASS；合计 **52/52 PASS**。证据在 `poc/ui-block-audit-20261229/{content-action,flow,protocols}/report.md` + 截图 + raw JSON。
+- 首轮 6 个 content/action FAIL 是审计脚本选择器写错（metrics/risk-list 用 div/article 不是 li；file/wizard 的 any 选择器写成了字符串；result-receipt 断言 `*`；image 默认 pending 是生成骨架、done 状态可加载），复测全部 PASS。
+- A2UI、component iframe、job 卡、artifact 卡、旧 custom.tripOptions、movo-visual 均 PASS；旧 open_form / legacy custom.posterResult / custom.bidReview 首次实测 404。
+- **ECharts 报错根因**：不是 JSON/option 解析，而是 user-web/admin-web 重建后 gateway 未 reload，缓存的旧 IP 把 `/assets/echartsAdapter-*.js` 返回成 admin-web 的 484B index.html（HTTP 200 + HTML）；动态 import 被浏览器按 MIME 拒绝 → `diagram.failed`。gateway reload 后 6b3325bd 4/4、6b332235 1/1 个 echarts 围栏全部 canvas 正常。
+- 已修：`deploy/local-overlay/build.ps1` 在任何服务重建/healthy 后自动 `nginx -t` + `nginx -s reload`（本轮 chat-api 重建已实测打印 gateway reloaded）；`chat-api app/api/endpoints/interaction_pages.py` 的 `_resolve_agent_candidates` 先查当前 published agent，再按会话绑定的 `agent_id + agent_version` 取 `business_agent_versions` 快照 pages；旧 5 个 page（travel-form/bid-form/bid-review/poster-form/poster-result）已由 404 → 200，list 也返回 travel-form。
+- 仍未做/非阻塞观察：`AssistantDiagram` 的 `diagram.failed` 文案仍不区分「chunk 加载失败」与「配置无效」（建议后续加 loading/network 文案与自动重试）；gallery `?view=all` 未登录时 component 示例会请求 `interaction-pages/trip-options` + `ui/payloads/pay_demo_trip_options` 得 401（需 auth，属陈列墙示例限制）；`action-panel`/`wizard` 表单容器 scrollWidth 各多 8px（未裁切文本）；itinerary-plan 根节点 `<div class=plan>` 无 `data-block-type`；`data-block-type` 等埋点需注意。

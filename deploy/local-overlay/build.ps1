@@ -430,6 +430,22 @@ function Wait-Healthy {
     }
 }
 
+function Invoke-GatewayReload {
+    # Gateway nginx resolves upstream host names once at startup. Rebuilt
+    # containers get new IPs, so without a reload /assets/* and SPA routes can
+    # silently be served by the wrong frontend (HTTP 200 HTML for a JS chunk).
+    Write-Host ""
+    Write-Host "== reload gateway nginx (refresh upstream DNS)" -ForegroundColor Cyan
+    $ps = Invoke-Native -FilePath 'docker' -Arguments (@('compose') + @($script:ComposeFiles) + @('ps', '-q', 'gateway')) -Capture
+    $id = @($ps.Output) | Select-Object -First 1
+    if (-not $id) { Write-Host "   gateway container not found; skipped" -ForegroundColor DarkYellow; return }
+    $test = Invoke-Streaming -FilePath 'docker' -Arguments @('exec', $id, 'nginx', '-t')
+    if ($test -ne 0) { throw "gateway nginx -t failed (exit $test)" }
+    $code = Invoke-Streaming -FilePath 'docker' -Arguments @('exec', $id, 'nginx', '-s', 'reload')
+    if ($code -ne 0) { throw "gateway nginx reload failed (exit $code)" }
+    Write-Host "   gateway reloaded" -ForegroundColor Green
+}
+
 # ---------------------------------------------------------------------------
 
 Write-Host "MOVO local overlay build" -ForegroundColor Green
@@ -461,6 +477,7 @@ if (-not $SkipUp) {
     }
     Invoke-ComposeRecreateBuilt -Names $composeNames
     Wait-Healthy -Names $composeNames
+    Invoke-GatewayReload
 } else {
     Write-Host ""
     Write-Host "== compose up skipped (-SkipUp)" -ForegroundColor DarkYellow
