@@ -106,3 +106,32 @@ def test_provider_error_after_text_does_not_retry(caplog):
     events = asyncio.run(_events(client))
     assert client.calls == 1
     assert [event["type"] for event in events] == ["text-delta", "error"]
+
+
+def test_provider_error_before_text_retries_and_delivers():
+    class DropFirstClient(SequenceClient):
+        async def astream(self, _messages, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("aborted")
+            yield _chunk("answer after retry")
+
+    client = DropFirstClient([])
+    events = asyncio.run(_events(client))
+    assert client.calls == 2
+    assert [event["type"] for event in events] == ["text-delta", "finish"]
+    assert events[0]["text"] == "answer after retry"
+
+
+def test_provider_error_before_text_twice_is_an_error():
+    class DropAlwaysClient(SequenceClient):
+        async def astream(self, _messages, **_kwargs):
+            self.calls += 1
+            raise RuntimeError("aborted")
+            yield  # pragma: no cover
+
+    client = DropAlwaysClient([])
+    events = asyncio.run(_events(client))
+    assert client.calls == 2
+    assert [event["type"] for event in events] == ["error"]
+    assert events[0]["error"]["retryable"] is True

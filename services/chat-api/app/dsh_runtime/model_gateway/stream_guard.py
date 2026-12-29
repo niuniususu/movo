@@ -1,4 +1,4 @@
-"""Retry a provider stream only when it completed without any useful output."""
+"""Retry a provider stream once when it failed or ended before any useful output."""
 
 from __future__ import annotations
 
@@ -31,10 +31,21 @@ async def nonempty_model_stream(
         if metrics is not None:
             metrics.fields["attempts"] = attempt + 1
         received_output = False
-        async for chunk in client.astream(messages, **kwargs):
-            if chunk.content or chunk.tool_calls:
-                received_output = True
-            yield chunk
+        try:
+            async for chunk in client.astream(messages, **kwargs):
+                if chunk.content or chunk.tool_calls:
+                    received_output = True
+                yield chunk
+        except Exception as exc:  # provider stream dropped before any output
+            if received_output or attempt == 1:
+                raise
+            LOG.warning(
+                "Model stream failed before output; retrying once: %s",
+                type(exc).__name__,
+                extra={"model": model, "attempt": attempt + 1},
+            )
+            await asyncio.sleep(0.25)
+            continue
         if received_output:
             return
         LOG.warning("Model stream contained no text or tool calls", extra={"model": model, "attempt": attempt + 1})
