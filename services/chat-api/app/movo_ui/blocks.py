@@ -48,6 +48,14 @@ BLOCK_ACTION_KINDS = (
 BLOCK_ACTION_STYLES = ("primary", "default", "danger")
 BLOCK_PANEL_KINDS = ("form", "confirm", "choice", "result", "wizard")
 INTERACTION_FAMILY = "interaction"
+# Artifact/file representations now live in the DSH artifact backbone (state.artifacts +
+# bottom ArtifactList). These legacy blocks only exist so old stored conversations can
+# still be replayed; new writes are rejected by the server gate. The list is mirrored in
+# apps/user-web/src/blocks/specs.ts and tests/blocks/retired-block-gate.test.ts.
+BLOCK_RETIRED_TYPES = frozenset({
+    "artifact", "artifact-editor", "comments", "versions",
+    "revision-request", "export-menu", "file", "deliverables",
+})
 # Only a pending interaction block accepts a submission.
 SUBMITTABLE_STATES = ("pending",)
 # Config-like interaction blocks may be reopened after submission: the user
@@ -696,6 +704,12 @@ async def upsert_block(
     block_id = block["id"]
     coll = _collection()
     existing = await coll.find_one({"_id": block_id})
+    if block["type"] in BLOCK_RETIRED_TYPES and existing is None:
+        raise BlockError(
+            "block_type_retired",
+            409,
+            f"block type {block['type']!r} is retired: 该文件已在本轮产出中 / files belong to the artifact backbone (the answer + 本轮产出 list), not conversation blocks",
+        )
     if existing is not None:
         if (
             str(existing.get("main_id") or "") != main_id

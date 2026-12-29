@@ -47,7 +47,7 @@ except Exception:
 
 SPECS_TS = CHAT_API.parents[1] / "apps" / "user-web" / "src" / "blocks" / "specs.ts"
 TS_SPEC_RE = re.compile(
-    r"^\s*\{ type: '([^']+)', family: '([^']+)', name: '([^']+)', summary: '([^']+)', states: (BASICS|\[[^\]]*\]) \},?\s*$",
+    r"^\s*\{ type: '([^']+)', family: '([^']+)', name: '([^']+)', summary: '([^']+)', states: (BASICS|\[[^\]]*\])(?:, retired: true)? \},?\s*$",
     re.MULTILINE,
 )
 
@@ -469,6 +469,27 @@ class BlockStorageTests(unittest.TestCase):
             self.assertEqual(second["createdAt"], first["createdAt"])
             self.assertEqual(self.coll.docs["blk_confirm_1"]["created_at"], created)
             self.assertEqual([e["type"] for e in self.coll.docs["blk_confirm_1"]["events"]], ["upsert", "upsert"])
+
+        self.run_async(scenario())
+
+    def test_new_writes_to_retired_artifact_blocks_are_rejected(self):
+        async def scenario():
+            for block_type in ("artifact", "file", "deliverables", "artifact-editor", "comments", "versions", "revision-request", "export-menu"):
+                with self.subTest(block_type=block_type):
+                    with self.assertRaises(blocks.BlockError) as raised:
+                        await self._upsert({"id": f"blk_retired_{block_type}", "type": block_type, "payload": {}})
+                    self.assertEqual(raised.exception.code, "block_type_retired")
+                    self.assertIn("该文件已在本轮产出中", raised.exception.message)
+            # A conversation that already has the legacy block can still be
+            # replayed/updated; only creating a new one is refused.
+            self.coll.docs["blk_legacy_artifact"] = {
+                "_id": "blk_legacy_artifact", "type": "artifact", "family": "artifact",
+                "main_id": "m1", "user_id": "u1", "conversationId": "c1",
+                "state": "saved", "payload": {}, "meta": {}, "actions": [],
+                "seq": 1, "version": 1, "events": [], "created_at": datetime.now(timezone.utc),
+            }
+            saved = await self._upsert({"id": "blk_legacy_artifact", "type": "artifact", "payload": {}})
+            self.assertEqual(saved["version"], 2)
 
         self.run_async(scenario())
 

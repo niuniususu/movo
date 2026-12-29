@@ -7,6 +7,8 @@ export interface BlockSpec {
   summary: string
   /** States this block can meaningfully show (gallery state matrix). */
   states: BlockState[]
+  /** Retired: kept only so old conversations render; new writes are rejected by the server. */
+  retired?: boolean
 }
 
 export const BLOCK_FAMILY_LABELS: Record<BlockFamily, string> = {
@@ -47,7 +49,7 @@ export const BLOCK_SPECS: BlockSpec[] = [
   { type: 'risk-list', family: 'content', name: '风险清单', summary: '条款、问题、建议与风险等级', states: BASICS },
   { type: 'checklist', family: 'content', name: '清单', summary: '可勾选事项与说明', states: BASICS },
   { type: 'image', family: 'content', name: '图片', summary: '图片（https）与说明', states: BASICS },
-  { type: 'file', family: 'content', name: '文件卡', summary: '附件/产出文件的名称、类型、大小与入口', states: BASICS },
+  { type: 'file', family: 'content', name: '文件卡', summary: '附件/产出文件的名称、类型、大小与入口', states: BASICS, retired: true },
   { type: 'timeline', family: 'content', name: '时间线', summary: '按时间排列的事件与说明', states: BASICS },
   { type: 'tabs', family: 'content', name: '标签页', summary: '多页签内容切换', states: BASICS },
   { type: 'collapse', family: 'content', name: '折叠块', summary: '默认折叠的补充说明', states: BASICS },
@@ -70,15 +72,15 @@ export const BLOCK_SPECS: BlockSpec[] = [
   { type: 'stages', family: 'task', name: '阶段时间线', summary: '阶段名称、状态与耗时', states: ['queued', 'running', 'done', 'partial', 'failed', 'cancelled'] },
   { type: 'live-preview', family: 'task', name: '流式预览卡', summary: '结构化速览 + 待生成章节加载态', states: ['running', 'done', 'failed'] },
   { type: 'partial-failure', family: 'task', name: '部分失败卡', summary: '失败项、原因与重试入口', states: ['partial', 'failed', 'done'] },
-  { type: 'deliverables', family: 'task', name: '交付物清单卡', summary: '一次任务多个产物与状态', states: ['running', 'done', 'partial', 'failed'] },
+  { type: 'deliverables', family: 'task', name: '交付物清单卡', summary: '一次任务多个产物与状态', states: ['running', 'done', 'partial', 'failed'], retired: true },
   { type: 'receipt', family: 'task', name: '完成回执卡', summary: '任务完成摘要与结果字段', states: ['done', 'partial', 'failed', 'cancelled'] },
   // ---- D. artifact workbench ----------------------------------------------
-  { type: 'artifact', family: 'artifact', name: '文档入口卡', summary: '打开可编辑 HTML 产出物', states: ['draft', 'saved', 'running', 'error'] },
-  { type: 'artifact-editor', family: 'artifact', name: '文档编辑卡', summary: '按查看/编辑/评论模式打开文档', states: ['draft', 'saved', 'running', 'error'] },
-  { type: 'comments', family: 'artifact', name: '评论线程卡', summary: '圈选评论列表与解决状态', states: ['open', 'resolved', 'running'] },
-  { type: 'versions', family: 'artifact', name: '版本时间线卡', summary: '版本历史、当前版本与文本差异', states: ['saved', 'draft', 'running'] },
-  { type: 'revision-request', family: 'artifact', name: 'AI 修订状态卡', summary: '提交给 Agent 重新生成的状态', states: ['pending', 'running', 'done', 'failed'] },
-  { type: 'export-menu', family: 'artifact', name: '导出菜单卡', summary: 'HTML/Markdown/Word/PDF 导出与状态', states: ['saved', 'exporting', 'exported', 'error'] },
+  { type: 'artifact', family: 'artifact', name: '文档入口卡', summary: '打开可编辑 HTML 产出物', states: ['draft', 'saved', 'running', 'error'], retired: true },
+  { type: 'artifact-editor', family: 'artifact', name: '文档编辑卡', summary: '按查看/编辑/评论模式打开文档', states: ['draft', 'saved', 'running', 'error'], retired: true },
+  { type: 'comments', family: 'artifact', name: '评论线程卡', summary: '圈选评论列表与解决状态', states: ['open', 'resolved', 'running'], retired: true },
+  { type: 'versions', family: 'artifact', name: '版本时间线卡', summary: '版本历史、当前版本与文本差异', states: ['saved', 'draft', 'running'], retired: true },
+  { type: 'revision-request', family: 'artifact', name: 'AI 修订状态卡', summary: '提交给 Agent 重新生成的状态', states: ['pending', 'running', 'done', 'failed'], retired: true },
+  { type: 'export-menu', family: 'artifact', name: '导出菜单卡', summary: 'HTML/Markdown/Word/PDF 导出与状态', states: ['saved', 'exporting', 'exported', 'error'], retired: true },
   // ---- E. action cards ----------------------------------------------------
   { type: 'action-entry', family: 'action', name: '操作入口卡', summary: '对话流入口，点击弹出 AI 定义的操作面板', states: ['pending', 'running', 'done', 'submitted', 'cancelled'] },
   { type: 'action-panel', family: 'action', name: '操作面板', summary: '行内面板骨架（form/confirm/choice/result/wizard）', states: ['pending', 'running', 'done', 'submitted', 'cancelled'] },
