@@ -708,7 +708,7 @@ async def upsert_block(
         raise BlockError(
             "block_type_retired",
             409,
-            f"block type {block['type']!r} is retired: 该文件已在本轮产出中 / files belong to the artifact backbone (the answer + 本轮产出 list), not conversation blocks",
+            f"block type {block['type']!r} is retired: files belong to the artifact backbone (answer + 本轮产出 list); if this turn produced the file, it is already listed there",
         )
     if existing is not None:
         if (

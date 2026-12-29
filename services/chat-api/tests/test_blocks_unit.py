@@ -479,7 +479,7 @@ class BlockStorageTests(unittest.TestCase):
                     with self.assertRaises(blocks.BlockError) as raised:
                         await self._upsert({"id": f"blk_retired_{block_type}", "type": block_type, "payload": {}})
                     self.assertEqual(raised.exception.code, "block_type_retired")
-                    self.assertIn("该文件已在本轮产出中", raised.exception.message)
+                    self.assertIn("artifact backbone", raised.exception.message)
             # A conversation that already has the legacy block can still be
             # replayed/updated; only creating a new one is refused.
             self.coll.docs["blk_legacy_artifact"] = {

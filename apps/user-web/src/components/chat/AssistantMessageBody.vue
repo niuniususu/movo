@@ -67,11 +67,17 @@ const a2uiCards = computed(() => cards.value.filter((card): card is A2uiCardRef 
 const artifactCards = computed(() => cards.value.filter((card): card is ArtifactCardRef => card.source === 'artifact'))
 const inlineForms = computed(() => cards.value.filter((card): card is InteractionCardRef => card.source === 'interaction'))
 const customComponents = computed(() => cards.value.filter((card): card is ComponentCardRef => card.source === 'component'))
+const visibleArtifacts = computed(() => {
+  const state = store.value.state
+  return withoutCodeChangeArtifacts(visibleAnswerArtifacts(state.artifacts, state.runStatus), props.message._codeChanges)
+})
+/** Files already represented by the unified output list must not also render a legacy ArtifactCard. */
+const listedArtifactIds = computed(() => new Set(visibleArtifacts.value.flatMap(item => [item.artifactId, item.id].filter(Boolean) as string[])))
 // While the answer text is still streaming, settled cards (A2UI surfaces, HTML
 // components, artifacts, inline forms, job cards) wait for the text to finish.
 // ChatBlocks keeps rendering only running process cards during that time.
 const heldA2uiCards = computed(() => (props.live ? [] : a2uiCards.value))
-const heldArtifactCards = computed(() => (props.live ? [] : artifactCards.value))
+const heldArtifactCards = computed(() => (props.live ? [] : artifactCards.value.filter(card => !listedArtifactIds.value.has(card.artifactId))))
 const heldInlineForms = computed(() => (props.live ? [] : inlineForms.value))
 const heldCustomComponents = computed(() => (props.live ? [] : customComponents.value))
 /** blockId -> card position, so ChatBlocks can interleave with the other renderers. */
@@ -82,15 +88,7 @@ const blockOrder = computed(() => {
 })
 const intlLocale = computed(() => (props.locale === 'en' ? 'en-US' : 'zh-CN'))
 provide(imageEditingKey, computed(() => imageEditingContext(props.sessionId, props.message)))
-const artifactPaths = computed(() => {
-  const state = store.value.state
-  const artifacts = withoutCodeChangeArtifacts(visibleAnswerArtifacts(state.artifacts, state.runStatus), props.message._codeChanges)
-  return artifactReferences(artifacts)
-})
-const visibleArtifacts = computed(() => {
-  const state = store.value.state
-  return withoutCodeChangeArtifacts(visibleAnswerArtifacts(state.artifacts, state.runStatus), props.message._codeChanges)
-})
+const artifactPaths = computed(() => artifactReferences(visibleArtifacts.value))
 /** artifact://<id> / unique filename -> concrete image URL for inline Markdown images. */
 const artifactImages = computed(() => artifactImageSources(visibleArtifacts.value))
 

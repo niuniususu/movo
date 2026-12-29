@@ -13,6 +13,8 @@ export function useChatArtifactActions(options: {
   openFilePreview: (document: ReturnType<typeof artifactToDocumentInfo>) => unknown
   /** Open a persisted MOVO artifact document in the right-hand preview. */
   openMovoArtifact?: (artifactId: string) => unknown
+  /** Download a persisted MOVO artifact document (legacy artifact row in the output list). */
+  downloadMovoArtifact?: (artifactId: string) => unknown
 }) {
   function visibleMessageArtifacts(message: ChatMessage): ArtifactItem[] {
     const state = ensureMessageExecutionV3(message).state
@@ -67,6 +69,9 @@ export function useChatArtifactActions(options: {
     return options.openFilePreview(document)
   }
   function onArtifactDownload(artifact: ArtifactItem) {
+    // Legacy artifact rows are bridged into the output list with only their artifactId;
+    // their bytes live in the MOVO artifact document, not at a file object path.
+    if (artifact.artifactId) return options.downloadMovoArtifact?.(artifact.artifactId)
     return options.downloadDocument(artifactToDocumentInfo(artifact))
   }
   function downloadMessageArtifact(message: ChatMessage, objectPath: string) {

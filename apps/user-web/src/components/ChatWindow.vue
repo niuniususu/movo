@@ -53,6 +53,7 @@ import type { ChatMessage } from './chat/chatMessage'
 import { useChatWindowLifecycle } from './chat/useChatWindowLifecycle'
 import { useChatMessageProjection } from './chat/useChatMessageProjection'
 import { useChatArtifactActions } from './chat/useChatArtifactActions'
+import { downloadArtifactFile } from '../api/artifactDocs'
 import { resolveArtifactIcon } from '../registries'
 import { agentResourceFamilyAvailable } from '../composables/useEnterpriseAccessPolicy'
 import type { ForeignRun } from '../composables/sessionRunPresence'
@@ -366,6 +367,7 @@ const {
   downloadDocument, openDocumentEditor, openPresentationEditor,
   confirmPresentationPreview, openHtmlPreview, openFilePreview: openDocumentPreview,
   openMovoArtifact: artifactId => requestOpenArtifact(artifactId, props.sessionId),
+  downloadMovoArtifact: artifactId => downloadArtifactFile(artifactId, { authToken: props.authToken ?? undefined }),
 })
 
 function openImagePreview(src?: string, alt?: string, message?: ChatMessage) {

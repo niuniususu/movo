@@ -14,10 +14,13 @@ import { t } from '../../composables/i18n'
 import { citationReference } from '../../features/execution-v3/domain/evidenceCitations'
 import { highlightAssistantCode } from '../../utils/assistantCodeHighlight'
 import { resolveArtifactImageSrc } from '../../features/execution-v3/domain/inlineImageArtifacts'
+import { markdownLinkAllowed, safeMarkdownUrl } from './markdownLinkPolicy'
 
 const parser = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
 installAssistantSvgBlocks(parser)
-parser.validateLink = value => Boolean(safeUrl(value)) || value.startsWith('sandbox:/') || !/^[a-z][a-z0-9+.-]*:/i.test(value)
+// artifact:// images are dereferenced to a real http(s) URL in `inline()`; let
+// them through markdown-it's own link validation (it empties a rejected src).
+parser.validateLink = markdownLinkAllowed
 const allowedTags = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'em', 'strong', 's'])
 
 function highlightedCode(source: string, language: string): VNodeChild[] {
@@ -33,13 +36,6 @@ function highlightedCode(source: string, language: string): VNodeChild[] {
     return node.textContent || ''
   }
   return [...document.body.childNodes].map(visit)
-}
-
-function safeUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw)
-    return ['http:', 'https:'].includes(url.protocol) ? url.href : null
-  } catch { return null }
 }
 
 function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths: Record<string, string>; artifactImages?: Record<string, string> }): VNodeChild[] {
@@ -62,7 +58,7 @@ function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths
     }
     if (token.type === 'image') {
       const raw = token.attrGet('src') || ''
-      const src = safeUrl(resolveArtifactImageSrc(raw, props.artifactImages || {}) || raw)
+      const src = safeMarkdownUrl(resolveArtifactImageSrc(raw, props.artifactImages || {}) || raw)
       if (src) append(h('img', { src, alt: token.content, role: 'button', tabindex: 0, loading: 'lazy' }))
       else append(token.content)
       continue
@@ -76,7 +72,7 @@ function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths
           stack.push({ tag: 'button', attrs: { type: 'button', 'data-knowledge-citation': citation, class: 'inline-flex rounded bg-blue-50 px-1 text-xs font-medium text-blue-600', 'aria-label': t('evidence.open_source') }, children: [] })
           continue
         }
-        const href = safeUrl(target)
+        const href = safeMarkdownUrl(target)
         const artifact = Object.prototype.hasOwnProperty.call(props.artifactPaths, target) ? props.artifactPaths[target] : null
         stack.push({ tag: href ? 'a' : artifact ? 'button' : 'span', attrs: href ? { href, target: '_blank', rel: 'noopener noreferrer nofollow' } : artifact ? { type: 'button', 'data-artifact-path': artifact } : {}, children: [] })
       } else if (allowedTags.has(tag)) stack.push({ tag, attrs: {}, children: [] })

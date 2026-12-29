@@ -6,6 +6,8 @@ export function artifactReferences(artifacts: ArtifactItem[]): Record<string, st
   for (const item of artifacts) {
     const key = item.object_path || item.id
     if (!key) continue
+    if (item.id) references[item.id] = key
+    if (item.artifactId) references[item.artifactId] = key
     if (item.object_path) references[item.object_path] = key
     if (item.relative_path) references[item.relative_path] = key
     const filename = item.filename || item.relative_path?.split('/').at(-1)

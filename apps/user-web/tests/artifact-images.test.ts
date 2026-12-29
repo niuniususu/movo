@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   artifactImageSources, inlineImageUrls, imageIsInline, resolveArtifactImageSrc,
 } from '../src/features/execution-v3/domain/inlineImageArtifacts'
+import { safeMarkdownUrl } from '../src/components/chat/markdownLinkPolicy'
 import type { ArtifactItem } from '../src/features/execution-v3/domain/delivery'
 
 const poster: ArtifactItem = {
@@ -38,4 +39,30 @@ test('artifact:// inline image counts the same image as inline in the output lis
   assert.equal(imageIsInline(second, urls), false)
   // Without the resolution the custom scheme would never match the delivered URL.
   assert.equal(imageIsInline(poster, inlineImageUrls(content)), false)
+})
+
+import MarkdownIt from 'markdown-it'
+import { markdownLinkAllowed } from '../src/components/chat/markdownLinkPolicy'
+
+test('the renderer policy keeps artifact:// images and they dereference to the artifact URL', () => {
+  const images = artifactImageSources([poster])
+  const raw = 'artifact://' + encodeURIComponent(poster.id)
+  const withPolicy = new MarkdownIt({ html: false })
+  withPolicy.validateLink = markdownLinkAllowed
+  const token = withPolicy.parse('![云南海报](' + raw + ')', {}).flatMap(b => b.children || []).find(t => t.type === 'image')
+  assert.ok(token, 'image token survives the link validator')
+  // markdown-it keeps the encoded scheme; the resolver maps it to the real delivered URL.
+  assert.equal(token.attrGet('src'), raw)
+  assert.equal(safeMarkdownUrl(resolveArtifactImageSrc(token.attrGet('src') || '', images) || ''), poster.url)
+  // The old renderer policy rejected any non-http(s) scheme, so the image became alt text.
+  const oldPolicy = new MarkdownIt({ html: false })
+  oldPolicy.validateLink = value => Boolean(safeMarkdownUrl(value)) || value.startsWith('sandbox:/') || !/^[a-z][a-z0-9+.-]*:/i.test(value)
+  const withoutPolicy = oldPolicy.parse('![x](' + raw + ')', {}).flatMap(b => b.children || []).find(t => t.type === 'image')
+  assert.equal(withoutPolicy, undefined, 'the old policy drops the image token entirely')
+  // An unencoded colon is normalized by markdown-it; artifact ids must be encodeURIComponent'ed.
+  const defaultParser = new MarkdownIt({ html: false })
+  const withColons = defaultParser.parse('![x](artifact://m1:a1:image:1)', {}).flatMap(b => b.children || []).find(t => t.type === 'image')
+  assert.notEqual(withColons.attrGet('src'), 'artifact://m1:a1:image:1')
+  assert.equal(markdownLinkAllowed('javascript:alert(1)'), false)
+  assert.equal(markdownLinkAllowed('https://example.test/a.png'), true)
 })

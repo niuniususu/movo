@@ -49,3 +49,17 @@ test('openMessageArtifact opens the file preview for an AssetHub checklist (no a
   a.openMessageArtifact(message, 'fulfillment-checklist.md')
   assert.deepEqual(calls, ['file-preview'])
 })
+
+import { artifactReferences } from '../src/components/chat/artifactReferences'
+
+test('artifactReferences recognises the artifactId, id, filename and relative path', () => {
+  const item = { id: 'art_9', artifactId: 'art_9', ts: 1, kind: 'html', filename: '云南路书', title: '云南路书' }
+  const refs = artifactReferences([item])
+  assert.equal(refs['art_9'], 'art_9')
+  assert.equal(refs['云南路书'], 'art_9')
+  const withPath = { ...item, id: 'img_1', artifactId: 'art_10', object_path: 't/u/art_10/v1/a.html', relative_path: 'a.html', filename: 'a.html' }
+  const refs2 = artifactReferences([withPath])
+  assert.equal(refs2['art_10'], 't/u/art_10/v1/a.html')
+  assert.equal(refs2['img_1'], 't/u/art_10/v1/a.html')
+  assert.equal(refs2['a.html'], 't/u/art_10/v1/a.html')
+})
