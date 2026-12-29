@@ -15,7 +15,7 @@ import { getJob, getJobPreview, registerJob, streamJobEvents, type JobArtifactRe
 import { notifyJobResultChange } from './jobResults'
 import { requestOpenArtifact } from '../artifact/artifactStore'
 import { noteUnknownUiDirective, normalizeUiRun, readUiDirective } from './movoUi'
-import StepBadge from '../component/StepBadge.vue'
+import MovoCardShell from '../blocks/MovoCardShell.vue'
 
 const props = defineProps<{
   store: { state: { order: string[]; items: Record<string, any> } }
@@ -228,6 +228,14 @@ function statusLabel(status: string | undefined): string {
 function jobTitle(job: JobDirective): string {
   return states[job.jobId]?.title || job.title || '生成任务'
 }
+function jobCardState(jobId: string): string {
+  const status = states[jobId]?.status
+  if (status === 'done') return 'done'
+  if (status === 'failed') return 'failed'
+  if (status === 'cancelled') return 'cancelled'
+  if (status === 'connecting') return 'pending'
+  return 'running'
+}
 function imageUrlOf(jobId: string): string {
   return states[jobId]?.artifact?.url || states[jobId]?.imageUrl || ''
 }
@@ -249,31 +257,18 @@ function stageText(jobId: string): string {
 
 <template>
   <div v-if="jobs.length" class="movo-job-cards" data-movo-job-cards>
-    <div
+    <MovoCardShell
       v-for="job in jobs"
       :key="job.jobId"
       class="movo-job-card"
       :class="{ 'is-done': states[job.jobId]?.status === 'done', 'is-failed': states[job.jobId]?.status === 'failed' }"
+      :title="jobTitle(job)"
+      :run="job.run"
+      :state="jobCardState(job.jobId)"
       :data-job-card="job.jobId"
       :data-job-status="states[job.jobId]?.status || 'connecting'"
       :data-job-percent="percentOf(job.jobId)"
     >
-      <div class="movo-job-card__head">
-        <div class="movo-job-card__title">
-          <span class="movo-job-card__glyph" aria-hidden="true">
-            <svg v-if="states[job.jobId]?.status !== 'done'" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M4 7h16M4 12h10M4 17h7" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
-          </span>
-          {{ jobTitle(job) }}
-        </div>
-        <StepBadge :run="job.run" />
-        <span class="movo-job-card__badge">{{ statusLabel(states[job.jobId]?.status) }}</span>
-      </div>
-
       <div class="movo-job-card__progress">
         <div class="movo-job-card__track">
           <div class="movo-job-card__fill" :style="{ width: percentOf(job.jobId) + '%' }"></div>
@@ -368,20 +363,13 @@ function stageText(jobId: string): string {
       <div v-else-if="states[job.jobId]?.status === 'failed'" class="movo-job-card__error">
         {{ states[job.jobId]?.stage || '生成失败，请重试' }}
       </div>
-    </div>
+    </MovoCardShell>
   </div>
 </template>
 
 <style scoped>
-.movo-job-cards { display: flex; flex-direction: column; gap: 12px; margin: 14px 0 4px; }
-.movo-job-card {
-  border: 1px solid rgba(148, 163, 184, .35);
-  border-radius: 14px;
-  background: #fff;
-  padding: 14px 16px 12px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
-  color: #0f172a;
-}
+.movo-job-cards { display: flex; flex-direction: column; gap: 0; margin: 0; }
+/* Shell geometry/title/state come from MovoCardShell; keep only body-specific styles. */
 .movo-job-card.is-done { border-color: rgba(16, 185, 129, .4); }
 .movo-job-card.is-failed { border-color: rgba(239, 68, 68, .4); }
 .movo-job-card__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

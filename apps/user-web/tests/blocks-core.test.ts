@@ -51,9 +51,9 @@ function validBlock(overrides: Partial<BlockEnvelope> = {}): BlockEnvelope {
   }
 }
 
-test('specs: 50 types, 6 families, terminal state helper', () => {
-  assert.equal(BLOCK_SPECS.length, 50)
-  assert.equal(new Set(BLOCK_SPECS.map(s => s.type)).size, 50)
+test('specs: 52 types, 6 families, terminal state helper', () => {
+  assert.equal(BLOCK_SPECS.length, 52)
+  assert.equal(new Set(BLOCK_SPECS.map(s => s.type)).size, 52)
   assert.equal(specOf('itinerary-plan')?.family, 'interaction')
   assert.equal(specOf('itinerary-plan')?.name, '行程规划卡')
   assert.equal(specOf('outline-plan')?.family, 'interaction')

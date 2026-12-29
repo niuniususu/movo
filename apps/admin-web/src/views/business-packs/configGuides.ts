@@ -171,8 +171,8 @@ export const TOOL_GUIDES: Record<string, ToolGuide> = {
 
 /** Tools that are valid in pack manifests but are normally platform helpers. */
 export const EXTRA_TOOL_NAMES = [
-  'ui_block', 'intake_extract_brief', 'review_check', 'trade_compare_offers',
-  'business_pack_status', 'business_pack_restart',
+  'ui_block', 'a2ui', 'intake_extract_brief', 'review_check', 'trade_compare_offers',
+  'business_pack_status', 'business_pack_restart', 'call_business_agent',
 ];
 
 export function guideForCapability(ref: string): ToolGuide | undefined {
@@ -261,6 +261,8 @@ export const BLOCK_GUIDES: BlockGuide[] = [
   block('empty', '空状态引导', '示例问题与快捷入口', 'system', ['idle', 'pending']),
   block('citations', '引用来源', '来源列表、口径、时效与可信度', 'system', ['done', 'running', 'failed']),
   block('ai-label', 'AI 生成标识', '模型、生成时间与使用提醒', 'system', ['done', 'pending']),
+  block('a2ui', 'A2UI 界面', 'dsh-a2ui 组件树界面（服务端块快照）', 'content', ['done', 'pending', 'submitted', 'failed']),
+  block('component', '业务组件', 'custom.* 沙箱 HTML 业务组件（服务端块快照）', 'content', ['done', 'pending', 'submitted', 'failed']),
 ];
 
 const BLOCK_MAP: Record<string, BlockGuide> = Object.fromEntries(BLOCK_GUIDES.map((item) => [item.type, item]));

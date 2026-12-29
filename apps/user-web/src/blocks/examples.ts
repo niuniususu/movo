@@ -219,6 +219,36 @@ const CONTENT_BASES: Record<string, ExampleBase> = {
       open: true,
     },
   },
+  a2ui: {
+    meta: { title: '2026 上半年月收入', subtitle: 'A2UI 表面 · 服务端快照', icon: '📊', tone: 'info' },
+    payload: {
+      presentation: 'card',
+      source: 'args',
+      toolName: 'a2ui',
+      warnings: [],
+      surfaces: [{
+        surfaceId: 'revenue',
+        catalogId: 'dsh-a2ui/catalog/v1',
+        order: ['root', 'title', 'chart', 'confirm'],
+        components: {
+          root: { id: 'root', component: 'Column', children: ['title', 'chart', 'confirm'] },
+          title: { id: 'title', component: 'Text', text: '2026 上半年月收入（万元）' },
+          chart: { id: 'chart', component: 'BarChart', categories: ['1 月', '2 月', '3 月', '4 月', '5 月', '6 月'], series: [{ label: '收入', values: [42, 48, 51, 55, 58, 61] }] },
+          confirm: { id: 'confirm', component: 'Button', text: '按此口径生成报告', action: { event: { name: 'confirm', context: { range: '2026H1' } } } },
+        },
+        dataModel: {},
+        sendDataModel: false,
+      }],
+    },
+  },
+  component: {
+    meta: { title: '出行方案比选', subtitle: 'custom.tripOptions · 业务组件', icon: '🧩', tone: 'info' },
+    payload: {
+      componentId: 'trip-options',
+      dataRef: 'pay_demo_trip_options',
+      title: '出行方案比选',
+    },
+  },
 }
 
 // ============================================================================

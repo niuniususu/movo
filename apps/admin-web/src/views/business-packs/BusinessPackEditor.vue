@@ -51,6 +51,12 @@
         </n-radio-group>
       </div>
       <div class="mode-hint" :class="pack.mode">{{ pack.mode === 'composed' ? t('businessPacks.modeHint.composed') : t('businessPacks.modeHint.custom') }}</div>
+      <div v-if="pack.uiKit && (pack.uiKit.name || pack.uiKit.theme)" class="mode-hint ui-kit-summary" data-pack-uikit>
+        <strong>UI Kit</strong> {{ pack.uiKit.name || '—' }}
+        <template v-if="pack.uiKit.theme"> · 主题 {{ pack.uiKit.theme }}</template>
+        · {{ (pack.uiKit.blocks || []).length }} 个块 · {{ (pack.uiKit.components || []).length }} 个组件
+        <template v-if="pack.uiKit.copy && Object.keys(pack.uiKit.copy).length"> · {{ Object.keys(pack.uiKit.copy).length }} 条文案</template>
+      </div>
     </section>
 
     <section class="editor-section stages-section">
@@ -388,13 +394,15 @@ function disallowedBlocks(stage: BusinessPackStage): string[] {
   const allowed = allowedBaseBlocks(stage);
   if (!allowed.length) return [];
   const allow = new Set(allowed);
-  return (stage.uiBlocks || []).filter((block) => !allow.has(block));
+  // component:<key> capability tokens are validated by the compiler against
+  // the UI component library + pack.uiComponents, not against the base agent.
+  return (stage.uiBlocks || []).filter((block) => !block.startsWith('component:') && !allow.has(block));
 }
 
 function blockOptionsFor(stage: BusinessPackStage) {
   const allowed = allowedBaseBlocks(stage);
   const allow = new Set(allowed);
-  return props.standardBlocks.map((block) => {
+  const standard = props.standardBlocks.map((block) => {
     const title = blockDisplayName(block);
     const disallowed = allowed.length > 0 && !allow.has(block);
     return {
@@ -403,6 +411,15 @@ function blockOptionsFor(stage: BusinessPackStage) {
       disabled: disallowed,
     };
   });
+  // Unified capability catalog: bound UI-library components are selectable as
+  // `component:<key>` stage capabilities (they must also be in uiComponents).
+  const bound = new Set(pack.value.uiComponents || []);
+  const capabilities = (props.uiComponents || []).map((item) => ({
+    label: `业务组件 · ${item.title || item.name} · component:${item.key}` + (bound.has(item.key) ? '' : '（先在上方绑定该 UI 组件）'),
+    value: `component:${item.key}`,
+    disabled: !bound.has(item.key),
+  }));
+  return [...standard, ...capabilities];
 }
 
 function setBindings(field: 'uiComponents' | 'subAgents', value: any): void {
@@ -429,7 +446,7 @@ function toolOptions(stage: BusinessPackStage): Array<{ label: string; value: st
 }
 
 function gateBlockOptions(stage: BusinessPackStage): Array<{ label: string; value: string }> {
-  const blocks = resolvedBlocks(stage);
+  const blocks = resolvedBlocks(stage).filter((block) => !block.startsWith('component:'));
   return (blocks.length ? blocks : props.standardBlocks).map((block) => {
     const title = blockDisplayName(block);
     return { label: title === block ? block : `${title} · ${block}`, value: block };
@@ -460,6 +477,10 @@ function toggleGate(stage: BusinessPackStage): void {
  * never have to know action-key vocabulary like ``submit`` / ``confirm``. */
 function defaultGateActions(blockType: string): string[] {
   if (blockType === 'confirm' || blockType === 'itinerary-plan' || blockType === 'outline-plan') return ['confirm'];
+  // a2ui / component events carry their own action names (button event name /
+  // component emit action); leave the list empty so any event advances the gate
+  // and the operator can narrow it by typing the action key.
+  if (blockType === 'a2ui' || blockType === 'component') return [];
   return ['submit'];
 }
 

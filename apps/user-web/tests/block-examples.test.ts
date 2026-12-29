@@ -18,7 +18,7 @@ function check(cond: unknown, message: string): void {
 }
 
 const types = BLOCK_SPECS.map((s) => s.type)
-check(types.length === 50, 'BLOCK_SPECS should have 50 types, got ' + types.length)
+check(types.length === 52, 'BLOCK_SPECS should have 52 types, got ' + types.length)
 check(new Set(types).size === types.length, 'types are unique')
 check(Object.keys(BLOCK_EXAMPLES).length === types.length, 'BLOCK_EXAMPLES covers every spec')
 for (const t of types) check(BLOCK_EXAMPLES[t] && BLOCK_EXAMPLES[t].type === t, 'BLOCK_EXAMPLES has ' + t)

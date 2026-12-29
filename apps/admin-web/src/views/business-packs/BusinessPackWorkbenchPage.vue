@@ -7,6 +7,7 @@
         <p>{{ t('businessPacks.subtitle') }}</p>
       </div>
       <div class="hero-actions">
+        <n-button size="small" ghost class="hero-button" data-clone-pack @click="openClone">克隆模板</n-button>
         <n-button size="small" ghost class="hero-button" @click="openBaseAgents">{{ t('baseAgents.title') }}</n-button>
         <span class="sync-pill" :class="{ dirty }">
           <span class="sync-dot" />{{ dirty ? t('status.dirty') : t('status.clean') }}
@@ -173,19 +174,37 @@
         </div>
       </aside>
     </div>
+
+    <n-modal v-model:show="cloneOpen" preset="card" style="width: 460px" title="克隆模板为新的业务包">
+      <div class="clone-form" data-clone-form>
+        <label class="clone-field"><span>新业务包 ID</span><n-input v-model:value="cloneForm.id" placeholder="my-pack-copy" /></label>
+        <label class="clone-field"><span>显示名称</span><n-input v-model:value="cloneForm.name" placeholder="我的业务包" /></label>
+        <label class="clone-field"><span>业务 Agent key</span><n-input v-model:value="cloneForm.agentKey" placeholder="my-pack-copy" /></label>
+        <label class="clone-field"><span>Agent 名称</span><n-input v-model:value="cloneForm.agentName" placeholder="我的业务助手" /></label>
+        <label class="clone-field"><span>版本</span><n-input v-model:value="cloneForm.version" placeholder="0.1.0" /></label>
+        <p class="clone-hint">只复制模板清单（阶段、uiKit、presentation）；不会修改原模板。克隆后编辑并点击「应用草稿」才会创建新的业务 Agent。</p>
+      </div>
+      <template #footer>
+        <div class="clone-actions">
+          <n-button size="small" secondary @click="cloneOpen = false">取消</n-button>
+          <n-button size="small" type="primary" :loading="cloneBusy" :disabled="!cloneForm.id || !cloneForm.name || !cloneForm.agentKey || !cloneForm.agentName" @click="confirmClone">克隆</n-button>
+        </div>
+      </template>
+    </n-modal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NAlert, NButton, NCheckbox, NPopconfirm, NSpin, NTabPane, NTabs, useMessage } from 'naive-ui';
+import { NAlert, NButton, NCheckbox, NInput, NModal, NPopconfirm, NSpin, NTabPane, NTabs, useMessage } from 'naive-ui';
 import { t } from '@/composables/i18n';
 import {
   applyBusinessPackDraft,
   compileBusinessPackDraft,
   diffBusinessPackDraft,
   fetchBusinessPack,
+  cloneBusinessPack,
   fetchBusinessPackCatalog,
   fetchBusinessPackRuntime,
   type BaseAgentContract,
@@ -212,6 +231,12 @@ import { capabilityRefForTool } from './configGuides';
 const message = useMessage();
 const router = useRouter();
 
+const cloneOpen = ref(false);
+const cloneBusy = ref(false);
+const cloneForm = ref({ id: '', name: '', agentKey: '', agentName: '', version: '0.1.0' });
+/** Clones created from templates in this session (not persisted until apply-draft). */
+const localClones = ref<BusinessPackSummary[]>([]);
+const localCloneManifests = ref<Record<string, BusinessPackSpec>>({});
 const loadingCatalog = ref(true);
 const catalogError = ref('');
 const baseAgents = ref<BaseAgentContract[]>([]);
@@ -383,7 +408,8 @@ async function loadCatalog(): Promise<void> {
     const data = await fetchBusinessPackCatalog();
     baseAgents.value = data.baseAgents || [];
     standardBlocks.value = data.standardBlocks || [];
-    packs.value = data.packs || [];
+    const known = new Set((data.packs || []).map((item) => item.id));
+    packs.value = [...(data.packs || []), ...localClones.value.filter((item) => !known.has(item.id))];
     const [components, agents] = await Promise.all([
       listUiComponents().catch(() => [] as UiComponent[]),
       fetchBusinessAgents().catch(() => [] as any[]),
@@ -409,6 +435,17 @@ async function reloadAll(): Promise<void> {
 async function selectPack(id: string, force = false): Promise<void> {
   if (!id) return;
   if (!force && id === activePackId.value && pack.value) return;
+  const localManifest = localCloneManifests.value[id];
+  if (localManifest) {
+    resetInspection();
+    activePackId.value = id;
+    pack.value = JSON.parse(JSON.stringify(localManifest)) as BusinessPackSpec;
+    baselineJson.value = '';
+    appliedAgentId.value = null;
+    loadingPack.value = false;
+    await runCompile();
+    return;
+  }
   const seq = ++packSeq;
   loadingPack.value = true;
   try {
@@ -424,6 +461,68 @@ async function selectPack(id: string, force = false): Promise<void> {
     message.error(t('actions.failed', { reason: errorSummary(error) }));
   } finally {
     if (seq === packSeq) loadingPack.value = false;
+  }
+}
+
+function openClone(): void {
+  if (!pack.value) return;
+  const baseId = pack.value.id;
+  let suffix = 'copy';
+  let n = 1;
+  while (packs.value.some((item) => item.id === `${baseId}-${suffix}`) || localCloneManifests.value[`${baseId}-${suffix}`]) {
+    n += 1;
+    suffix = `copy-${n}`;
+  }
+  const id = `${baseId}-${suffix}`;
+  cloneForm.value = {
+    id,
+    name: `${pack.value.name} 副本`,
+    agentKey: id,
+    agentName: pack.value.agentName,
+    version: '0.1.0',
+  };
+  cloneOpen.value = true;
+}
+
+async function confirmClone(): Promise<void> {
+  if (!pack.value || cloneBusy.value) return;
+  cloneBusy.value = true;
+  try {
+    const sourceId = pack.value.id;
+    const result = await cloneBusinessPack(sourceId, { ...cloneForm.value });
+    const cloned = result.pack;
+    localCloneManifests.value = { ...localCloneManifests.value, [cloned.id]: cloned };
+    const summary: BusinessPackSummary = {
+      id: cloned.id,
+      name: cloned.name,
+      version: cloned.version,
+      description: cloned.description,
+      agentKey: cloned.agentKey,
+      agentName: cloned.agentName,
+      mode: cloned.mode,
+      stages: cloned.stages.length,
+      baseAgents: cloned.stages.map((stage) => stage.baseAgent || null),
+      displayName: cloned.presentation?.displayName || cloned.name,
+      profession: cloned.presentation?.profession || '',
+      displayDescription: cloned.presentation?.displayDescription || cloned.description,
+      uiKit: cloned.uiKit,
+    };
+    if (!packs.value.some((item) => item.id === cloned.id)) {
+      localClones.value = [...localClones.value, summary];
+      packs.value = [...packs.value, summary];
+    }
+    resetInspection();
+    activePackId.value = cloned.id;
+    pack.value = JSON.parse(JSON.stringify(cloned)) as BusinessPackSpec;
+    baselineJson.value = '';
+    appliedAgentId.value = null;
+    cloneOpen.value = false;
+    message.success(`已克隆模板 ${sourceId} → ${cloned.id}；修改后点击「应用草稿」创建新的业务 Agent`);
+    await runCompile();
+  } catch (error: any) {
+    message.error(t('actions.failed', { reason: errorSummary(error) }));
+  } finally {
+    cloneBusy.value = false;
   }
 }
 
@@ -615,6 +714,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.clone-form { display: flex; flex-direction: column; gap: 10px; }
+.clone-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #475569; }
+.clone-hint { margin: 2px 0 0; font-size: 12px; line-height: 1.6; color: #64748b; }
+.clone-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .pack-workbench { --ink: #17243e; --muted: #6c7e9a; --line: #e0e7f0; --accent: #3157d5; display: flex; flex-direction: column; gap: 14px; max-width: 1700px; margin: 0 auto; padding: 2px 2px 36px; }
 .wb-hero { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: radial-gradient(900px 320px at 93% -20%, rgba(101, 132, 255, .45), transparent 60%), radial-gradient(560px 250px at 0% 130%, rgba(27, 145, 145, .28), transparent 65%), linear-gradient(120deg, #16213c 0%, #1d2c50 58%, #263b68 100%); border-radius: 20px; padding: 22px 24px; color: #fff; box-shadow: 0 16px 44px rgba(22, 35, 66, .18); }
 .wb-hero::after { content: ''; position: absolute; right: 128px; top: -40px; width: 180px; height: 180px; border: 1px solid rgba(255,255,255,.1); border-radius: 50%; box-shadow: 0 0 0 34px rgba(255,255,255,.035), 0 0 0 68px rgba(255,255,255,.025); pointer-events: none; }

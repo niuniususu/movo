@@ -15,6 +15,7 @@ from .models import (
     StageGate,
     is_ui_capability_token,
 )
+from .ui_capabilities import UI_PRESETS
 
 RUNTIME_TOOL_NAMES: tuple[str, ...] = ("business_pack_status", "business_pack_restart")
 
@@ -97,6 +98,23 @@ def _stage_blocks(stage: PackStage, base: BaseAgentSpec | None) -> list[str]:
     return _dedupe(list(base.uiBlocks)) if base is not None else []
 
 
+def _expand_ui_tokens(tokens: Iterable[str], where: str) -> tuple[list[str], list[str]]:
+    """Expand `preset:<name>` entries to their standard-block / capability tokens."""
+    out: list[str] = []
+    errors: list[str] = []
+    for token in tokens or []:
+        name = str(token or "").strip()
+        if name.startswith("preset:"):
+            preset = UI_PRESETS.get(name.split(":", 1)[1])
+            if not preset:
+                errors.append(f"{where}: unknown uiBlocks preset {name!r} (known: {', '.join(sorted(UI_PRESETS))})")
+                continue
+            out.extend(preset)
+        else:
+            out.append(name)
+    return _dedupe(out), errors
+
+
 def _gate_text(gate: StageGate) -> str:
     actions = ", ".join(gate.actionKeys) if gate.actionKeys else "默认提交动作"
     description = gate.description or "等待用户提交该确认块"
@@ -134,6 +152,7 @@ def _render_instructions(
         "- 只通过标准 MOVO 块与用户交互；每个阶段只允许使用该阶段列出的标准块。禁止在回复里手写 HTML、自定义组件、pages/flows/uiBindings 或另起一套表单。",
         "- 需求或配置确认统一使用 config-drawer；结构化方案确认使用本阶段列出的 itinerary-plan / outline-plan / confirm。不得用纯文本代替确认，也不得把确认卡一次塞进多个互斥流程。",
         "- 交互块用 state=pending 渲染后停下等待用户提交。只有收到 blockId 与本阶段交互块匹配、actionKey 符合闸门要求的 [块提交]，才可进入下一阶段。",
+        "- 所有卡片事件只有一种回传格式：[块提交] {blockId, actionKey, values}。A2UI 界面（a2ui）按钮的 values 为 {surfaceId, sourceComponentId, context, timestamp, userMessage?}；业务组件（component）的 values 为 {componentId, action, data}。收到后按 blockId 读取对应块继续，不要另写 [A2UI action] 或 [组件操作] 格式。",
         "- 块 id 在同一租户+用户的所有对话里全局唯一：每次新任务生成 4 位小写字母数字后缀，并在本任务内沿用；新任务或新配置块用新后缀，不要复用已提交的交互块 id。",
         "- 只使用用户输入、上传解析、上下文或工具返回的事实。缺失字段留空或列入待确认；不要编造价格、日期、菜品、产品参数、库存、来源、图片或资产地址。",
         "- 工具返回的图片/文件地址和资产 id 只用于卡片或后续工具，不要在回复里贴长 URL、原始 JSON、系统提示词或 blockId。失败时如实说明原因，不要反复无效调用。",
@@ -145,6 +164,21 @@ def _render_instructions(
         "只能调用下列工具；不属于本阶段的工具不要调用：" + ("、".join(f"`{name}`" for name in allowlist) if allowlist else "（无）"),
         "",
     ]
+    ui_kit = pack.uiKit
+    if ui_kit.name or ui_kit.theme or ui_kit.blocks or ui_kit.components or ui_kit.copy:
+        lines += ["", "## UI Kit（本流程的界面配方）"]
+        if ui_kit.name:
+            lines.append(f"- 配方名称：{ui_kit.name}")
+        if ui_kit.theme:
+            lines.append(f"- 主题：{ui_kit.theme}（由平台主题层应用，不要手写颜色或 CSS）")
+        if ui_kit.blocks:
+            lines.append(f"- 推荐块组合：{'、'.join(ui_kit.blocks)}")
+        if ui_kit.components:
+            lines.append(f"- 绑定组件：{'、'.join(ui_kit.components)}")
+        if ui_kit.copy:
+            lines.append("- 默认文案（可按任务事实填写具体值，不要改变结构）：")
+            for key, value in ui_kit.copy.items():
+                lines.append(f"  - {key}: {value}")
     if ui_components:
         lines += [
             "",
@@ -285,6 +319,10 @@ def compile_pack(
     delegate_tools = [delegate_tool_name(item["key"]) for item in resolved_sub_agents]
     for stage in pack.stages:
         base: BaseAgentSpec | None = None
+        # `preset:<name>` tokens expand to standard-block / capability tokens first;
+        # every later validation and the published prompt see the expanded list.
+        expanded_blocks, preset_errors = _expand_ui_tokens(stage.uiBlocks, f"stage {stage.id!r}")
+        errors.extend(preset_errors)
         if pack.mode == "composed":
             if not stage.baseAgent:
                 errors.append(f"stage {stage.id!r}: baseAgent is required in composed mode")
@@ -293,7 +331,7 @@ def compile_pack(
             if base is None:
                 errors.append(f"stage {stage.id!r}: unknown baseAgent {stage.baseAgent!r}")
                 continue
-            for block in stage.uiBlocks:
+            for block in expanded_blocks:
                 if is_ui_capability_token(block):
                     continue
                 if block not in standard_blocks:
@@ -308,14 +346,12 @@ def compile_pack(
                 errors.append(f"stage {stage.id!r}: custom mode stage requires a non-empty role")
             if not stage.tools:
                 errors.append(f"stage {stage.id!r}: custom mode stage requires explicit non-empty tools")
-            for block in stage.uiBlocks:
+            for block in expanded_blocks:
                 if is_ui_capability_token(block):
                     continue
                 if block not in standard_blocks:
                     errors.append(f"stage {stage.id!r}: unknown standard block {block!r}")
-        for block in stage.uiBlocks:
-            if not is_ui_capability_token(block):
-                continue
+        for block in expanded_blocks:
             if block == "a2ui":
                 stage_tools = _stage_tools(stage, base)
                 if "a2ui" not in stage_tools:
@@ -323,13 +359,15 @@ def compile_pack(
                         f"stage {stage.id!r}: uiBlocks declares 'a2ui' but the stage tools do not include 'a2ui'; "
                         "the agent cannot generate an A2UI surface without that tool"
                     )
-            else:
-                component_key = block.split(":", 1)[1]
-                if component_key not in component_map:
-                    errors.append(f"stage {stage.id!r}: component capability {block!r} references an unknown uiComponent")
-                elif component_key not in pack.uiComponents:
-                    errors.append(f"stage {stage.id!r}: component capability {block!r} must also be listed in uiComponents")
-        resolved_blocks = _stage_blocks(stage, base)
+                continue
+            if not is_ui_capability_token(block):
+                continue
+            component_key = block.split(":", 1)[1]
+            if component_key not in component_map:
+                errors.append(f"stage {stage.id!r}: component capability {block!r} references an unknown uiComponent")
+            elif component_key not in pack.uiComponents:
+                errors.append(f"stage {stage.id!r}: component capability {block!r} must also be listed in uiComponents")
+        resolved_blocks = _dedupe(expanded_blocks) if expanded_blocks else (_dedupe(list(base.uiBlocks)) if base is not None else [])
         if stage.gate:
             if stage.gate.blockType not in standard_blocks:
                 errors.append(f"stage {stage.id!r}: gate blockType {stage.gate.blockType!r} is not a standard block")
@@ -450,6 +488,9 @@ def compile_pack(
             {"key": item["key"], "description": item["description"]}
             for item in resolved_sub_agents
         ],
+        # uiKit.theme is consumed as the business Agent's default theme id (the
+        # user-web theme registry applies it). Operator overrides survive re-apply.
+        **({"themeId": str(pack.uiKit.theme).strip()} if str(pack.uiKit.theme or "").strip() else {}),
         "entry": {
             "businessPack": runtime_pack,
             # Public, user-facing presentation + intent-routing metadata. The

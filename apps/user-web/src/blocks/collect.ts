@@ -171,9 +171,23 @@ export function collectMessageCards(state: StateLike | null | undefined): Messag
         }
       } else if (isCustomComponentDirective(directive)) {
         const componentId = String(directive.componentId).trim()
+        // New server snapshots: the directive also carries the `component` block
+        // id. Render the block (platform shell + replayable state) and skip the
+        // legacy component card. Historic directives without blockId keep the
+        // legacy renderer.
+        const persistedBlockId = typeof directive.blockId === 'string' ? directive.blockId.trim() : ''
+        if (persistedBlockId) {
+          pushBlock({
+            type: 'block',
+            blockId: persistedBlockId,
+            blockType: typeof directive.blockType === 'string' ? directive.blockType : 'component',
+            ...(typeof directive.seq === 'number' ? { seq: directive.seq } : {}),
+            ...(typeof directive.state === 'string' ? { state: directive.state } : {}),
+          }, itemId)
+        }
         const dataRef = typeof directive.dataRef === 'string' && directive.dataRef ? directive.dataRef : undefined
         const dedupeKey = `${componentId}:${dataRef || itemId}`
-        if (componentId && !seenComponents.has(dedupeKey)) {
+        if (!persistedBlockId && componentId && !seenComponents.has(dedupeKey)) {
           seenComponents.add(dedupeKey)
           cards.push({
             source: 'component',
@@ -218,16 +232,21 @@ export function collectMessageCards(state: StateLike | null | undefined): Messag
       for (const extra of rawExtras) pushBlock(extra, itemId)
     }
 
-    // A2UI surfaces are produced by a successful `a2ui` tool call. They are
-    // collected in the same execution-order pass as every other card.
-    try {
-      const a2ui = extractA2uiFromToolPayload(payload && typeof payload === 'object' ? payload : {}, item, itemId)
-      if (a2ui && !seenA2ui.has(a2ui.key)) {
-        seenA2ui.add(a2ui.key)
-        cards.push({ source: 'a2ui', key: `a2ui:${a2ui.key}`, order: cards.length, payload: a2ui })
+    // A2UI surfaces are produced by a successful `a2ui` tool call. New turns
+    // persist them as a standard `a2ui` block (directive type=block above), so
+    // the block is the single source of truth and the execution-state fold is
+    // skipped. Historic messages without a block still use the legacy fold.
+    const persistedA2ui = Boolean(directive && directive.type === 'block' && directive.blockType === 'a2ui')
+    if (!persistedA2ui) {
+      try {
+        const a2ui = extractA2uiFromToolPayload(payload && typeof payload === 'object' ? payload : {}, item, itemId)
+        if (a2ui && !seenA2ui.has(a2ui.key)) {
+          seenA2ui.add(a2ui.key)
+          cards.push({ source: 'a2ui', key: `a2ui:${a2ui.key}`, order: cards.length, payload: a2ui })
+        }
+      } catch {
+        /* malformed A2UI payloads never break other cards */
       }
-    } catch {
-      /* malformed A2UI payloads never break other cards */
     }
   }
 

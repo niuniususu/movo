@@ -1,6 +1,6 @@
 # ADR-0001：对话 UI 三轨归一为「消息挂载的卡片」协议
 
-- 状态：已接受；P0-2 / P1-4 / P1-7 / P2-10(目录) / P3(manifest+clone) 已落地（2026-12-29 第二轮），动作统一 / 落块 / gate 仍为后续
+- 状态：已接受；第二轮（壳/采集器/目录/manifest+clone）与第三轮（动作统一/落块/gate/配置入口/暗色 token/部分旧出口）已落地（2026-12-29）；剩余见 `docs/conversation-ui-unification-todo.md`
 - 日期：2026-12-29
 - 分析全文：`docs/conversation-ui-unification.md`（工作区文档）
 - 相关：`docs/business-agent-block-protocol.md`（标准块 v1 契约）
@@ -35,6 +35,16 @@
 - 目录：`business_packs/ui_capabilities.py` + `GET /api/business-packs/catalog.uiCapabilities`（18 rendered / 20 unsupported / semanticMap / 5 protocols）。
 - manifest：`PackPresentation` + `PackUiKit`（WorkBuddy plugin.json 风格）；`uiBlocks` 可写 `a2ui` 与 `component:<key>`；编译进 `agent.entry` 与 runtime pack；三个内置包补齐；`POST /packs/{id}/clone` + 既有 `apply-draft`。
 - 细节见 `docs/conversation-ui-unification.md` §10；未做项与建议顺序见 `docs/conversation-ui-unification-todo.md`。
+
+## 第三轮落地（2026-12-29 上午）
+
+- 动作统一：`component_event` kind；A2UI / component 事件经 `BlockSubmit` → `POST /api/movo-ui/blocks/{id}/actions` → `[块提交] {blockId, actionKey, values}`；旧文本只在解析层兼容（`movo_ui/card_actions.py`）。
+- 落块：标准块 50→52（`a2ui` / `component`）；`a2ui_blocks.py` 在 turn_runner 折叠 a2ui 工具结果并 upsert；`handle_custom_directive` 为带 componentId 的 custom.* 指令 upsert `component` 块并附 `blockId`；前端 collector/BlockRenderer 走块，历史消息保留旧路径。
+- gate/guard：`a2ui`/`component` 可作 `gate.blockType`；guard 检查 a2ui 工具的阶段 uiBlocks；事件块可重复提交并校验 componentId/surfaceId。
+- 配置：业务包编辑器接 `component:<key>` 选项、uiKit 摘要、a2ui/component gate；`EXTRA_TOOL_NAMES` 补 `a2ui`、`call_business_agent`。
+- WorkBuddy 运行时：prompt 消费 `uiKit`（name/theme/blocks/components/copy）；`uiKit.theme`→新 Agent `themeId`；`preset:<name>` 展开；后台克隆模板按钮/模态框。
+- 视觉：`html.theme-dark` 的 `--m-*`；`ArtifactCard`/`JobCards` 用 `MovoCardShell`；删 `A2uiBlock.vue`。
+- 仍未做：A2UI 语义映射、component:<key> guard、A2UI 表单组件、旧直通指令 CardEnvelope、requires[] 预检、模板市场、Docker E2E/暗色截图。细节见 `docs/conversation-ui-unification.md` §11。
 
 ## 第一轮已完成的切片（P0-1）
 

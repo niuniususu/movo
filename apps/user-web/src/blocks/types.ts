@@ -23,7 +23,7 @@ export interface BlockMeta {
 
 export type BlockActionKind =
   | 'send_prompt' | 'open_artifact' | 'open_url' | 'open_panel'
-  | 'copy' | 'export_artifact' | 'dismiss'
+  | 'copy' | 'export_artifact' | 'dismiss' | 'component_event'
 
 export interface BlockPanel {
   kind: 'form' | 'confirm' | 'choice' | 'result' | 'wizard'

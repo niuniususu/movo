@@ -51,6 +51,8 @@ export const BLOCK_SPECS: BlockSpec[] = [
   { type: 'timeline', family: 'content', name: '时间线', summary: '按时间排列的事件与说明', states: BASICS },
   { type: 'tabs', family: 'content', name: '标签页', summary: '多页签内容切换', states: BASICS },
   { type: 'collapse', family: 'content', name: '折叠块', summary: '默认折叠的补充说明', states: BASICS },
+  { type: 'a2ui', family: 'content', name: 'A2UI 界面', summary: 'dsh-a2ui 工具生成的组件树界面（服务端快照，可回放）', states: ['done', 'pending', 'submitted', 'failed'] },
+  { type: 'component', family: 'content', name: '业务组件', summary: 'custom.* 沙箱 HTML 业务组件（服务端快照，可回放）', states: ['done', 'pending', 'submitted', 'failed'] },
   // ---- B. conversation interaction ----------------------------------------
   { type: 'confirm', family: 'interaction', name: '确认卡', summary: '批准/拒绝、风险提示与原因', states: ['pending', 'submitted', 'expired', 'cancelled', 'failed'] },
   { type: 'choice', family: 'interaction', name: '选项卡', summary: '单选/多选，选择后回传 Agent', states: ['pending', 'submitted', 'expired', 'cancelled', 'failed'] },

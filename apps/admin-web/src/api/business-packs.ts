@@ -337,6 +337,16 @@ export async function fetchBusinessPack(id: string): Promise<BusinessPackSpec> {
   return data;
 }
 
+/** Clone a built-in template under a new identity (WorkBuddy-style template clone). */
+export async function cloneBusinessPack(sourceId: string, identity: { id: string; name: string; agentKey: string; agentName: string; version: string }): Promise<{ sourceId: string; pack: BusinessPackSpec }> {
+  const { data } = await apiClient.post<{ sourceId: string; pack: BusinessPackSpec }>(
+    `/api/business-packs/packs/${encodeURIComponent(sourceId)}/clone`,
+    identity,
+    { timeout: 30000 },
+  );
+  return data;
+}
+
 export async function compileBusinessPack(id: string): Promise<CompiledBusinessPack> {
   const { data } = await apiClient.post<CompiledBusinessPack>(`/api/business-packs/packs/${encodeURIComponent(id)}/compile`, {}, { timeout: 30000 });
   return data;

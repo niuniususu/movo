@@ -27,6 +27,7 @@ import {
   type A2uiTableColumn,
 } from './format'
 import type { A2uiChartSeries, A2uiComponentDef, A2uiPieSlice, A2uiSurfaceState } from './types'
+import type { A2uiActionEvent } from './action'
 import A2uiBarChart from './A2uiBarChart.vue'
 import A2uiLineChart from './A2uiLineChart.vue'
 import A2uiPieChart from './A2uiPieChart.vue'
@@ -46,7 +47,7 @@ const props = withDefaults(defineProps<{
   depth: 0,
 })
 
-const emit = defineEmits<{ (e: 'action', prompt: string): void }>()
+const emit = defineEmits<{ (e: 'action', event: A2uiActionEvent): void }>()
 
 const MAX_CHILDREN = 200
 const MAX_DEPTH = 40
@@ -275,10 +276,22 @@ function onButtonClick(): void {
       context,
       ...(userMessage === undefined ? {} : { userMessage }),
     }
-    const head = userMessage === undefined ? '[A2UI action]' : `[A2UI action] ${userMessage}`
-    const text = `${head}\n\n\`\`\`json\n${JSON.stringify({ version: '1.0', action })}\n\`\`\``
-    if (text.length > 32768) return
-    emit('action', text)
+    // Structured event: the host submits it through the unified block action
+    // bus (`[块提交]`). Only legacy cards without a server block still render it
+    // as the historic `[A2UI action]` text.
+    const a2uiEvent: A2uiActionEvent = {
+      actionKey: action.name,
+      values: {
+        surfaceId: action.surfaceId,
+        sourceComponentId: action.sourceComponentId,
+        timestamp: action.timestamp,
+        context,
+        ...(userMessage === undefined ? {} : { userMessage }),
+      },
+      prompt: userMessage || '',
+    }
+    if (JSON.stringify(a2uiEvent.values).length > 30000) return
+    emit('action', a2uiEvent)
     return
   }
   const url = buttonFunctionUrl.value

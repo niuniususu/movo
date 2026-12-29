@@ -45,6 +45,16 @@ A2UI_SEMANTIC_MAP: dict[str, str] = {
     "Section": "markdown",
 }
 
+# Stage uiBlocks presets: `preset:<name>` expands to these standard-block /
+# capability tokens at compile time. One-word UI recipes operators can reuse.
+UI_PRESETS: dict[str, tuple[str, ...]] = {
+    "travel-plan": ("config-drawer", "itinerary-plan", "task", "markdown"),
+    "poster-design": ("config-drawer", "image", "task", "markdown"),
+    "research-brief": ("markdown", "table", "chart", "checklist", "task"),
+    "a2ui-insight": ("a2ui", "markdown"),
+    "component-handoff": ("component", "markdown"),
+}
+
 UI_PROTOCOLS: tuple[dict[str, Any], ...] = (
     {
         "id": "block",
@@ -60,9 +70,9 @@ UI_PROTOCOLS: tuple[dict[str, Any], ...] = (
         "name": "A2UI surfaces",
         "renderer": "a2ui-surface (body only; frame/state from MovoCardShell)",
         "source": "successful a2ui tool result (args.messages folded)",
-        "persistence": "collected from execution state (snapshot write is a follow-up)",
-        "state": "done after render",
-        "action": "action.event button -> existing a2ui-action message path",
+        "persistence": "server block table (type a2ui, folded from args.messages at turn time, upsert by id, seq/version guard)",
+        "state": "pending when the surface has action.event buttons, else done; submitted after an event",
+        "action": "action.event button -> [块提交] {blockId, actionKey, values}",
         "capabilityToken": "a2ui",
     },
     {
@@ -70,9 +80,9 @@ UI_PROTOCOLS: tuple[dict[str, Any], ...] = (
         "name": "Custom HTML components",
         "renderer": "html-iframe (opaque-origin sandbox + component bridge)",
         "source": "custom.* directive with componentId / UI-library page",
-        "persistence": "interaction page record + dataRef payload",
-        "state": "loading=running, error=failed, loaded=done",
-        "action": "bridge-validated component event -> a2ui-action message path",
+        "persistence": "server block table (type component) + interaction page record + dataRef payload",
+        "state": "pending -> submitted (iframe loading/error is body-local, not card state)",
+        "action": "bridge-validated component event -> [块提交] {blockId, actionKey, values}",
         "capabilityToken": "component:<key>",
     },
     {
@@ -103,7 +113,8 @@ def ui_capabilities() -> dict[str, Any]:
     return {
         "protocols": [dict(item) for item in UI_PROTOCOLS],
         "standardBlocks": list(STANDARD_BLOCKS),
-        "capabilityTokens": ["a2ui"] + ["component:<key>"],
+        "capabilityTokens": ["component:<key>"],
+        "presets": {name: list(tokens) for name, tokens in UI_PRESETS.items()},
         "a2ui": {
             "catalog": "dsh-a2ui/catalog/v1",
             "rendered": list(A2UI_RENDERED_COMPONENTS),
@@ -111,8 +122,8 @@ def ui_capabilities() -> dict[str, Any]:
             "semanticMap": dict(A2UI_SEMANTIC_MAP),
         },
         "rules": {
-            "uiBlocks": "standard block type, 'a2ui', or 'component:<uiComponent key>'",
-            "gate": "gate.blockType must stay a standard block type",
+            "uiBlocks": "standard block type (including a2ui / component) or 'component:<uiComponent key>'",
+            "gate": "gate.blockType may be any standard block type, including a2ui and component",
             "componentCapability": "component:<key> requires the key in uiComponents (and uiKit.components)",
         },
     }
@@ -123,6 +134,7 @@ __all__ = [
     "A2UI_SEMANTIC_MAP",
     "A2UI_UNSUPPORTED_COMPONENTS",
     "UI_PROTOCOLS",
+    "UI_PRESETS",
     "is_ui_capability_token",
     "ui_capabilities",
 ]

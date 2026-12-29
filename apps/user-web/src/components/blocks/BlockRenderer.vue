@@ -24,13 +24,18 @@ import OutlinePlanBlock from './OutlinePlanBlock.vue'
 import ActionBlocks from './ActionBlocks.vue'
 import SystemBlocks from './SystemBlocks.vue'
 import BlockShell from './BlockShell.vue'
+import A2uiBlockBody from '../a2ui/A2uiBlockBody.vue'
+import ComponentBlockBody from '../component/ComponentBlockBody.vue'
 
 const props = withDefaults(defineProps<{
   block: BlockEnvelope
   /** `chat` = what the conversation shows (itinerary-plan is only a reference card);
    *  `gallery` = block gallery preview (shows the full itinerary-plan content). */
   context?: 'chat' | 'gallery'
-}>(), { context: 'chat' })
+  /** Passed through to body renderers that load a custom component iframe. */
+  sessionId?: string
+  authToken?: string
+}>(), { context: 'chat', sessionId: '', authToken: '' })
 
 const emit = defineEmits<{
   (e: 'action', action: BlockAction, block: BlockEnvelope): void
@@ -44,6 +49,7 @@ const BLOCK_COMPONENTS: Record<string, Component> = {
   metrics: DataBlocks, table: DataBlocks, 'compare-table': DataBlocks, chart: DataBlocks,
   'risk-list': ListBlocks, checklist: ListBlocks, timeline: ListBlocks,
   image: MediaBlocks, file: MediaBlocks, tabs: MediaBlocks,
+  a2ui: A2uiBlockBody, component: ComponentBlockBody,
   // D. artifact workbench
   artifact: ArtifactBlocks, 'artifact-editor': ArtifactBlocks, comments: ArtifactBlocks,
   versions: ArtifactBlocks, 'revision-request': ArtifactBlocks, 'export-menu': ArtifactBlocks,
@@ -107,6 +113,8 @@ function onSubmit(payload: BlockSubmit): void {
     :is="component"
     v-if="component"
     :block="safeBlock"
+    :session-id="sessionId"
+    :auth-token="authToken"
     @action="onAction"
     @submit="onSubmit"
   />

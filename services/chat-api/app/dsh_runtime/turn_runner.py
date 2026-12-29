@@ -805,6 +805,18 @@ class DshTurnRunner:
                 directive = await handle_tool_ui(ctx, {"__movo_ui": binding_ui})
                 return directive, [], agent_key, agent_version
             directive = await handle_tool_ui(ctx, raw_value)
+            tool_name = str(tool_payload.get("name") or "")
+            is_a2ui_tool = tool_name == "a2ui" or tool_name.endswith((".a2ui", "/a2ui"))
+            if directive is None and is_a2ui_tool:
+                # A2UI: fold the plugin's messages into a standard block snapshot
+                # (type a2ui) so it is replayable, pollable and gate-able.
+                try:
+                    from app.movo_ui.a2ui_blocks import persist_a2ui_block
+
+                    directive = await persist_a2ui_block(ctx, tool_payload)
+                except Exception:  # noqa: BLE001
+                    logger.exception("failed to persist a2ui block")
+                    directive = None
             extras: list[dict[str, Any]] = []
             for raw_extra in raw_extras:
                 try:

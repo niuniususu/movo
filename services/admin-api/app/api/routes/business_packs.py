@@ -180,6 +180,9 @@ def _merge_with_existing(compiled: dict[str, Any], existing: dict[str, Any] | No
     if existing is None:
         fields["entry"] = {**compiled_entry, "businessPack": new_meta}
         return {"fields": fields, "preserved": preserved}
+    # The theme picked by an operator is theirs: re-applying a pack must not
+    # overwrite it (only a brand-new agent receives uiKit.theme as its default).
+    fields.pop("themeId", None)
     previous = _pack_meta(existing)
     old_allow = [str(item) for item in (existing.get("toolAllowlist") or []) if str(item).strip()]
     previous_compiled = previous.get("compiledToolAllowlist")

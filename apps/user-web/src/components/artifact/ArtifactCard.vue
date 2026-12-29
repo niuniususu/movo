@@ -12,6 +12,7 @@ import { computed, ref } from 'vue'
 import { artifactMetaMap } from './artifactStore'
 import { downloadArtifactFile, ArtifactHttpError } from '../../api/artifactDocs'
 import StepBadge from '../component/StepBadge.vue'
+import MovoCardShell from '../blocks/MovoCardShell.vue'
 import type { MovoUiRun } from '../interaction/movoUi'
 
 const props = withDefaults(defineProps<{
@@ -79,14 +80,22 @@ async function download(): Promise<void> {
 </script>
 
 <template>
-  <div
+  <MovoCardShell
     class="movo-artifact-card"
+    :title="effectiveTitle"
+    :run="run"
+    state="done"
     data-artifact-card
     :data-artifact-card-id="artifactId"
     :data-artifact-card-version="effectiveVersion"
     :data-artifact-card-author="effectiveAuthorRaw"
     :data-artifact-kind="effectiveKind"
   >
+    <template #header-meta>
+      <span class="movo-artifact-card__badge" data-artifact-card-badge>v{{ effectiveVersion }}</span>
+      <span class="movo-artifact-card__author" data-artifact-card-author-label>{{ authorLabel }}</span>
+    </template>
+    <div class="movo-artifact-card__row">
     <div class="movo-artifact-card__glyph" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -95,12 +104,6 @@ async function download(): Promise<void> {
       </svg>
     </div>
     <div class="movo-artifact-card__body">
-      <div class="movo-artifact-card__head">
-        <span class="movo-artifact-card__title" :title="effectiveTitle" data-artifact-card-title>{{ effectiveTitle }}</span>
-        <StepBadge :run="run" />
-        <span class="movo-artifact-card__badge" data-artifact-card-badge>v{{ effectiveVersion }}</span>
-        <span class="movo-artifact-card__author" data-artifact-card-author-label>{{ authorLabel }}</span>
-      </div>
       <div v-if="effectiveSummary" class="movo-artifact-card__summary" data-artifact-card-summary>{{ effectiveSummary }}</div>
       <div v-if="error" class="movo-artifact-card__error" data-artifact-card-error>{{ error }}</div>
       <div class="movo-artifact-card__actions">
@@ -118,22 +121,16 @@ async function download(): Promise<void> {
         </button>
       </div>
     </div>
-  </div>
+    </div>
+  </MovoCardShell>
 </template>
 
 <style scoped>
-.movo-artifact-card {
+.movo-artifact-card__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
-  margin: 12px 0 4px;
-  padding: 14px 16px;
-  border: 1px solid rgba(37, 99, 235, .18);
-  border-radius: 14px;
-  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
-  color: #0f172a;
-  max-width: 560px;
 }
 .movo-artifact-card__glyph {
   flex: none;
@@ -142,12 +139,10 @@ async function download(): Promise<void> {
   width: 40px;
   height: 40px;
   border-radius: 10px;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--m-primary-soft, #eff6ff);
+  color: var(--m-primary, #2563eb);
 }
-.movo-artifact-card__body { flex: 1; min-width: 0; }
-.movo-artifact-card__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.movo-artifact-card__title { font-size: 14px; font-weight: 700; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.movo-artifact-card__body { flex: 1 1 240px; min-width: 0; }
 .movo-artifact-card__badge {
   flex: none;
   display: inline-grid;
@@ -155,8 +150,8 @@ async function download(): Promise<void> {
   height: 19px;
   padding: 0 7px;
   border-radius: 999px;
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--m-primary-light, #dbeafe);
+  color: var(--m-primary, #1d4ed8);
   font-size: 11px;
   font-weight: 700;
   line-height: 1;
@@ -168,13 +163,13 @@ async function download(): Promise<void> {
   height: 19px;
   padding: 0 7px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--m-bg-subtle, #f1f5f9);
+  color: var(--m-muted, #475569);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
-.movo-artifact-card__summary { margin-top: 6px; font-size: 12.5px; line-height: 1.55; color: #475569; word-break: break-word; }
+.movo-artifact-card__summary { font-size: 12.5px; line-height: 1.55; color: var(--m-muted, #475569); word-break: break-word; }
 .movo-artifact-card__error { margin-top: 6px; font-size: 12px; color: #b91c1c; }
 .movo-artifact-card__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .movo-artifact-card__btn {
@@ -183,17 +178,17 @@ async function download(): Promise<void> {
   gap: 6px;
   min-height: 32px;
   padding: 5px 12px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--m-border, #cbd5e1);
   border-radius: 9px;
-  background: #ffffff;
-  color: #334155;
+  background: var(--m-bg, #ffffff);
+  color: var(--m-text, #334155);
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition: background .15s, border-color .15s, color .15s;
 }
-.movo-artifact-card__btn:hover:not(:disabled) { background: #f1f5f9; }
+.movo-artifact-card__btn:hover:not(:disabled) { background: var(--m-bg-soft, #f1f5f9); }
 .movo-artifact-card__btn:disabled { opacity: .6; cursor: default; }
-.movo-artifact-card__btn--primary { border-color: #2563eb; background: #2563eb; color: #ffffff; }
-.movo-artifact-card__btn--primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+.movo-artifact-card__btn--primary { border-color: var(--m-primary, #2563eb); background: var(--m-primary, #2563eb); color: #fff; }
+.movo-artifact-card__btn--primary:hover:not(:disabled) { background: var(--m-primary-hover, #1d4ed8); border-color: var(--m-primary-hover, #1d4ed8); color: #fff; }
 </style>

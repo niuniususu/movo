@@ -388,3 +388,83 @@ collectMessageCards(state) -> MessageCard[]
 | admin-web build | `vite build` | ✓ built（12.62s） |
 | admin-api 语法 | `python -m py_compile`（5 文件） | 0 |
 | 编译器功能检查 | 容器内 `compile_pack` 三个内置包 + 注入 uiKit/a2ui/component token 的正反例 | 全部通过；非法 uiKit block 被拒绝 |
+
+---
+
+## 11. 第三轮实施记录（2026-12-29 上午）：动作统一 + A2UI/组件落块 + gate + 配置入口
+
+> 这一轮做完了 §10.5 的前四项与部分 WorkBuddy 运行时消费。验证都是本地单测/编译/构建，**没有**重新构建 Docker 镜像，也没有浏览器 E2E（本机 Docker Desktop 当时未运行）。
+
+### 11.1 动作统一（P2-8）
+
+- `BlockActionKind`（`apps/user-web/src/blocks/types.ts`）与 chat-api `BLOCK_ACTION_KINDS` 新增 `component_event`；`blocks/validate.ts` 白名单同步。
+- A2UI：`A2uiNode.vue` 的 `action.event` 按钮不再拼 `[A2UI action] ...` 文本，而是 emit 结构化 `A2uiActionEvent { actionKey, values: {surfaceId, sourceComponentId, timestamp, context, userMessage?}, prompt }`（`components/a2ui/action.ts`）。
+  - 新路径（已落块的 a2ui）：`A2uiBlockBody.vue` 收到事件 → `BlockSubmit { actionKey, values, prompt }` → `ChatBlocks.submitBlock` → `POST /api/movo-ui/blocks/{id}/actions` → 成功后发送 `[块提交] {blockId, actionKey, values}`。
+  - 历史卡片（执行态里没有块）：`A2uiSurface.vue` 把同一个结构化事件用 `legacyA2uiActionText()` 转回旧 `[A2UI action]` 文本发送，仅作兼容。
+- 自定义组件：`ComponentBody.vue`（从 `CustomComponentCard` 抽出的 iframe + bridge 逻辑）校验 `movo:component-action` 后 emit `{ actionKey, values: {componentId, action, data}, text }`；`ComponentBlockBody.vue` 走 `BlockSubmit` → 同一 POST → `[块提交]`。历史 `custom.*` 指令（无 blockId）由 `CustomComponentCard.vue` 包装层继续发 `[组件操作]` 旧文本。
+- `ChatBlocks.submitBlock`：只要 `payload.values !== undefined`，即使没有自然语言 prompt 也发送 `[块提交] ...`（以前 `next` 为空就什么都不发，事件类卡片无法回传）。
+- chat-api 解析层：新增 `app/movo_ui/card_actions.py`：
+  - `parse_block_submission()` / `parse_legacy_component_action()` / `parse_legacy_a2ui_action()` / `parse_card_action()` 把三种文本归一成 `{blockId, actionKey, values, source, legacy}`；
+  - `resolve_block_id()`：`[块提交]` 直接用 blockId；旧 `[组件操作]` 按 `type:component + payload.componentId` 找块；旧 `[A2UI action]` 按 `type:a2ui + values.surfaceId` 找块；
+  - `business_agents._continuation_agent()` 改用该解析器，`CONTINUATION_MARKERS` 加入 `[组件操作]`/`[A2UI action]`；`_block_id_from_text()` 委托 `block_id_from_text()`。
+
+### 11.2 A2UI / 自定义组件落服务端块表（P1-5 / P1-6）
+
+- 标准块从 50 → **52**：`content` 族新增 `a2ui`（A2UI 界面）与 `component`（业务组件），前后端 `BLOCK_SPECS` 镜像同步；`examples.ts` 与 admin `BLOCK_GUIDES` 补齐；`base_agents._BASELINE_BLOCKS` 加入两者（所有基础 Agent 可声明）。
+- chat-api `app/movo_ui/a2ui_blocks.py`：
+  - Python 版 `fold_a2ui_messages()`（createSurface / updateComponents / updateDataModel / deleteSurface，含 JSON Pointer 写入）；
+  - `extract_a2ui_payload()` 从 a2ui 工具结果的 `args.messages`（或 `result...presentationMeta.messages`）折叠 surfaces；
+  - `persist_a2ui_block(ctx, tool_payload)`：`id = a2ui_<toolCallId>`，`type: a2ui`，`family: content`，`state: pending`（有 `action.event` 按钮）或 `done`，`payload: {surfaces, presentation, warnings, source, toolName, toolCallId}`，`meta.title`；
+  - `persist_component_block(ctx, directive, public)`：`id = comp_<componentId>_<hash>`，`type: component`，`payload: {componentId, dataRef, title, run}`，`state: pending`。
+- 接线：`turn_runner._tool_ui_directive()` 对成功的 `a2ui` 工具调用持久化块并返回 `{type:'block', blockId, blockType:'a2ui'}`；`movo_ui.service.handle_custom_directive()` 对有 `componentId` 的 `custom.*` 指令持久化 `component` 块并把 `blockId/blockType/state/seq/version` 附到 public directive。
+- 前端 collector：`custom.*` 指令带 `blockId` 时走 block 卡（不再渲染旧 component 卡）；`payload.ui.type==='block' && blockType==='a2ui'` 时跳过执行态 A2UI 折叠，块是唯一来源；历史消息无块仍走旧路径。
+- 渲染：`BlockRenderer` 新增 `a2ui → A2uiBlockBody`、`component → ComponentBlockBody`，两者都用 `MovoCardShell`（标题/状态徽标/步骤徽标/折叠）+ body；`BlockRenderer` 透传 `sessionId/authToken`。
+- `submit_action()` 扩展：`EVENT_BLOCK_TYPES = {a2ui, component}` 可以提交（不受 interaction family 限制）；`pending/done/submitted` 均可接收；a2ui/component 加入 `RESUBMITTABLE_BLOCK_TYPES`（重复事件覆盖 response）；component 校验 `values.componentId` 必须等于块 `payload.componentId`（`component_mismatch`）；a2ui 若给 `surfaceId` 必须属于该块 surfaces（`surface_mismatch`）；CAS 过滤使用块自身 family（原来是写死 interaction）。
+- 删除不再使用的 `A2uiBlock.vue`（`A2uiSurface.vue` 仍服务历史消息）。
+- 尚未做：A2UI 语义映射（Table→table 等）仍未执行，渲染仍是 A2UI 表面 body。
+
+### 11.3 gate / runtime guard（P2-9）
+
+- `admin-api`：`is_ui_capability_token()` 现在只认 `component:<key>`；`a2ui`/`component` 是标准块 token，`gate.blockType` 可写 `a2ui` / `component`（编译通过并进入 `ui.gates`）；`stage.uiBlocks` 允许 `preset:<name>`。
+- `chat-api/business_pack_runtime/guard.py`：`enforce_capability()` 对 `a2ui` 工具调用检查当前阶段 `uiBlocks` 是否包含 `a2ui`，否则返回 `business_pack_ui_blocked`。
+- gate 匹配复用既有 `_gate_match()`：`block.type == gate.blockType` 且 `response.actionKey` 命中 → 对持久化后的 `a2ui`/`component` 块自然生效。`component:<key>` 仍只做声明/编译校验，未在 guard 里按 key 拦截（directive 里的 componentId 与 pack 的 component key 的映射还没落运行时）。
+
+### 11.4 配置入口（P2-10 / #8）
+
+- `BusinessPackEditor.vue` 的块下拉 = 标准块（现含 a2ui/component，来自 `catalog.standardBlocks`）+ `component:<key>`（来自 `uiComponents`，未绑定到 `pack.uiComponents` 的置灰并提示）；`disallowedBlocks` 不把 capability token 当成基础 Agent 未开放。
+- gate 的 blockType 下拉排除 `component:<key>`；`a2ui`/`component` 的默认 actionKeys 为空（任意事件可推进，可手填收窄）。
+- 编辑器显示 `uiKit` 摘要（name / theme / 块数 / 组件数 / 文案数）。
+- `EXTRA_TOOL_NAMES` 补 `a2ui` 与 `call_business_agent`。
+
+### 11.5 WorkBuddy 式装配的运行时消费（P3-12 / #13 / #14）
+
+- `compile_pack` 的 prompt 新增 `## UI Kit（本流程的界面配方）`：name / theme（只由主题层应用）/ 推荐块组合 / 绑定组件 / `copy` 默认文案；统一交互规范新增 A2UI 与 component 事件的 `[块提交]` values 说明。
+- `uiKit.theme` 编译为 `agent.themeId`（新建 Agent 时生效；`_merge_with_existing` 对已存在 Agent 会 pop 掉 themeId，保留运营手工选的主题）。
+- `preset:<name>` 展开：`ui_capabilities.UI_PRESETS` 定义 `travel-plan / poster-design / research-brief / a2ui-insight / component-handoff`；`compiler._expand_ui_tokens()` 在阶段校验前展开，未知 preset 报错；catalog 的 `uiCapabilities.presets` 暴露。
+- 后台克隆入口：`api/business-packs.ts` 新增 `cloneBusinessPack()`；工作台头部新增「克隆模板」按钮 + 模态框（新 id / 名称 / agentKey / agentName / 版本）→ 调 clone 端点 → 作为本地未保存 manifest 载入编辑器并立即编译 → 用户编辑后走既有「应用草稿 / 应用并发布」。克隆在 apply 前不落库。
+- 仍未做：连接器/依赖预检（`requires[]`）、模板市场、`avatar/examplePrompts` 在对话启动页的渲染。
+
+### 11.6 视觉收尾
+
+- `card-tokens.css` 新增 `html.theme-dark` 整组 `--m-*`（对齐 a2ui 暗色：bg #1e293b、text #e2e8f0、brand #60a5fa…）。
+- `ArtifactCard.vue`、`JobCards.vue` 改用 `MovoCardShell`（标题/状态徽标/步骤徽标由壳渲染，旧 `data-artifact-*` / `data-job-*` 属性保留）。
+- 未收编：`ArtifactList`、`CodeTaskChangeCard`（自带暗色）、Markdown 文件引用、`InteractionDrawer*`。
+- 暗色只做了 token 层，没有真实截图（需要重新部署 + 浏览器）。
+
+### 11.7 本轮验证
+
+| 项 | 结果 |
+|---|---|
+| user-web `vue-tsc --noEmit` | 0 错误（上一轮的 4 条 CapabilityLauncher 错误本轮已不在） |
+| admin-web `vue-tsc --noEmit` | 0 错误 |
+| user-web `vite build` | ✓ built in 20.07s |
+| admin-web `vite build` | ✓ built in 12.20s |
+| `tests/message-cards.test.ts` | 5 passed |
+| `tests/blocks-core.test.ts` | 15 passed（断言更新为 52 类） |
+| `tests/block-examples.test.ts` | PASS，1623 assertions / 52 types / 214 type×state |
+| `tests/block-submission.test.ts` | 仍 1 failed（`config-drawer` 回执格式，既有，本轮未改 `blockSubmission.ts`） |
+| chat-api `tests/test_blocks_unit.py` + `test_card_actions_unit.py` + `test_card_events_unit.py` | 41 passed, 64 subtests（本地 Python 3.12 + 临时安装 pymongo/motor/fastapi/httpx/pytest） |
+| admin `compile_pack` 三个内置包 | OK（themeId=default、prompt 含 UI Kit 与统一 [块提交] 说明） |
+| admin 编译器正反例 | `gate.blockType='a2ui'` 通过；未知 gate block / 未知 preset 被拒；`preset:a2ui-insight` 展开为 `a2ui, markdown` |
+| admin-api `tests/test_business_packs.py`（本地） | 5 failed / 9 passed：失败均为环境/既有（1.1.0 vs 1.0.0、测试未提供 web-scout 子 Agent、fake DB 无 ui_components 集合），非本轮改动引入 |
+| Docker 镜像 / 浏览器 E2E | **未做**（Docker Desktop 未运行） |

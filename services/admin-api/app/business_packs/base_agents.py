@@ -9,8 +9,9 @@ from __future__ import annotations
 from .models import BaseAgentSpec
 
 # Every base agent may use the common standards baseline; role-specific blocks
-# are added on top. The union of all base agents covers all 50 standard blocks.
+# are added on top. The union of all base agents covers all 52 standard blocks.
 _BASELINE_BLOCKS: tuple[str, ...] = (
+    "a2ui", "component",
     "markdown", "file", "timeline", "tabs", "collapse", "subtasks", "stages",
     "running", "error", "quota", "tool-trace", "resume", "empty", "suggestions",
     "result-receipt", "ai-label", "task",

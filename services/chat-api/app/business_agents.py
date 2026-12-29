@@ -94,7 +94,7 @@ INTENT_ROUTES: tuple[dict[str, Any], ...] = (
 #: User messages produced by MOVO standard-block submissions (drawer confirm,
 #: choice submit, artifact comment …). They continue the flow that owns the
 #: submitted block.
-CONTINUATION_MARKERS: tuple[str, ...] = ("[块提交]", "[交互页提交]", "[路书批注]")
+CONTINUATION_MARKERS: tuple[str, ...] = ("[块提交]", "[交互页提交]", "[路书批注]", "[组件操作]", "[A2UI action]")
 
 _ROUTE_STOP_BIGRAMS = frozenset({
     "帮我", "我做", "一张", "一个", "一份", "可以", "请帮", "给我", "生成",
@@ -218,25 +218,23 @@ def pick_routing_candidate(candidates: list[dict[str, Any]], text: str) -> dict[
 
 
 def _block_id_from_text(text: str) -> str:
-    # The follow-up prose itself may mention "[块提交]" (for example the
-    # booking choice prompt says "见 [块提交]"), so scan every marker for the
-    # first one followed by a JSON object carrying a blockId.
-    for match in re.finditer(r"\[块提交\]\s*\{", str(text or "")):
-        start = match.end() - 1
-        try:
-            payload, _ = json.JSONDecoder().raw_decode(str(text)[start:])
-        except (TypeError, ValueError):
-            continue
-        block_id = str(payload.get("blockId") or "").strip() if isinstance(payload, dict) else ""
-        if block_id:
-            return block_id
-    return ""
+    # Single parser (app.movo_ui.card_actions): prose may itself mention
+    # "[块提交]", so every marker is scanned for the first JSON with a blockId.
+    from app.movo_ui.card_actions import block_id_from_text
+
+    return block_id_from_text(text)
 
 
 async def _continuation_agent(tenant_id: str, conversation_id: str | None, text: str) -> dict[str, Any] | None:
     """Route a standard-block submission back to the agent that owns the block."""
-    block_id = _block_id_from_text(text)
-    if not block_id or not conversation_id:
+    if not conversation_id:
+        return None
+    # One parser for new [块提交] messages AND the legacy [A2UI action] /
+    # [组件操作] formats (one-version read compatibility).
+    from app.movo_ui.card_actions import resolve_block_id
+
+    block_id = await resolve_block_id(tenant_id, conversation_id, text)
+    if not block_id:
         return None
     try:
         block = await get_db()["movo_ui_blocks"].find_one({

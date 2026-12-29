@@ -18,7 +18,8 @@ VERSION_PATTERN = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)
 TOOL_PATTERN = r"^[A-Za-z][A-Za-z0-9_]{0,127}$"
 BLOCK_PATTERN = r"^[a-z][a-z0-9-]{1,47}$"
 CAPABILITY_PATTERN = r"^component:[a-z][a-z0-9_-]{1,47}$"
-UI_TOKEN_PATTERN = r"^(?:[a-z][a-z0-9-]{1,47}|component:[a-z][a-z0-9_-]{1,47})$"
+PRESET_PATTERN = r"^preset:[a-z][a-z0-9_-]{1,47}$"
+UI_TOKEN_PATTERN = r"^(?:[a-z][a-z0-9-]{1,47}|component:[a-z][a-z0-9_-]{1,47}|preset:[a-z][a-z0-9_-]{1,47})$"
 MAX_INSTRUCTIONS = 20000
 
 ToolName = Annotated[str, Field(pattern=TOOL_PATTERN)]
@@ -28,16 +29,26 @@ BlockName = Annotated[str, Field(pattern=BLOCK_PATTERN)]
 UiBlockToken = Annotated[str, Field(pattern=UI_TOKEN_PATTERN)]
 
 
+def is_preset_token(token: str) -> bool:
+    """True for `preset:<name>` stage uiBlocks entries (expanded by the compiler)."""
+    return isinstance(token, str) and token.startswith("preset:") and bool(re.fullmatch(PRESET_PATTERN, token))
+
+
 def is_ui_capability_token(token: str) -> bool:
-    """True for non-block UI capabilities that may ride in stage uiBlocks."""
-    return token == "a2ui" or bool(re.fullmatch(CAPABILITY_PATTERN, token))
+    """True for non-block UI capabilities that may ride in stage uiBlocks.
+
+    `a2ui` and `component` are standard block types now (persisted, pollable,
+    gate-able); only `component:<key>` stays a capability token that binds a
+    UI-library component into the stage.
+    """
+    return bool(re.fullmatch(CAPABILITY_PATTERN, token))
 
 # Shared standard block vocabulary. It mirrors services/chat-api/app/movo_ui/blocks.py.
 # Packs may only select from this list, which keeps every business Agent on the
 # same UI components and prevents one-off custom HTML forms from entering a pack.
 STANDARD_BLOCKS: tuple[str, ...] = (
     "markdown", "code", "metrics", "table", "compare-table", "chart", "risk-list",
-    "checklist", "image", "file", "timeline", "tabs", "collapse", "confirm", "choice",
+    "checklist", "image", "file", "timeline", "tabs", "collapse", "a2ui", "component", "confirm", "choice",
     "clarify", "form", "slots", "auth", "feedback", "config-drawer", "itinerary-plan",
     "outline-plan", "task", "subtasks", "stages", "live-preview", "partial-failure",
     "deliverables", "receipt", "artifact", "artifact-editor", "comments", "versions",
@@ -57,7 +68,7 @@ class BaseAgentSpec(BaseModel):
     responsibility: str = Field(min_length=1, max_length=500)
     tools: list[ToolName] = Field(default_factory=list, max_length=40)
     capabilities: list[str] = Field(default_factory=list, max_length=40)
-    uiBlocks: list[UiBlockToken] = Field(default_factory=list, max_length=30)
+    uiBlocks: list[UiBlockToken] = Field(default_factory=list, max_length=40)
     inputContract: dict[str, Any]
     outputContract: dict[str, Any]
     instructions: str = Field(min_length=1, max_length=4000)
@@ -138,7 +149,7 @@ class PackStage(BaseModel):
     role: str = Field(default="", max_length=80)
     goal: str = Field(min_length=1, max_length=1200)
     tools: list[ToolName] = Field(default_factory=list, max_length=30)
-    uiBlocks: list[UiBlockToken] = Field(default_factory=list, max_length=15)
+    uiBlocks: list[UiBlockToken] = Field(default_factory=list, max_length=20)
     gate: StageGate | None = None
     instructions: str = Field(default="", max_length=7000)
     inputs: list[str] = Field(default_factory=list, max_length=20)

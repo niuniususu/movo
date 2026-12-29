@@ -50,3 +50,34 @@
   /* geometry (only the variables the cards actually consume) */
   --m-radius-sm: var(--mv-radius-sm);
 }
+
+/* Dark mode: mirror the A2UI dark palette so standard blocks, A2UI surfaces and
+ * custom component cards share one look. `--mv-*` keep light values by design,
+ * so the card vocabulary is re-declared here (html.theme-dark has higher
+ * specificity than :root on the same element). */
+html.theme-dark {
+  --m-bg: #1e293b;
+  --m-bg-soft: #162033;
+  --m-bg-subtle: #334155;
+  --m-text: #e2e8f0;
+  --m-text-strong: #f8fafc;
+  --m-muted: #94a3b8;
+  --m-border: #334155;
+  --m-border-strong: #475569;
+  --m-primary: #60a5fa;
+  --m-primary-hover: #93c5fd;
+  --m-primary-light: rgba(96, 165, 250, 0.24);
+  --m-primary-soft: rgba(96, 165, 250, 0.14);
+  --m-primary-border: rgba(96, 165, 250, 0.42);
+  --m-success: #34d399;
+  --m-success-soft: rgba(52, 211, 153, 0.14);
+  --m-success-border: rgba(52, 211, 153, 0.32);
+  --m-positive: #34d399;
+  --m-positive-soft: rgba(52, 211, 153, 0.14);
+  --m-warning: #fbbf24;
+  --m-warning-soft: rgba(251, 191, 36, 0.14);
+  --m-warning-border: rgba(251, 191, 36, 0.32);
+  --m-danger: #f87171;
+  --m-danger-soft: rgba(248, 113, 113, 0.14);
+  --m-danger-border: rgba(248, 113, 113, 0.32);
+}

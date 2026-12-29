@@ -346,6 +346,18 @@ async def handle_custom_directive(ctx: UiContext, directive: dict[str, Any]) -> 
     public = public_directive(directive)
     public.setdefault("v", PROTOCOL_VERSION)
     public["dataRef"] = ref
+    # Custom HTML components with a componentId also get a standard `component`
+    # block snapshot. The browser renders the block (platform shell + iframe
+    # body) and submits its events through the unified [块提交] action bus.
+    if str(directive.get("componentId") or "").strip():
+        try:
+            from app.movo_ui.a2ui_blocks import persist_component_block
+
+            block_ref = await persist_component_block(ctx, directive, public)
+            if isinstance(block_ref, dict):
+                public.update(block_ref)
+        except Exception:  # noqa: BLE001 - block persistence must never break the directive
+            logger.exception("failed to persist component block")
     return public
 
 

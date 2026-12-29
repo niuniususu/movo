@@ -60,12 +60,12 @@ def _base(**overrides):
 
 class BlockSpecTests(unittest.TestCase):
     def test_whitelist_counts(self):
-        self.assertEqual(len(blocks.BLOCK_SPECS), 50)
-        self.assertEqual(len(blocks.BLOCK_TYPES), 50)
+        self.assertEqual(len(blocks.BLOCK_SPECS), 52)
+        self.assertEqual(len(blocks.BLOCK_TYPES), 52)
         counts = {}
         for spec in blocks.BLOCK_SPECS:
             counts[spec["family"]] = counts.get(spec["family"], 0) + 1
-        self.assertEqual(counts, {"content": 13, "interaction": 10, "task": 7, "artifact": 6, "action": 6, "system": 8})
+        self.assertEqual(counts, {"content": 15, "interaction": 10, "task": 7, "artifact": 6, "action": 6, "system": 8})
         self.assertEqual(set(blocks.DEFAULT_STATES), set(blocks.BLOCK_TYPES))
         for spec in blocks.BLOCK_SPECS:
             self.assertIn(blocks.DEFAULT_STATES[spec["type"]], spec["states"])
@@ -73,7 +73,7 @@ class BlockSpecTests(unittest.TestCase):
 
     def test_catalog_shape(self):
         catalog = blocks.block_catalog()
-        self.assertEqual(len(catalog), 50)
+        self.assertEqual(len(catalog), 52)
         self.assertEqual(set(catalog[0]), {"type", "family", "name", "summary", "states"})
         self.assertIsInstance(catalog[0]["states"], list)
 
@@ -91,7 +91,7 @@ class BlockSpecTests(unittest.TestCase):
             else:
                 states = re.findall(r"'([^']+)'", states_raw)
             parsed.append({"type": block_type, "family": family, "name": name, "summary": summary, "states": states})
-        self.assertEqual(len(parsed), 50, "could not parse all specs.ts entries")
+        self.assertEqual(len(parsed), 52, "could not parse all specs.ts entries")
         backend = blocks.block_catalog()
         self.assertEqual(parsed, backend)
 
@@ -103,7 +103,7 @@ class BlockSpecTests(unittest.TestCase):
         block = text[text.index("export const BLOCK_STATES"):text.index("export const BLOCK_ACTION_KINDS")]
         states = re.findall(r"'([a-z]+)'", block)
         self.assertEqual(states, list(blocks.BLOCK_STATES))
-        self.assertEqual(blocks.BLOCK_ACTION_KINDS, ("send_prompt", "open_artifact", "open_url", "open_panel", "copy", "export_artifact", "dismiss"))
+        self.assertEqual(blocks.BLOCK_ACTION_KINDS, ("send_prompt", "open_artifact", "open_url", "open_panel", "copy", "export_artifact", "dismiss", "component_event"))
         self.assertEqual(blocks.BLOCK_TONES, ("neutral", "info", "positive", "warning", "critical"))
 
 

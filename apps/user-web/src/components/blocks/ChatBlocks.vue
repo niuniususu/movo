@@ -635,18 +635,21 @@ async function submitBlock(id: string, payload: BlockSubmit): Promise<boolean> {
       ? latest.payload.followUpPrompt.trim()
       : ''
     const next = explicit || followUp
-    if (next) {
-      // Standard machine-readable submission context: the Agent receives the
-      // confirmed values (for example a form's edited fields) with the follow-up
-      // prompt, so it never has to guess what the user changed on the card.
+    const hasValues = payload.values !== undefined
+    if (next || hasValues) {
+      // ONE machine-readable submission contract for every card protocol: the
+      // Agent receives `[块提交] {blockId, actionKey, values}` (optionally preceded
+      // by a natural-language prompt). Event blocks (a2ui / component) often have
+      // no prose prompt, so the marker itself is the message.
       let text = next
-      if (payload.values !== undefined) {
+      if (hasValues) {
         try {
           const context = JSON.stringify({ blockId: id, actionKey: payload.actionKey, values: payload.values })
-          text = next + '\n\n[块提交] ' + (context.length > 6000 ? context.slice(0, 6000) : context)
+          const marker = '[块提交] ' + (context.length > 6000 ? context.slice(0, 6000) : context)
+          text = next ? next + '\n\n' + marker : marker
         } catch { /* unserializable values: send the plain follow-up */ }
       }
-      void emitPromptWhenIdle(text)
+      if (text) void emitPromptWhenIdle(text)
     }
     if (shouldPoll(latest)) schedulePoll(id)
     else clearTimer(id)
@@ -704,7 +707,7 @@ onBeforeUnmount(() => {
       :style="itemOrder && itemOrder[entry.id] !== undefined ? { order: itemOrder[entry.id] } : undefined"
     >
       <template v-if="entry.block">
-        <BlockRenderer :block="entry.block" @action="onBlockAction" @submit="onBlockSubmit" />
+        <BlockRenderer :block="entry.block" :session-id="sessionId" :auth-token="authToken" @action="onBlockAction" @submit="onBlockSubmit" />
         <div
           v-if="entry.rt && entry.rt.submitError"
           class="movo-blocks__notice movo-blocks__notice--error"

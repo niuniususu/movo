@@ -328,6 +328,16 @@ async def enforce_capability(capability_ref: str, arguments: dict[str, Any], con
                         f"当前阶段不允许渲染标准块 {block_type or '(缺少 type)'}。",
                         stage, tool_name,
                     )
+        if tool_name == "a2ui" or tool_name.endswith((".a2ui", "/a2ui")):
+            # A2UI surfaces are persisted as `a2ui` blocks; the stage must
+            # declare that capability in uiBlocks just like any other block.
+            allowed_blocks = [str(item) for item in stage.get("uiBlocks") or []]
+            if "a2ui" not in allowed_blocks:
+                return _stage_blocked(
+                    UI_BLOCKED,
+                    "当前阶段不允许渲染 A2UI 界面（uiBlocks 未声明 a2ui）。",
+                    stage, tool_name,
+                )
         return None
     except PackRuntimeError as exc:
         logger.warning("business pack runtime guard failed: %s", exc.code)

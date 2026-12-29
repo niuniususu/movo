@@ -26,7 +26,7 @@ export const BLOCK_STATES: readonly string[] = [
 ]
 
 export const BLOCK_ACTION_KINDS: readonly string[] = [
-  'send_prompt', 'open_artifact', 'open_url', 'open_panel', 'copy', 'export_artifact', 'dismiss',
+  'send_prompt', 'open_artifact', 'open_url', 'open_panel', 'copy', 'export_artifact', 'dismiss', 'component_event',
 ]
 
 export const BLOCK_ACTION_STYLES: readonly string[] = ['primary', 'default', 'danger']

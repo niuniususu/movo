@@ -9,13 +9,14 @@ payload inside a directive: the directive only carries `{type:'block', blockId}`
 and the full envelope is fetched via `GET /api/movo-ui/blocks/{id}`.
 
 The type whitelist below mirrors `apps/user-web/src/blocks/specs.ts` exactly
-(48 types / 6 families; specs.ts is canonical).
+(52 types / 6 families; specs.ts is canonical).
 """
 from __future__ import annotations
 
 import json
 import logging
 import math
+import re
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
@@ -42,6 +43,7 @@ BLOCK_TERMINAL_STATES = frozenset({
 })
 BLOCK_ACTION_KINDS = (
     "send_prompt", "open_artifact", "open_url", "open_panel", "copy", "export_artifact", "dismiss",
+    "component_event",
 )
 BLOCK_ACTION_STYLES = ("primary", "default", "danger")
 BLOCK_PANEL_KINDS = ("form", "confirm", "choice", "result", "wizard")
@@ -51,7 +53,13 @@ SUBMITTABLE_STATES = ("pending",)
 # Config-like interaction blocks may be reopened after submission: the user
 # edits the same block and submits again (new response replaces the old one).
 # Every other interaction block keeps the single-shot contract.
-RESUBMITTABLE_BLOCK_TYPES = frozenset({"config-drawer", "itinerary-plan"})
+RESUBMITTABLE_BLOCK_TYPES = frozenset({"config-drawer", "itinerary-plan", "a2ui", "component"})
+# A2UI / custom HTML component cards submit protocol-level events instead of a
+# standard interaction response. Their action names are declared inside the
+# surface / component (not in block.actions), so the server validates the
+# envelope shape and the event context instead of a fixed key list.
+EVENT_BLOCK_TYPES = frozenset({"a2ui", "component"})
+EVENT_ACTION_KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 # Built-in action keys accepted when a block declares no explicit `actions`.
 DEFAULT_ACTION_KEYS = frozenset({
@@ -112,6 +120,8 @@ BLOCK_SPECS: tuple[dict[str, Any], ...] = (
     _spec("timeline", "content", "时间线", "按时间排列的事件与说明", _BASICS),
     _spec("tabs", "content", "标签页", "多页签内容切换", _BASICS),
     _spec("collapse", "content", "折叠块", "默认折叠的补充说明", _BASICS),
+    _spec("a2ui", "content", "A2UI 界面", "dsh-a2ui 工具生成的组件树界面（服务端快照，可回放）", ("done", "pending", "submitted", "failed")),
+    _spec("component", "content", "业务组件", "custom.* 沙箱 HTML 业务组件（服务端快照，可回放）", ("done", "pending", "submitted", "failed")),
     # ---- B. conversation interaction (7) ----------------------------------
     _spec("confirm", "interaction", "确认卡", "批准/拒绝、风险提示与原因", _INTERACTION_STATES),
     _spec("choice", "interaction", "选项卡", "单选/多选，选择后回传 Agent", _INTERACTION_STATES),
@@ -167,6 +177,7 @@ DEFAULT_STATES: dict[str, str] = {
     "markdown": "done", "code": "done", "metrics": "done", "table": "done",
     "compare-table": "done", "chart": "done", "risk-list": "done", "checklist": "done",
     "image": "done", "file": "done", "timeline": "done", "tabs": "done", "collapse": "done",
+    "a2ui": "done", "component": "done",
     # interaction
     "confirm": "pending", "choice": "pending", "clarify": "pending", "form": "pending",
     "slots": "pending", "auth": "pending", "feedback": "pending", "config-drawer": "pending", "itinerary-plan": "pending", "outline-plan": "pending",
@@ -838,14 +849,39 @@ async def submit_action(
     doc = await coll.find_one(query)
     if doc is None:
         raise BlockError("block_not_found", 404, "block not found")
-    if str(doc.get("family") or "") != INTERACTION_FAMILY:
-        raise BlockError("block_not_interactive", 409, "only interaction blocks accept action submissions")
     state = str(doc.get("state") or "")
     block_type = str(doc.get("type") or "")
+    is_event_block = block_type in EVENT_BLOCK_TYPES
+    if str(doc.get("family") or "") != INTERACTION_FAMILY and not is_event_block:
+        raise BlockError("block_not_interactive", 409, "only interaction blocks accept action submissions")
     # Config-like blocks can be edited after submission: resubmitting keeps
     # state=submitted and replaces response. Everything else remains one-shot.
     resubmit = state == "submitted" and block_type in RESUBMITTABLE_BLOCK_TYPES
-    if state != "pending" and not resubmit:
+    if is_event_block:
+        # A2UI / component event blocks start pending (when they expose actions)
+        # or done (display only). Both accept a first event; every later event is
+        # a resubmission that replaces `response`.
+        if state not in ("pending", "done", "submitted"):
+            raise BlockError("block_not_pending", 409, f"block is not accepting events (state={state or 'unknown'})")
+        if not EVENT_ACTION_KEY_RE.match(action_key):
+            raise BlockError("invalid_action_key", 400, "actionKey must match [A-Za-z0-9_.:-]{1,64}")
+        event_payload = doc.get("payload") if isinstance(doc.get("payload"), dict) else {}
+        if block_type == "component":
+            expected_component = str(event_payload.get("componentId") or "")
+            got_component = str(values.get("componentId") or "")
+            if expected_component and got_component != expected_component:
+                raise BlockError("component_mismatch", 400, "values.componentId does not match this block's component")
+        elif block_type == "a2ui":
+            surface_id = str(values.get("surfaceId") or "")
+            if surface_id:
+                known = {
+                    str(surface.get("surfaceId") or "")
+                    for surface in (event_payload.get("surfaces") or [])
+                    if isinstance(surface, dict)
+                }
+                if surface_id not in known:
+                    raise BlockError("surface_mismatch", 400, "values.surfaceId is not one of this block's surfaces")
+    elif state != "pending" and not resubmit:
         if state == "submitted":
             raise BlockError("block_already_submitted", 409, "block has already been submitted")
         if state == "expired":
@@ -856,7 +892,7 @@ async def submit_action(
     if keys:
         if action_key not in keys:
             raise BlockError("invalid_action_key", 400, "actionKey is not one of this block's actions: " + ", ".join(keys))
-    elif action_key not in DEFAULT_ACTION_KEYS:
+    elif not is_event_block and action_key not in DEFAULT_ACTION_KEYS:
         raise BlockError("invalid_action_key", 400, "actionKey is not an allowed default action")
 
     moment = now or _now()
@@ -871,7 +907,7 @@ async def submit_action(
         event["prompt"] = prompt
     flt = {
         **query,
-        "family": INTERACTION_FAMILY,
+        "family": str(doc.get("family") or ""),
         "state": state,
         "version": int(doc.get("version") or 0),
     }

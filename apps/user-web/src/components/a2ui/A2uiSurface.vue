@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import type { A2uiPayload } from './types'
 import A2uiNode from './A2uiNode.vue'
 import MovoCardShell from '../blocks/MovoCardShell.vue'
+import { legacyA2uiActionText, type A2uiActionEvent } from './action'
 
 const props = withDefaults(defineProps<{
   payload: A2uiPayload
@@ -16,6 +17,11 @@ const title = computed(() => props.payload?.title || '')
 const presentation = computed(() => (props.payload?.presentation === 'compact' ? 'compact' : 'card'))
 const surfaces = computed(() => (Array.isArray(props.payload?.surfaces) ? props.payload.surfaces : []))
 const fallbackTitle = computed(() => (String(props.locale || '').startsWith('en') ? 'A2UI view' : 'A2UI 视图'))
+
+/** Legacy card (no server block): keep sending the historic [A2UI action] text. */
+function onNodeAction(event: A2uiActionEvent): void {
+  emit('action', legacyA2uiActionText(event))
+}
 </script>
 
 <template>
@@ -34,7 +40,7 @@ const fallbackTitle = computed(() => (String(props.locale || '').startsWith('en'
         :surface="surface"
         component-id="root"
         :locale="locale"
-        @action="emit('action', $event)"
+        @action="onNodeAction"
       />
       <p v-else class="a2ui-note">{{ locale.startsWith('en') ? 'This surface has no root component.' : '该 surface 缺少 root 组件' }}</p>
     </div>
