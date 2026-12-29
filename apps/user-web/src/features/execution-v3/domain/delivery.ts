@@ -3,6 +3,9 @@ export interface ArtifactItem {
   id: string
   ts: number
   kind: string
+  /** Persisted MOVO artifact document id (legacy artifact directive bridge). */
+  artifactId?: string
+  version?: number
   url?: string
   signed_url?: string
   object_path?: string

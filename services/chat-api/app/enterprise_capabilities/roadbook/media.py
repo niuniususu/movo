@@ -1,7 +1,7 @@
 """Asynchronous illustration fill for roadbook artifacts.
 
 The roadbook HTML is returned immediately with loading placeholders.  A background
-task fills up to a few slots: open-web image search first, AI generation as the
+task fills up to a few slots: AI illustration first, open-web image search as the
 fallback, then appends a new artifact version when the base version is unchanged.
 
 Contract highlights (kept in sync with roadbook/service.py):
@@ -813,17 +813,70 @@ async def fill_roadbook_images(
     tool_call_id=None,
     limit=6,
     overall_timeout=300.0,
+    task_block_id=None,
+    agent_key="",
+    agent_version=None,
 ) -> None:
     """Fill roadbook image slots in the background and append an artifact version.
 
-    For each selected slot: open-web search+download first, AI generation when web
-    fails. Completed images are rendered into a copy of `data` (images map +
-    mediaDone=True) and appended only when the artifact is still at `base_version`.
+    For each selected slot: AI illustration first (the user-facing default), then
+    open-web image search as fallback. Progress is mirrored onto the request's
+    `task` block so the card shows x/y while images are filling. Completed images
+    are rendered into a copy of `data` (images map + mediaDone=True) and appended
+    only when the artifact is still at `base_version`.
     """
+    _progress_cb = None
     try:
         slots = select_image_slots(data, limit)
         if not slots:
             return
+        total = len(slots)
+        progress_lock = asyncio.Lock()
+        from . import progress as roadbook_progress
+
+        def _task_sections(media_status: str, media_note: str = "") -> list[dict[str, Any]]:
+            return [
+                {"id": "geo", "title": "真实路线与里程", "status": "done"},
+                {"id": "render", "title": "渲染路书模板", "status": "done"},
+                {
+                    "id": "media", "title": "AI 插画配图", "status": media_status,
+                    **({"note": media_note} if media_note else {}),
+                },
+                {"id": "finish", "title": "整理产出物", "status": "done"},
+            ]
+
+        async def _progress(
+            state: str, percent: int, stage: str, detail: str,
+            media_status: str, media_note: str = "",
+        ) -> None:
+            if not task_block_id:
+                return
+            async with progress_lock:
+                try:
+                    block = roadbook_progress.build_task_block(
+                        str(task_block_id), title=str(title or ""), state=state,
+                        percent=percent, stage=stage, detail=detail,
+                        sections=_task_sections(media_status, media_note),
+                    )
+                    await roadbook_progress.write_task_block(
+                        block,
+                        main_id=str(main_id or ""),
+                        user_id=str(user_id or ""),
+                        conversation_id=str(session_id or ""),
+                        message_id=str(message_id or ""),
+                        tool_call_id=str(tool_call_id or ""),
+                        agent_key=str(agent_key or ""),
+                        agent_version=(agent_version if isinstance(agent_version, int) and not isinstance(agent_version, bool) else None),
+                    )
+                except Exception as exc:  # noqa: BLE001 - progress must not break filling
+                    logger.warning("roadbook media progress write failed: %s", str(exc)[:200])
+
+        _progress_cb = _progress
+        await _progress(
+            "running", 65, "media",
+            f"路书已生成，正在补齐配图（0/{total} 张）…", "running", f"0/{total} 张",
+        )
+
         db = get_db()
         art_id = str(artifact_id or "").strip()
         try:
@@ -838,6 +891,9 @@ async def fill_roadbook_images(
             if not art_id:
                 logger.info("roadbook media: artifact not found within %.0fs (title=%r); skip",
                             _ARTIFACT_LOOKUP_WAIT, str(title)[:80])
+                await _progress(
+                    "failed", 100, "media", "未找到路书产出物，配图未写入。", "failed", "未写入",
+                )
                 return
 
         try:
@@ -859,12 +915,18 @@ async def fill_roadbook_images(
                 budget = min(_SLOT_TIMEOUT, remaining)
 
                 async def _obtain() -> dict | None:
-                    web = await store_web_image(None, user_id=user_id, query=slot["query"])
-                    if isinstance(web, dict) and web.get("url"):
-                        return web
-                    return await generate_ai_image(
-                        slot, destination, main_id=str(main_id or ""), user_id=user_id
-                    )
+                    # AI illustration is the default; keep part of the slot budget
+                    # for the web-search fallback when the image model is unavailable.
+                    try:
+                        ai = await asyncio.wait_for(
+                            generate_ai_image(slot, destination, main_id=str(main_id or ""), user_id=user_id),
+                            timeout=max(5.0, budget * 0.65),
+                        )
+                    except asyncio.TimeoutError:
+                        ai = None
+                    if isinstance(ai, dict) and ai.get("url"):
+                        return ai
+                    return await store_web_image(None, user_id=user_id, query=slot["query"])
 
                 media: Any = None
                 try:
@@ -891,6 +953,11 @@ async def fill_roadbook_images(
                     destination=destination, art_id=art_id, base=base, title=title,
                 ))
                 images[slot["slot"]] = entry
+                done = len(images)
+                await _progress(
+                    "running", min(95, 65 + int(30 * done / max(1, total))), "media",
+                    f"正在补齐配图（{done}/{total} 张）…", "running", f"{done}/{total} 张",
+                )
 
         tasks = [asyncio.create_task(_fill_one(slot)) for slot in slots]
         try:
@@ -916,18 +983,30 @@ async def fill_roadbook_images(
             new_html = roadbook_templates.render_roadbook(template_id, new_data)
         except Exception as exc:  # noqa: BLE001 - render failure keeps the original artifact
             logger.warning("roadbook media: render failed: %s", str(exc)[:200])
+            await _progress(
+                "failed", 100, "media", "配图回填后的路书渲染失败，配图未写入。", "failed", "未写入",
+            )
             return
         if not isinstance(new_html, str) or not new_html.strip():
             logger.warning("roadbook media: render returned empty html")
+            await _progress(
+                "failed", 100, "media", "配图回填后的路书渲染为空，配图未写入。", "failed", "未写入",
+            )
             return
         if len(new_html) > MAX_HTML_CHARS:
             logger.warning("roadbook media: rendered html too large (%d chars); skip", len(new_html))
+            await _progress(
+                "failed", 100, "media", "配图回填后的路书超出大小限制，配图未写入。", "failed", "未写入",
+            )
             return
 
         # Never overwrite a user's edit (or any other newer version).
         fresh = await db[_ARTIFACTS].find_one({"_id": art_id})
         if not isinstance(fresh, dict):
             logger.info("roadbook media: artifact %s not found before append; skip", art_id)
+            await _progress(
+                "failed", 100, "media", "路书产出物已不存在，配图未写入。", "failed", "未写入",
+            )
             return
         try:
             current_version = int(fresh.get("current_version"))
@@ -937,6 +1016,9 @@ async def fill_roadbook_images(
             logger.info(
                 "roadbook media: artifact %s version changed (current=%s base=%s); skip to protect edits",
                 art_id, fresh.get("current_version"), base_version,
+            )
+            await _progress(
+                "failed", 100, "media", "路书版本已更新，为保护编辑未写入配图。", "failed", "未写入",
             )
             return
 
@@ -961,18 +1043,40 @@ async def fill_roadbook_images(
         except artifact_docs.ArtifactError as exc:
             logger.warning("roadbook media: artifact append rejected (%s): %s",
                            getattr(exc, "code", ""), str(exc)[:200])
+            await _progress(
+                "failed", 100, "media", "配图版本写入被拒绝，路书保持原样。", "failed", "未写入",
+            )
             return
         except Exception as exc:  # noqa: BLE001 - background task must not crash the caller
             logger.warning("roadbook media: artifact append failed: %s", str(exc)[:200])
+            await _progress(
+                "failed", 100, "media", "配图版本写入失败，路书保持原样。", "failed", "未写入",
+            )
             return
         logger.info(
             "roadbook media: appended version %s to artifact %s (%d/%d images)",
             (version or {}).get("version"), art_id, len(images), len(slots),
         )
+        filled = len(images)
+        final_state = "done" if filled >= total else ("partial" if filled else "failed")
+        final_note = f"{filled}/{total} 张"
+        await _progress(
+            final_state, 100, "done",
+            (f"路书已生成，已补齐配图（{filled}/{total} 张）。" if filled
+             else "路书已生成；配图未成功，保留占位。"),
+            ("done" if filled else "failed"), final_note,
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - background task logs and exits quietly
         logger.exception("roadbook media: fill failed: %s", str(exc)[:300])
+        if _progress_cb is not None:
+            try:
+                await _progress_cb(
+                    "failed", 100, "media", "配图补齐异常，路书本身不受影响。", "failed", "未完成",
+                )
+            except Exception:  # noqa: BLE001 - already on the failure path
+                pass
 
 
 __all__ = [

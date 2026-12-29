@@ -11,6 +11,8 @@ export function useChatArtifactActions(options: {
   confirmPresentationPreview: (document: ReturnType<typeof artifactToDocumentInfo>, message: ChatMessage) => unknown
   openHtmlPreview: (document: ReturnType<typeof artifactToDocumentInfo>) => unknown
   openFilePreview: (document: ReturnType<typeof artifactToDocumentInfo>) => unknown
+  /** Open a persisted MOVO artifact document in the right-hand preview. */
+  openMovoArtifact?: (artifactId: string) => unknown
 }) {
   function visibleMessageArtifacts(message: ChatMessage): ArtifactItem[] {
     const state = ensureMessageExecutionV3(message).state
@@ -18,6 +20,10 @@ export function useChatArtifactActions(options: {
   }
 
   function onArtifactOpen(artifact: ArtifactItem, message: ChatMessage, index: number) {
+    if (artifact.artifactId) {
+      options.openMovoArtifact?.(artifact.artifactId)
+      return
+    }
     const document = artifactToDocumentInfo(artifact)
     if (document.object_path && ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'html'].includes(document.type)) {
       return options.openFilePreview(document)
@@ -50,6 +56,9 @@ export function useChatArtifactActions(options: {
     return options.confirmPresentationPreview(artifactToDocumentInfo(artifact), message)
   }
   function onArtifactPreviewHtml(artifact: ArtifactItem) {
+    if (artifact.artifactId) {
+      return options.openMovoArtifact?.(artifact.artifactId)
+    }
     const document = artifactToDocumentInfo(artifact)
     if (document.object_path && ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'html'].includes(document.type)) {
       return options.openFilePreview(document)
@@ -64,10 +73,21 @@ export function useChatArtifactActions(options: {
     const artifact = visibleMessageArtifacts(message).find(item => item.object_path === objectPath || item.id === objectPath)
     if (artifact) return onArtifactDownload(artifact)
   }
+  /** Resolve an artifact filename/path mentioned in the answer and open its preview. */
+  function openMessageArtifact(message: ChatMessage, reference: string) {
+    const artifact = visibleMessageArtifacts(message).find(item =>
+      item.object_path === reference
+      || item.id === reference
+      || item.artifactId === reference
+      || item.filename === reference
+      || item.relative_path === reference
+    )
+    if (artifact) return onArtifactOpen(artifact, message, 0)
+  }
 
   return {
     visibleMessageArtifacts, onArtifactOpen, onArtifactEditPresentation,
     onArtifactExportPresentation, onArtifactPreviewHtml, onArtifactDownload,
-    downloadMessageArtifact,
+    downloadMessageArtifact, openMessageArtifact,
   }
 }

@@ -381,6 +381,17 @@ class DshTurnRunner:
                         ui_payload_patch: dict[str, Any] = {}
                         if ui_directive is not None:
                             ui_payload_patch["ui"] = ui_directive
+                            # A legacy ``artifact`` directive (roadbook, report, ...) is
+                            # also a file the user must find in the unified 'this turn's
+                            # outputs' list. Feed the same artifact item the DSH
+                            # execution store consumes for tool artifacts, using the
+                            # persisted artifact id as its identity.
+                            artifact_item = self._artifact_item_from_directive(ui_directive)
+                            if artifact_item is not None:
+                                existing_artifacts = [item for item in (projected["payload"].get("artifacts") or []) if isinstance(item, dict)]
+                                if not any(str(item.get("id") or "") == artifact_item["id"] for item in existing_artifacts):
+                                    existing_artifacts.append(artifact_item)
+                                ui_payload_patch["artifacts"] = existing_artifacts
                         if ui_extra_directives:
                             # Additional block directives (e.g. the four review
                             # blocks of bid_finish) ride next to the primary
@@ -641,6 +652,34 @@ class DshTurnRunner:
             if attempt + 1 < attempts:
                 await asyncio.sleep(delay)
         return None, None
+
+    @staticmethod
+    def _artifact_item_from_directive(directive: Any) -> dict[str, Any] | None:
+        """Map a public legacy ``artifact`` directive to an execution ArtifactItem.
+
+        The browser's unified output list reads tool artifacts from
+        ``payload.artifacts``. A legacy directive has already been persisted as
+        a versioned artifact document by the UI handler; this adds the same
+        identity to that list so the file is visible and openable there too.
+        """
+        if not isinstance(directive, dict) or directive.get("type") != "artifact":
+            return None
+        artifact_id = str(directive.get("artifactId") or "").strip()
+        if not artifact_id:
+            return None
+        title = str(directive.get("title") or "").strip()
+        item: dict[str, Any] = {
+            "id": artifact_id,
+            "artifactId": artifact_id,
+            "kind": str(directive.get("kind") or "html"),
+            "title": title,
+            "filename": title,
+            "version": int(directive.get("version") or 0),
+            "author": str(directive.get("author") or "agent"),
+            "lifecycle": "final",
+            "visibility": "visible",
+        }
+        return item
 
     @staticmethod
     def _raw_ui_extras(raw_value: Any) -> list[dict[str, Any]]:

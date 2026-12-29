@@ -10,7 +10,9 @@ const props = withDefaults(defineProps<{ content: string; streaming?: boolean; c
 })
 const emit = defineEmits<{
   (event: 'open-file', path: string): void
-  (event: 'download-artifact', path: string): void
+  // Clicking an artifact filename in the answer opens the right-hand preview;
+  // downloading stays available from the output row and the preview panel.
+  (event: 'open-artifact', path: string): void
   (event: 'image-preview', payload: { src: string; alt: string }): void
   (event: 'open-citation', reference: string): void
 }>()
@@ -30,7 +32,7 @@ async function handleClick(event: Event) {
   const artifact = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-artifact-path]') : null
   if (artifact?.dataset.artifactPath) {
     event.preventDefault()
-    emit('download-artifact', artifact.dataset.artifactPath)
+    emit('open-artifact', artifact.dataset.artifactPath)
     return
   }
   if (event.target instanceof HTMLImageElement) {

@@ -16,6 +16,7 @@ import html
 import logging
 import os
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -551,6 +552,71 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
     data["templateName"] = str(template.get("name") or "")
     data["templateId"] = str(template.get("id") or "")
 
+    # Live progress card: one `task` block updated in place while the roadbook
+    # renders (route lookup -> template -> illustrations). Best-effort only.
+    started_at = time.monotonic()
+    progress_block_id = ""
+    roadbook_progress = None
+    try:
+        from . import progress as roadbook_progress
+        progress_block_id = roadbook_progress.task_block_id(
+            message_id=str(context.message_id or ""), plan_block_id=plan_block_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - progress is optional
+        logger.warning("roadbook progress init failed: %s", str(exc)[:200])
+
+    async def _progress(
+        *,
+        state: str,
+        percent: int,
+        stage: str,
+        detail: str,
+        sections: list[dict[str, Any]],
+    ) -> None:
+        if not progress_block_id or roadbook_progress is None:
+            return
+        try:
+            block = roadbook_progress.build_task_block(
+                progress_block_id, title=title, state=state, percent=percent,
+                stage=stage, detail=detail, sections=sections,
+                elapsed_seconds=time.monotonic() - started_at,
+            )
+            turn = context.turn_context if isinstance(context.turn_context, dict) else {}
+            agent_version = turn.get("agent_version")
+            await roadbook_progress.write_task_block(
+                block,
+                main_id=str(context.tenant_id or ""),
+                user_id=str(context.user_id or ""),
+                conversation_id=str(context.conversation_id or ""),
+                message_id=str(context.message_id or ""),
+                tool_call_id=str(context.action_id or ""),
+                agent_key=str(turn.get("agent_key") or turn.get("agentKey") or ""),
+                agent_version=agent_version if isinstance(agent_version, int) and not isinstance(agent_version, bool) else None,
+            )
+        except Exception as exc:  # noqa: BLE001 - never fail the roadbook for a progress write
+            logger.warning("roadbook progress update failed: %s", str(exc)[:200])
+
+    def _sections(
+        geo: str, render: str, media: str, finish: str,
+        *, geo_note: str = "", render_note: str = "", media_note: str = "",
+    ) -> list[dict[str, Any]]:
+        rows = [
+            ("geo", "真实路线与里程", geo, geo_note),
+            ("render", "渲染路书模板", render, render_note),
+            ("media", "AI 插画配图", media, media_note),
+            ("finish", "整理产出物", finish, ""),
+        ]
+        return [
+            {"id": sid, "title": label, "status": status, **(({"note": note}) if note else {})}
+            for sid, label, status, note in rows
+        ]
+
+    await _progress(
+        state="running", percent=10, stage="geo",
+        detail="正在规划真实路线与里程…",
+        sections=_sections("running", "pending", "pending", "pending"),
+    )
+
     # Real driving geometry: Photon geocoding + OSRM route (best effort; falls back to the sketch map).
     route_stops = [str(item.get("name") or "") for item in data.get("route") or [] if isinstance(item, dict)]
     geo: dict[str, Any] = {"status": "unavailable", "reason": "disabled"}
@@ -562,6 +628,14 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
             logger.warning("roadbook geo lookup failed: %s", str(exc)[:200])
             geo = {"status": "unavailable", "reason": "error"}
     data["geo"] = geo
+    await _progress(
+        state="running", percent=30, stage="render",
+        detail="正在渲染路书模板…",
+        sections=_sections(
+            "done", "running", "pending", "pending",
+            geo_note=("已接入真实路线" if isinstance(geo, dict) and geo.get("status") == "ok" else "已使用示意路线"),
+        ),
+    )
 
     # Decide which itinerary items get an illustration BEFORE the first render, so that only
     # those image areas show the loading placeholder (the rest stay text-only).
@@ -577,10 +651,25 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
         html_text = roadbook_templates.render_roadbook(str(template.get("id") or ""), data)
     except Exception as exc:  # noqa: BLE001 - renderer must never crash the turn
         logger.exception("roadbook render failed: %s", str(exc)[:300])
+        await _progress(
+            state="failed", percent=100, stage="render",
+            detail="路书模板渲染失败，请稍后重试。",
+            sections=_sections("done", "failed", "pending", "pending"),
+        )
         return {"success": False, "ok": False, "code": "render_failed", "message": "路书模板渲染失败，请稍后重试。"}
     if not isinstance(html_text, str) or not html_text.strip():
+        await _progress(
+            state="failed", percent=100, stage="render",
+            detail="路书模板渲染为空。",
+            sections=_sections("done", "failed", "pending", "pending"),
+        )
         return {"success": False, "ok": False, "code": "render_failed", "message": "路书模板渲染为空。"}
     if len(html_text) > 250000:
+        await _progress(
+            state="failed", percent=100, stage="render",
+            detail=f"路书 HTML 超过 250000 字符（{len(html_text)}），请精简行程条目后重试。",
+            sections=_sections("done", "failed", "pending", "pending"),
+        )
         return {"success": False, "ok": False, "code": "html_too_large",
                 "message": f"路书 HTML 超过 250000 字符（{len(html_text)}），请精简行程条目或实用信息后重试。"}
 
@@ -592,8 +681,9 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
         "v": 2, "type": "artifact", "title": title, "kind": "html",
         "data": {"html": html_text, "summary": summary},
     }
-    # Async image fill: open-web image search first, AI generation as fallback. Never blocks the roadbook.
+    # Async image fill: AI illustration first, open-web image search as fallback. Never blocks the roadbook.
     media_scheduled = False
+    turn_ctx = context.turn_context if isinstance(context.turn_context, dict) else {}
     try:
         from . import media as roadbook_media
         media_task = roadbook_media.start_fill(
@@ -607,12 +697,29 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
             message_id=str(context.message_id or ""),
             tool_call_id=str(context.action_id or ""),
             limit=media_limit,
+            task_block_id=progress_block_id,
+            agent_key=str(turn_ctx.get("agent_key") or turn_ctx.get("agentKey") or ""),
+            agent_version=(turn_ctx.get("agent_version") if isinstance(turn_ctx.get("agent_version"), int) and not isinstance(turn_ctx.get("agent_version"), bool) else None),
         )
         media_scheduled = media_task is not None
     except Exception as exc:  # noqa: BLE001 - image fill is optional
         logger.warning("roadbook media scheduling failed: %s", str(exc)[:200])
 
     geo_ok = isinstance(geo, dict) and geo.get("status") == "ok"
+    if media_scheduled:
+        await _progress(
+            state="running", percent=65, stage="media",
+            detail=f"路书已生成，正在补齐配图（0/{max(0, len(data.get('imageSlots') or []))} 张）…",
+            sections=_sections("done", "done", "running", "done",
+                                geo_note=("已接入真实路线" if geo_ok else "已使用示意路线")),
+        )
+    else:
+        await _progress(
+            state="done", percent=100, stage="done",
+            detail="路书已生成。",
+            sections=_sections("done", "done", "done", "done",
+                                geo_note=("已接入真实路线" if geo_ok else "已使用示意路线")),
+        )
     return {
         "success": True, "ok": True, "title": title, "chars": len(html_text),
         "templateId": template.get("id"), "templateName": template.get("name"),
@@ -620,9 +727,9 @@ async def roadbook_generate(arguments: dict[str, Any], context: "CapabilityExecu
         "summary": summary,
         "geo": ({"status": "ok", "source": geo.get("attribution") or "", "legs": geo.get("legs") or [], "total": geo.get("total") or {}}
                 if geo_ok else {"status": "unavailable", "reason": str((geo or {}).get("reason") or "")}),
-        "media": {"scheduled": media_scheduled, "note": "配图在后台异步补齐：先开放网络图片搜索，失败回退 AI 生成；初始 HTML 的图片区显示加载占位，不阻塞路书。"},
+        "media": {"scheduled": media_scheduled, "note": "配图在后台异步补齐：默认优先生成 AI 插画，失败时回退网络图片搜索；初始 HTML 的图片区显示加载占位，不阻塞路书。"},
         "disclaimer": DISCLAIMER,
-        "next": "路书已渲染并保存为可编辑 HTML 产出物（artifact 卡片），真实路线图与里程已尽力接入 OSRM。配图将在后台补齐，图片区先显示加载占位，不要等待配图、不要向用户说图片已经完成；用 2–3 句话告诉用户亮点、模板，以及点击路书卡片可在线编辑文字、圈选评论、查看版本与导出。不要复述整份 HTML。",
+        "next": "路书已渲染并保存为可编辑 HTML 产出物（artifact 卡片），真实路线图与里程已尽力接入 OSRM。配图（AI 插画优先）将在后台补齐，进度会更新在 task 卡片上，图片区先显示加载占位，不要等待配图、不要向用户说图片已经完成；用 2–3 句话告诉用户亮点、模板，以及点击路书卡片可在线编辑文字、圈选评论、查看版本与导出。不要复述整份 HTML。",
         "__movo_ui": directive,
     }
 

@@ -39,7 +39,7 @@ interface DrawerTemplate { id: string; name: string; description: string; previe
 type DrawerOptionFieldType = 'select' | 'text' | 'number' | 'checkbox'
 interface DrawerOptionField { name: string; label: string; type: DrawerOptionFieldType; initial: any; options: DrawerOption[] }
 type DrawerFieldType = 'text' | 'textarea' | 'number' | 'date' | 'select' | 'checkbox'
-interface DrawerField { name: string; label: string; type: DrawerFieldType; required: boolean; placeholder: string; initial: any; options: DrawerOption[] }
+interface DrawerField { name: string; label: string; type: DrawerFieldType; required: boolean; placeholder: string; initial: any; options: DrawerOption[]; min: string; max: string; step: string }
 interface SummaryOptionRow { name: string; label: string; value: string; valueLabel: string }
 interface SummaryFieldRow { name: string; label: string; value: string }
 
@@ -188,6 +188,9 @@ const formFields = computed<DrawerField[]>(() => {
       placeholder: asString(f.placeholder),
       initial,
       options: normalizeOptionList(f.options),
+      min: asString(f.min),
+      max: asString(f.max),
+      step: asString(f.step),
     }
   })
 })
@@ -741,6 +744,9 @@ onBeforeUnmount(() => {
                     :class="{ 'cfg-input--invalid': showErrors && fieldMissing(f) }"
                     :name="f.name"
                     :placeholder="f.placeholder"
+                    :min="f.min || undefined"
+                    :max="f.max || undefined"
+                    :step="f.step || undefined"
                     :aria-required="f.required ? 'true' : undefined"
                     :aria-invalid="showErrors && fieldMissing(f) ? 'true' : undefined"
                     rows="3"

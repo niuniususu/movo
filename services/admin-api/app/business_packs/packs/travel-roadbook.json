@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "travel-roadbook",
   "name": "旅行路书",
-  "version": "1.2.1",
+  "version": "1.2.4",
   "description": "把用户需求或上传的行程文档整理成结构化行程，确认后生成可编辑路书，并可继续生成行前采购清单。",
   "mode": "composed",
   "agentKey": "travel-roadbook",
@@ -34,7 +34,7 @@
         ],
         "description": "用户确认行程规划的 confirm 动作后才进入路书生成；提交 revise 表示还要修改，不是确认"
       },
-      "instructions": "用户上传行程文档、截图或表格时，调用 roadbook_extract_plan，传 uploadKey 或 sourceArtifactId；工具会把平台解析结果转成待确认的 itinerary-plan。若工具返回 parse_pending / parse_failed / parse_unsupported 或 chat_model_unavailable，按返回如实告知并等待重试或让用户补充，不要凭空编造行程。用户只口述需求时，必须先用 ui_block 渲染标准 config-drawer，且 payload 必须使用下面的标准 steps 结构（不要自创 fields/schema/templateOptions 顶层结构，不要用 choice 替代配置抽屉）：{\"entryLabel\":\"路书配置\",\"followUpPrompt\":\"我已确认路书配置，请先给出行程规划供我确认，不要直接生成路书。\",\"steps\":[{\"id\":\"template\",\"kind\":\"template-gallery\",\"title\":\"选择模板\",\"items\":[{\"id\":\"rb-journal\",\"name\":\"手账拼贴\",\"description\":\"奶油黄手账风\",\"recommended\":true},{\"id\":\"rb-route\",\"name\":\"路线图攻略\"},{\"id\":\"rb-film\",\"name\":\"胶片杂志\"}]},{\"id\":\"config\",\"kind\":\"form\",\"title\":\"确认行程需求\",\"submitLabel\":\"确认并生成路书\",\"fields\":[{\"name\":\"destination\",\"label\":\"目的地\",\"type\":\"text\",\"required\":true,\"value\":\"...\"},{\"name\":\"startDate\",\"label\":\"出发日期\",\"type\":\"text\",\"required\":true,\"value\":\"2027-03-18\"},{\"name\":\"days\",\"label\":\"天数\",\"type\":\"number\",\"required\":true,\"value\":5},{\"name\":\"travelers\",\"label\":\"出行人数\",\"type\":\"text\",\"value\":\"2\"},{\"name\":\"budget\",\"label\":\"预算档\",\"type\":\"select\",\"value\":\"舒适\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"经济\",\"label\":\"经济\"},{\"value\":\"舒适\",\"label\":\"舒适\"},{\"value\":\"品质\",\"label\":\"品质\"}]},{\"name\":\"interests\",\"label\":\"兴趣偏好（逗号分隔）\",\"type\":\"text\",\"value\":\"自然风光,人文历史\"},{\"name\":\"pace\",\"label\":\"行程节奏\",\"type\":\"select\",\"value\":\"轻松\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"轻松\",\"label\":\"轻松\"},{\"value\":\"适中\",\"label\":\"适中\"},{\"value\":\"紧凑\",\"label\":\"紧凑\"}]},{\"name\":\"transport\",\"label\":\"交通方式\",\"type\":\"select\",\"value\":\"待定\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"高铁\",\"label\":\"高铁\"},{\"value\":\"飞机\",\"label\":\"飞机\"},{\"value\":\"自驾\",\"label\":\"自驾\"},{\"value\":\"包车\",\"label\":\"包车\"},{\"value\":\"公共交通\",\"label\":\"公共交通\"}]},{\"name\":\"notes\",\"label\":\"补充说明\",\"type\":\"textarea\",\"value\":\"...\"}]}]}。各字段 value 用已从用户原话填好的值。用户提交该 config-drawer 后，基于已确认字段制作结构化 itinerary-plan 并用 ui_block 展示，不能编造文档未提供的事实。无论哪个入口，都必须等用户在 itinerary-plan 上提交 confirm；提交 revise 时按意见修改并重新展示，不能把它当确认。【行程规划必须具体可执行】1. 用户只给出目的地、天数、出发地和兴趣（没有指定具体景点）时，在生成 itinerary-plan 前必须先调用 delegate_to_web_scout，让它联网检索该目的地适合用户兴趣（如自然风光、亲子体验）的具体景点/体验：名称、所在区县或位置、亮点、是否适合亲子，并给出来源链接。不要等用户先指定景点。2. itinerary-plan 必须用 ui_block 写入 type=\"itinerary-plan\"、state=\"pending\" 的块，payload 结构：{\"title\":\"行程标题\",\"trip\":{\"destination\":\"目的地\",\"origin\":\"出发地\",\"startDate\":\"YYYY-MM-DD\",\"endDate\":\"YYYY-MM-DD\",\"days\":4,\"travelers\":\"2大1小\",\"budget\":\"待定\",\"pace\":\"轻松\",\"transport\":\"自驾\",\"interests\":[\"...\"]},\"plan\":{\"title\":\"行程标题\",\"days\":[{\"day\":1,\"date\":\"YYYY-MM-DD\",\"city\":\"城市/区县\",\"theme\":\"当天主题\",\"items\":[{\"time\":\"上午\",\"kind\":\"spot\",\"title\":\"具体景点或体验名称\",\"detail\":\"亮点与推荐理由\"},{\"time\":\"下午\",\"kind\":\"spot\",\"title\":\"…\",\"detail\":\"…\"},{\"time\":\"晚上\",\"kind\":\"stay\",\"title\":\"入住…\",\"detail\":\"…\"}],\"tip\":\"当天提示\"}],\"route\":[{\"name\":\"地点\",\"days\":\"Day1\",\"note\":\"…\"}],\"practical\":{\"tips\":[\"…\"]}}}。kind 用 traffic/spot/food/stay/show/tip；每天至少 1 个 kind=\"spot\" 的具体景点或体验，每天都要有 date、city 和 theme。3. 每天都必须有具体可执行的景点/体验名称，绝不能把「行程安排」「景点待确认」「待确认」这类占位文字当标题；住宿未确定时写「入住市区酒店（可自行选择）」这类具体建议，不能整天留空。4. 门票价格、开放时间、班次等实时信息优先使用 delegate_to_web_scout 返回的结果并标注来源；拿不准的写「以景区官方公布为准」，不要编造。若联网检索失败，仍要基于可靠常识给出具体候选景点并说明未能联网核实，禁止输出不含任何具体景点的行程规划。",
+      "instructions": "用户上传行程文档、截图或表格时，调用 roadbook_extract_plan，传 uploadKey 或 sourceArtifactId；工具会把平台解析结果转成待确认的 itinerary-plan。若工具返回 parse_pending / parse_failed / parse_unsupported 或 chat_model_unavailable，按返回如实告知并等待重试或让用户补充，不要凭空编造行程。用户只口述需求时，必须先用 ui_block 渲染标准 config-drawer，且 payload 必须使用下面的标准 steps 结构（不要自创 fields/schema/templateOptions 顶层结构，不要用 choice 替代配置抽屉）：{\"entryLabel\":\"路书配置\",\"followUpPrompt\":\"我已确认路书配置，请先给出行程规划供我确认，不要直接生成路书。\",\"steps\":[{\"id\":\"template\",\"kind\":\"template-gallery\",\"title\":\"选择模板\",\"items\":[{\"id\":\"rb-journal\",\"name\":\"手账拼贴\",\"description\":\"奶油黄手账风\",\"recommended\":true},{\"id\":\"rb-route\",\"name\":\"路线图攻略\"},{\"id\":\"rb-film\",\"name\":\"胶片杂志\"}]},{\"id\":\"config\",\"kind\":\"form\",\"title\":\"确认行程需求\",\"submitLabel\":\"确认并生成路书\",\"fields\":[{\"name\":\"destination\",\"label\":\"目的地\",\"type\":\"text\",\"required\":true,\"value\":\"...\"},{\"name\":\"startDate\",\"label\":\"出发日期\",\"type\":\"date\",\"required\":true,\"value\":\"2027-03-18\"},{\"name\":\"days\",\"label\":\"天数\",\"type\":\"number\",\"required\":true,\"value\":5},{\"name\":\"travelers\",\"label\":\"出行人数\",\"type\":\"number\",\"min\":1,\"value\":2},{\"name\":\"budget\",\"label\":\"人均预算（元）\",\"type\":\"number\",\"min\":0,\"step\":500,\"value\":5000,\"placeholder\":\"例如 5000\"},{\"name\":\"interests\",\"label\":\"兴趣偏好（逗号分隔）\",\"type\":\"text\",\"value\":\"自然风光,人文历史\"},{\"name\":\"pace\",\"label\":\"行程节奏\",\"type\":\"select\",\"value\":\"轻松\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"轻松\",\"label\":\"轻松\"},{\"value\":\"适中\",\"label\":\"适中\"},{\"value\":\"紧凑\",\"label\":\"紧凑\"}]},{\"name\":\"transport\",\"label\":\"交通方式\",\"type\":\"select\",\"value\":\"待定\",\"options\":[{\"value\":\"待定\",\"label\":\"待定\"},{\"value\":\"高铁\",\"label\":\"高铁\"},{\"value\":\"飞机\",\"label\":\"飞机\"},{\"value\":\"自驾\",\"label\":\"自驾\"},{\"value\":\"包车\",\"label\":\"包车\"},{\"value\":\"公共交通\",\"label\":\"公共交通\"}]},{\"name\":\"notes\",\"label\":\"补充说明\",\"type\":\"textarea\",\"value\":\"...\"}]}]}。各字段 value 用已从用户原话填好的值。用户提交该 config-drawer 后，基于已确认字段制作结构化 itinerary-plan 并用 ui_block 展示，不能编造文档未提供的事实。无论哪个入口，都必须等用户在 itinerary-plan 上提交 confirm；提交 revise 时按意见修改并重新展示，不能把它当确认。【行程规划必须具体可执行】1. 用户只给出目的地、天数、出发地和兴趣（没有指定具体景点）时，在生成 itinerary-plan 前必须先调用 delegate_to_web_scout，让它联网检索该目的地适合用户兴趣（如自然风光、亲子体验）的具体景点/体验：名称、所在区县或位置、亮点、是否适合亲子，并给出来源链接。不要等用户先指定景点。2. itinerary-plan 必须用 ui_block 写入 type=\"itinerary-plan\"、state=\"pending\" 的块，payload 结构：{\"title\":\"行程标题\",\"trip\":{\"destination\":\"目的地\",\"origin\":\"出发地\",\"startDate\":\"YYYY-MM-DD\",\"endDate\":\"YYYY-MM-DD\",\"days\":4,\"travelers\":\"2大1小\",\"budget\":\"待定\",\"pace\":\"轻松\",\"transport\":\"自驾\",\"interests\":[\"...\"]},\"plan\":{\"title\":\"行程标题\",\"days\":[{\"day\":1,\"date\":\"YYYY-MM-DD\",\"city\":\"城市/区县\",\"theme\":\"当天主题\",\"items\":[{\"time\":\"上午\",\"kind\":\"spot\",\"title\":\"具体景点或体验名称\",\"detail\":\"亮点与推荐理由\"},{\"time\":\"下午\",\"kind\":\"spot\",\"title\":\"…\",\"detail\":\"…\"},{\"time\":\"晚上\",\"kind\":\"stay\",\"title\":\"入住…\",\"detail\":\"…\"}],\"tip\":\"当天提示\"}],\"route\":[{\"name\":\"地点\",\"days\":\"Day1\",\"note\":\"…\"}],\"practical\":{\"tips\":[\"…\"]}}}。kind 用 traffic/spot/food/stay/show/tip；每天至少 1 个 kind=\"spot\" 的具体景点或体验，每天都要有 date、city 和 theme。3. 每天都必须有具体可执行的景点/体验名称，绝不能把「行程安排」「景点待确认」「待确认」这类占位文字当标题；住宿未确定时写「入住市区酒店（可自行选择）」这类具体建议，不能整天留空。4. 门票价格、开放时间、班次等实时信息优先使用 delegate_to_web_scout 返回的结果并标注来源；拿不准的写「以景区官方公布为准」，不要编造。若联网检索失败，仍要基于可靠常识给出具体候选景点并说明未能联网核实，禁止输出不含任何具体景点的行程规划。",
       "inputs": [
         "request-text",
         "uploadKey or sourceArtifactId",
@@ -50,23 +50,18 @@
       "baseAgent": "document",
       "goal": "基于已确认的行程规划生成可编辑路书，并在用户需要时输出待预定清单。",
       "tools": [
-        "ui_block",
         "roadbook_generate",
         "roadbook_fulfillment",
         "roadbook_booking"
       ],
       "uiBlocks": [
         "task",
-        "artifact",
-        "artifact-editor",
-        "deliverables",
         "receipt",
-        "checklist",
         "table",
         "choice",
         "result-receipt"
       ],
-      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，紧接着调用 roadbook_booking（op=options，带 planBlockId 和 roadbookAssetId），它会按已确认行程渲染一张标准 choice 预订选项卡（交通 / 门票 / 酒店，mock 报价）；用一两句话告诉用户路书已完成，并请用户在卡片上勾选想预订的项目后提交。用户提交该 choice 卡（[块提交]）后，调用 roadbook_booking（op=book，blockId 填该选项卡的 blockId）生成完成态 result-receipt 回执，并如实说明这是模拟预订、未扣款未出票。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。生成路书前如需补充景点、门票或开放时间信息，可先调用 delegate_to_web_scout 联网核实并在路书来源中注明；联网失败时如实说明，不要编造价格或来源。",
+      "instructions": "只能在收到 itinerary-plan 的 [块提交] 且 actionKey=confirm 后调用 roadbook_generate，带上已确认行程的 planBlockId；如本轮有配置抽屉可再带 drawerBlockId。不要用未确认或被 revise 的 plan 生成。roadbook_generate 返回 artifact 后，提示用户可以打开路书编辑、评论或导出；不要输出整段 HTML 或伪装已保存。路书生成成功后，紧接着调用 roadbook_booking（op=options，带 planBlockId 和 roadbookAssetId），它会按已确认行程渲染一张标准 choice 预订选项卡（交通 / 门票 / 酒店，mock 报价）；用一两句话告诉用户路书已完成，并请用户在卡片上勾选想预订的项目后提交。用户提交该 choice 卡（[块提交]）后，调用 roadbook_booking（op=book，blockId 填该选项卡的 blockId）生成完成态 result-receipt 回执，并如实说明这是模拟预订、未扣款未出票。用户另行提出行前采购/预算清单需求时，可调用 roadbook_fulfillment 生成费用与待预定清单并关联行程。不得真实下单或支付。生成路书前如需补充景点、门票或开放时间信息，可先调用 delegate_to_web_scout 联网核实并在路书来源中注明；联网失败时如实说明，不要编造价格或来源。【产出卡只由工具渲染，禁止重复】roadbook_generate 返回的 artifact 指令就是唯一的「路书」产出卡，roadbook_fulfillment 会自己渲染唯一的「行前清单」checklist 卡。严禁再调用 ui_block 写 artifact / artifact-editor / deliverables / checklist 或任何卡去复述、重列路书或清单，也不要输出交付物清单卡或文档入口卡；用 2–3 句文字说明结果并提示可打开路书或清单即可。",
       "inputs": [
         "confirmed itinerary-plan planBlockId",
         "optional drawerBlockId"
@@ -84,7 +79,7 @@
     "上传文档解析失败、仍在解析或模型不可用时如实说明，不猜测行程、价格或库存。",
     "行程、价格、班次、可订状态以用户或工具返回为准；mock 供应商报价必须明确标注为模拟，不代表真实可订。",
     "路书与清单是可追溯交付物：修订应产生新版本并保留历史，不覆盖旧版本。",
-    "界面只用标准 task/config-drawer/itinerary-plan/artifact/table/checklist 等块；不用自定义 HTML 表单或自造结果组件。",
+    "界面只用工具自动渲染的标准块（roadbook_generate 的 artifact 卡、roadbook_fulfillment 的 checklist 卡、roadbook_booking 的 choice/result-receipt 卡）与 task/config-drawer/itinerary-plan；不得用 ui_block 重复写 artifact/deliverables/checklist 复述产出，不用自定义 HTML 表单或自造结果组件。",
     "本业务包不执行真实供应商下单、支付或出票；高风险动作必须单独人工确认。"
   ],
   "domain": {
@@ -169,10 +164,7 @@
       "task",
       "config-drawer",
       "itinerary-plan",
-      "artifact",
-      "deliverables",
-      "table",
-      "checklist"
+      "table"
     ],
     "copy": {
       "flowTitle": "路书制作",

@@ -713,6 +713,10 @@ async def generate_fulfillment(
         "assetId": str(asset.get("_id") or ""),
         "assetVersion": int(version.get("version") or 0),
         "objectPath": str(version.get("object_key") or ""),
+        # Canonical deliverable fields read by the execution artifact projection
+        # (event payload.artifacts) and by the unified 'this turn's outputs' list.
+        "object_path": str(version.get("object_key") or ""),
+        "content_type": str(version.get("mime") or asset.get("mime") or ""),
         "filename": str(version.get("filename") or asset.get("filename") or asset_filename),
         "title": str(asset.get("title") or asset_title),
         "kind": str(asset.get("kind") or result.get("format") or "markdown"),
@@ -725,7 +729,69 @@ async def generate_fulfillment(
         "toolCallId": tool_call_id,
     }
     result["artifact"] = artifact
+    # The checklist card is rendered by the tool itself, exactly once, so the
+    # model never needs to (and must not) re-list the same checklist with
+    # ui_block. Failure to write the card never loses the persisted asset.
+    try:
+        import hashlib
+
+        from app.enterprise_capabilities.runtime.contracts import CapabilityExecutionContext
+        from app.enterprise_capabilities.blocks.service import ui_block
+
+        digest = hashlib.sha1(
+            f"{artifact.get('assetId')}:{artifact.get('assetVersion')}".encode("utf-8")
+        ).hexdigest()[:10]
+        block_id = f"fulfill_checklist_{digest}"
+        # Only the real runtime context carries a conversation scope; tests and
+        # other integrations that pass a plain object skip the UI side effect.
+        saved = (
+            await ui_block({"block": _fulfillment_checklist_block(block_id, result)}, context)
+            if isinstance(context, CapabilityExecutionContext) else None
+        )
+        if isinstance(saved, dict) and saved.get("success"):
+            result["__movo_ui"] = {"v": 2, "type": "block", "blockId": block_id}
+            result["checklistBlockId"] = block_id
+    except Exception as exc:  # noqa: BLE001 - the asset is already saved
+        logger.warning("roadbook fulfillment checklist block failed: %s", str(exc)[:240])
+    result["next"] = (
+        "行前清单卡片由本工具自动渲染，不要再用 ui_block 写 checklist/artifact/deliverables "
+        "或任何卡复述同一份清单；用 1–2 句话说明要点并提示可打开清单即可。"
+    )
     return result
+
+
+def _fulfillment_checklist_block(block_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    """One standard checklist block summarising the generated fulfilment plan."""
+    items = result.get("items") or []
+    entries: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        requirement = item.get("requirement") if isinstance(item.get("requirement"), dict) else {}
+        category = str(item.get("category") or "")
+        title = _text(requirement.get("title"), 120) or CATEGORY_LABELS.get(category, "行前事项")
+        selected = item.get("selected") if isinstance(item.get("selected"), dict) else {}
+        if selected:
+            currency = str(item.get("currency") or selected.get("currency") or "")
+            price = _format_money(item.get("subtotal"), currency)
+            marker = "mock 模拟报价" if selected.get("mock") else "供应商报价"
+            detail = f"{selected.get('name') or ''} · {price}（{marker}）"
+        else:
+            detail = "暂未匹配到可订报价，请以官方渠道为准"
+        entries.append({"label": title, "detail": detail, "checked": False})
+    totals = result.get("totals") if isinstance(result.get("totals"), dict) else {}
+    by_currency = totals.get("by_currency") if isinstance(totals.get("by_currency"), dict) else {}
+    total_text = "、".join(_format_money(amount, currency) for currency, amount in by_currency.items()) or "暂无报价"
+    requirements = result.get("requirements") or []
+    subtitle = f"需求 {len(requirements)} 项 · 预估 {total_text} · 模拟报价，以下单时为准"
+    title = _text(result.get("title"), 120) or MOCK_TITLE
+    return {
+        "id": block_id,
+        "type": "checklist",
+        "state": "done",
+        "meta": {"title": "行前准备与待预订清单", "subtitle": subtitle},
+        "payload": {"title": title, "subtitle": subtitle, "items": entries},
+    }
 
 
 async def roadbook_fulfillment(arguments: dict[str, Any], context: Any) -> dict[str, Any]:

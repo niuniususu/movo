@@ -39,7 +39,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   (e: 'resolve-permission', requestId: string, decision: 'allow' | 'deny' | 'always_allow'): void
-  (e: 'download-artifact-path', path: string): void
+  (e: 'open-artifact-path', path: string): void
   (e: 'open-file', path: string): void
   (e: 'image-preview', payload: { src: string; alt: string }): void
   (e: 'review-code-changes', changes: DshTaskChangeSet, path?: string): void
@@ -66,6 +66,13 @@ const a2uiCards = computed(() => cards.value.filter((card): card is A2uiCardRef 
 const artifactCards = computed(() => cards.value.filter((card): card is ArtifactCardRef => card.source === 'artifact'))
 const inlineForms = computed(() => cards.value.filter((card): card is InteractionCardRef => card.source === 'interaction'))
 const customComponents = computed(() => cards.value.filter((card): card is ComponentCardRef => card.source === 'component'))
+// While the answer text is still streaming, settled cards (A2UI surfaces, HTML
+// components, artifacts, inline forms, job cards) wait for the text to finish.
+// ChatBlocks keeps rendering only running process cards during that time.
+const heldA2uiCards = computed(() => (props.live ? [] : a2uiCards.value))
+const heldArtifactCards = computed(() => (props.live ? [] : artifactCards.value))
+const heldInlineForms = computed(() => (props.live ? [] : inlineForms.value))
+const heldCustomComponents = computed(() => (props.live ? [] : customComponents.value))
 /** blockId -> card position, so ChatBlocks can interleave with the other renderers. */
 const blockOrder = computed(() => {
   const out: Record<string, number> = {}
@@ -104,12 +111,12 @@ const artifactPaths = computed(() => {
     :streaming="live"
     :artifact-paths="artifactPaths"
     :file-references="Boolean(codeSession)"
-    @download-artifact="emit('download-artifact-path', $event)"
+    @open-artifact="emit('open-artifact-path', $event)"
     @open-file="emit('open-file', $event)"
     @image-preview="emit('image-preview', $event)"
     @open-citation="emit('open-citation', $event)"
   />
-  <JobCards :store="store" :auth-token="authToken" :session-id="sessionId" />
+  <JobCards v-if="!live" :store="store" :auth-token="authToken" :session-id="sessionId" />
   <div v-if="cards.length" class="movo-card-stream" data-movo-card-stream>
     <!-- Standard blocks (MOVO protocol v1): fetched by blockId, polled while non-terminal.
          With item-order the host lays its children out as flex items with the message position. -->
@@ -124,7 +131,7 @@ const artifactPaths = computed(() => {
       @open-artifact="p => emit('artifact-doc-open', p.artifactId)"
     />
     <A2uiSurface
-      v-for="card in a2uiCards"
+      v-for="card in heldA2uiCards"
       :key="card.key"
       :style="{ order: card.order }"
       :payload="card.payload"
@@ -132,7 +139,7 @@ const artifactPaths = computed(() => {
       @action="prompt => emit('a2ui-action', prompt)"
     />
     <ArtifactCard
-      v-for="card in artifactCards"
+      v-for="card in heldArtifactCards"
       :key="card.key"
       :style="{ order: card.order }"
       :artifact-id="card.artifactId"
@@ -146,7 +153,7 @@ const artifactPaths = computed(() => {
       @open="id => emit('artifact-doc-open', id)"
     />
     <InteractionInlineCard
-      v-for="card in inlineForms"
+      v-for="card in heldInlineForms"
       :key="card.key"
       :style="{ order: card.order }"
       :interaction-id="card.interactionId"
@@ -159,7 +166,7 @@ const artifactPaths = computed(() => {
     <!-- Custom HTML components: opaque iframe + component bridge; the platform
          shell owns frame/header/state, the iframe only renders the body. -->
     <CustomComponentCard
-      v-for="card in customComponents"
+      v-for="card in heldCustomComponents"
       :key="card.key"
       :style="{ order: card.order }"
       :component-id="card.componentId"
@@ -173,7 +180,7 @@ const artifactPaths = computed(() => {
     />
   </div>
   <CodeTaskChangeCard
-    v-if="message._codeChanges"
+    v-if="!live && message._codeChanges"
     class="mt-3"
     :session-id="message._codeChanges.session_id"
     :changes="message._codeChanges"
@@ -181,7 +188,7 @@ const artifactPaths = computed(() => {
     @review="(changes, path) => emit('review-code-changes', changes, path)"
     @undone="emit('changes-undone', $event)"
   />
-  <div class="mt-3">
+  <div v-if="!live" class="mt-3">
     <ArtifactList
       :store="store"
       :content="message.content"
@@ -190,7 +197,7 @@ const artifactPaths = computed(() => {
       @edit="emit('artifact-edit', $event)"
       @export="emit('artifact-export', $event)"
       @preview="emit('artifact-preview', $event)"
-      @download="emit('artifact-download', $event)"
+    @download="emit('artifact-download', $event)"
     />
     <button
       v-if="evidenceVisible"

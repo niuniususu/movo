@@ -361,10 +361,11 @@ const questionControl = useUserQuestions({
 const {
   onArtifactOpen, onArtifactEditPresentation,
   onArtifactExportPresentation, onArtifactPreviewHtml, onArtifactDownload,
-  downloadMessageArtifact,
+  downloadMessageArtifact, openMessageArtifact,
 } = useChatArtifactActions({
   downloadDocument, openDocumentEditor, openPresentationEditor,
   confirmPresentationPreview, openHtmlPreview, openFilePreview: openDocumentPreview,
+  openMovoArtifact: artifactId => requestOpenArtifact(artifactId, props.sessionId),
 })
 
 function openImagePreview(src?: string, alt?: string, message?: ChatMessage) {
@@ -532,7 +533,7 @@ useChatWindowLifecycle({
               :evidence-visible="shouldShowEvidenceTrigger(idx, msg)"
               :evidence-label="evidenceTriggerTextForMessage(msg)"
               @resolve-permission="(requestId, decision) => onPermissionResolve(msg, requestId, decision)"
-              @download-artifact-path="path => downloadMessageArtifact(msg, path)"
+    @open-artifact-path="path => openMessageArtifact(msg, path)"
               @open-file="path => emit('open-code-file', path)"
               @image-preview="({ src, alt }) => openImagePreview(src, alt, msg)"
               @review-code-changes="(changes, path) => emit('review-code-changes', changes, path)"

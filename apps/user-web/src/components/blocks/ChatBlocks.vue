@@ -325,6 +325,24 @@ const visibleEntries = computed<BlockEntry[]>(() =>
   }),
 )
 
+/**
+ * Timing rule for chat cards: the answer text always comes first, and every
+ * settled (terminal) card waits until this message has finished streaming so
+ * the user never reads a finished card before the text that introduces it.
+ * Only process cards (a running/queued/exporting operation) may appear while
+ * the text is still streaming — that is how a long image or roadbook task
+ * shows its intermediate state live.
+ */
+const PROCESS_STATES = new Set(['running', 'queued', 'exporting'])
+const renderedEntries = computed<BlockEntry[]>(() => {
+  if (!props.live) return visibleEntries.value
+  return visibleEntries.value.filter(entry => {
+    const block = entry.block
+    if (!block) return false
+    return PROCESS_STATES.has(String(block.state || ''))
+  })
+})
+
 // ---------------- config-drawer registry -------------------------------------
 
 /** The scope shared with ConfigDrawer and the registry (sessionId || ''). */
@@ -729,9 +747,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="visibleEntries.length" ref="rootRef" class="movo-blocks" :class="{ 'movo-blocks--ordered': Boolean(itemOrder) }" data-movo-blocks>
+  <div v-if="renderedEntries.length" ref="rootRef" class="movo-blocks" :class="{ 'movo-blocks--ordered': Boolean(itemOrder) }" data-movo-blocks>
     <div
-      v-for="entry in visibleEntries"
+      v-for="entry in renderedEntries"
       :key="entry.id"
       class="movo-blocks__item"
       :data-block-ref="entry.id"
