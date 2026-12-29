@@ -721,3 +721,34 @@ collectMessageCards(state) -> MessageCard[]
 - 验证：
   - 单测（容器内 unittest）：`test_delegate_tool_alias_unit.py` 4 passed（旧别名允许、规范名、无别名隐藏、prompt 归一）；`test_delegate_guard_alias_unit.py` 3 passed；admin-api `test_delegate_tool_naming.py` 2 passed。
   - 真实会话 `6b334ce7338b45a14916e0df` 重新提问「请再次联网核实王莽岭/皇城相府门票与开放时间」→ 事件 `item.started delegate_to_web_scout` / `item.completed delegate_to_web_scout`（1 次，129 秒，无 failed），最终答复带多个来源链接（本地宝、去哪儿、晋城市政府等）。结果 `poc/ui-followups-20261229/delegate-live-check.json`。
+
+
+## 18. 第十三轮：行程规划首轮就有真实景点（travel-roadbook v19）· 联网检索在阶段一可用（2026-12-29 14:18–14:27）
+
+### 18.1 现象与根因
+- 用户会话 `6b334ce7338b45a14916e0df`：首次「行程规划」响应把所有景点写成「待确认」（只调了 ui_block，未做任何检索）；用户追问后才凭记忆补景点并说「联网核对工具暂时用不了」。
+- 根因有两层：
+  1. 运行时委派工具名连字符/下划线不一致（上一轮 §17.2 已修：`delegate_to_web_scout` 可见且可被阶段闸门放行）；
+  2. **travel-roadbook 的 stage-1 提示词只要求「基于已确认字段制作 itinerary-plan，不能编造」，没有指示先联网检索具体景点，也没有给出 itinerary-plan 的 payload 结构**；模型于是保守地把全部景点写「待确认」。首轮没有任何 delegate 调用记录可证：msg 4 的执行事件只有 2 次 ui_block。
+
+### 18.2 修复：升级 travel-roadbook 包并发布 v19
+- 修改 `services/admin-api/app/business_packs/packs/travel-roadbook.json`（version 1.2.0 → 1.2.1）：
+  - stage 1 plan-itinerary 指令追加「【行程规划必须具体可执行】」：
+    1. 用户只给目的地/天数/出发地/兴趣时，**生成 itinerary-plan 前必须先调用 delegate_to_web_scout 检索具体景点**（名称、区县/位置、亮点、亲子适合理由、来源），不要等用户先指定景点；
+    2. 给出 itinerary-plan 的标准 payload 结构（`trip` + `plan.days[].date/city/theme/items[{time,kind,title,detail}]/tip` + `plan.route`），并说明 kind 取值 traffic/spot/food/stay/show/tip，每天至少一个 `spot`；
+    3. 禁止用「行程安排」「待确认」当景点标题；住宿未定时给「入住…（可自行选择）」这类具体建议；
+    4. 门票/开放时间优先用检索结果并标来源，拿不准写「以景区官方公布为准」；联网失败也要给具体候选并说明，不能输出全空的规划。
+  - stage 2 指令追加：需要补门票/开放时间时可用 delegate_to_web_scout 核实并在来源注明，失败如实说明。
+- admin-api 重建部署后，通过 admin API（`POST /admin-api/api/business-packs/packs/travel-roadbook/compile` → `apply?publish=true&confirmOverwrite=true`）发布：**published_version 18 → 19**，tool_allowlist/stage tools 均为 `delegate_to_web_scout`（下划线），编译 prompt 已包含新指令。
+- 原会话的旧块保持不变（快照不可变），旧会话下一轮会读取最新 published version 19。
+
+### 18.3 真实验收（全新会话 `6b33515d9b9cdc5f9d47062d`）
+- 步骤：新会话（agentKey=travel-roadbook）发原样的晋城亲子自驾请求 → 生成 config-drawer `roadbook_config_7f3a`；提交配置（晋城 / 2027-03-18 / 4 天 / 2大1小 / 自然风光,亲子体验 / 轻松 / 自驾 / 待定）→ 第二轮。
+- 第二轮耗时 291.8s，事件：`item.started delegate_to_web_scout: 1`、`item.completed delegate_to_web_scout: 1`、`item.started ui_block: 1`、`item.completed ui_block: 1`，无 failed；最终回复不再出现“联网工具用不了”。
+- 生成 `itinerary-plan` 块 `roadbook_plan_9c4d`（pending）：「晋城 4 天 3 晚 · 亲子自驾自然行」，4 天、6 个 `spot` 安排，所有 day 都有 date/theme 且无「待确认/行程安排」占位标题：
+  - Day1 晋城市城区：白马寺山森林公园、司徒小镇·打铁花演出（含票价与场次）、入住城区酒店；
+  - Day2 陵川县：王莽岭、锡崖沟挂壁公路、太行一号公路；
+  - Day3 阳城县北留镇：皇城相府、九女仙湖；
+  - Day4 阳城县蟒河镇：蟒河生态旅游区 → 返程。
+- 浏览器实测（embed 会话页）：`.plan-preview__day` 4 天、`.plan-preview__item` 11 条（每天预览前 3 条，Day2 显示「还有 1 项安排」），标题、概览（目的地/日期/出发地/行程 4 天·12 项/人数/预算/节奏/交通）、路线、底部「查看行程规划」按钮齐全；截图 `poc/ui-followups-20261229/shots/itinerary-fresh-v19.png`，数据 `travel-fresh-result.json`、`itinerary-fresh-v19.json`。
+- 访问链接：`http://localhost:3000/?embed=1&agentKey=travel-roadbook&conversationId=6b33515d9b9cdc5f9d47062d`（此时 itinerary-plan 仍为 pending，可直接点往抽屉核对）。

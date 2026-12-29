@@ -123,3 +123,10 @@
 - ✅ 行程规划卡预览补全：每日标题取 `day.title`（去 DayN 前缀）回退 city·theme；概览加 出发地/日期区间/plan.budget/plan.pace 回退；每日列出前 3 条安排（类别标签 + 标题）与「还有 N 项」；抽屉 normalizePlanDay 同步回退 raw.title。
 - ✅ 联网搜索「不可用」修复：admin compiler `delegate_tool_name` 将 hyphen 归一为 underscore；chat-api profile compiler 接受旧 allowlist 连字符别名并归一 prompt 中的委派工具名；guard `_canonical_tool` 归一阶段 tools 匹配 / allowedTools / stage view。旧快照不改。真实会话 delegate_to_web_scout 成功并返回来源。
 - 注：搜索后端 web-infra、外部搜索配置与 tool_controls 本身正常，非停用。
+
+
+## 第十三轮：行程首轮有真实景点 + 阶段一联网检索（2026-12-29，已完成）
+- ✅ 根因：stage-1 提示词未要求联网检索、未给 itinerary-plan payload 结构，模型保守写「待确认」；加上此前的 delegate_to_web-scout 连字符问题。
+- ✅ travel-roadbook pack 1.2.1：stage1 指令新增「行程规划必须具体可执行」四条（先 delegate_to_web_scout 查景点、标准 payload 结构含 daily items/route、禁止占位标题、价格来源规则）；stage2 加联网核实说明；发布 v19。
+- ✅ 新会话 6b33515d9b9cdc5f9d47062d 实测：delegate_to_web_scout 成功 1 次 → itinerary-plan 4 天 6 个 spot（白马寺山森林公园、司徒小镇打铁花、王莽岭、锡崖沟、皇城相府、九女仙湖、蟒河），无待确认占位；浏览器预览 4 天 11 条可见。链接：/?embed=1&agentKey=travel-roadbook&conversationId=6b33515d9b9cdc5f9d47062d
+- 备注：plan.sources 未填（模型把来源写在 day.tip 里）；如需卡片显示来源列表，可后续在 prompt 里把 sources 写进 schema。
