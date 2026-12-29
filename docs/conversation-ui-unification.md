@@ -467,4 +467,67 @@ collectMessageCards(state) -> MessageCard[]
 | admin `compile_pack` 三个内置包 | OK（themeId=default、prompt 含 UI Kit 与统一 [块提交] 说明） |
 | admin 编译器正反例 | `gate.blockType='a2ui'` 通过；未知 gate block / 未知 preset 被拒；`preset:a2ui-insight` 展开为 `a2ui, markdown` |
 | admin-api `tests/test_business_packs.py`（本地） | 5 failed / 9 passed：失败均为环境/既有（1.1.0 vs 1.0.0、测试未提供 web-scout 子 Agent、fake DB 无 ui_components 集合），非本轮改动引入 |
-| Docker 镜像 / 浏览器 E2E | **未做**（Docker Desktop 未运行） |
+| Docker 镜像 / 浏览器 E2E | 未做（Docker Desktop 未运行）；第四轮已补，见 §12 |
+
+## 12. 第四轮：Docker 重建 + 真实会话 E2E（2026-12-29 10:05–10:45）
+
+> 证据目录（本机，不入库）：`D:/movo-poc/poc/ui-audit-20261228/e2e-round4/`（截图、`*-results.json`、`*-turn*.json`）。脚本在 `poc/ui-audit-20261228/e2e-*.mjs`。
+
+### 12.1 部署（本地 overlay）
+
+- 启动 Docker Desktop（栈自动起来，15 容器 healthy）。
+- `deploy/local-overlay/build.ps1 -Services chat-api,admin-api -NodePath <DSH node> -PnpmPath <DSH pnpm.cjs>`（`-File` 传数组会拆成逗号串而报 ValidateSet，需用 `-ExecutionPolicy Bypass -Command "& build.ps1 -Services chat-api,admin-api …"`）。产出镜像：chat-api `24c1e477e84a`、admin-api `99e1ce6883d1`、user-web `b87b50ea0fe1`、admin-web `1d4fbdebd14b`（均为 `:local`）。
+- `docker compose up -d` 之后必须 `docker exec movo-gateway-1 nginx -s reload`（否则 gateway 缓存旧 chat-api IP → 502 HTML）。
+- 宿主机业务依赖不在 compose 里：`scripts/business-deps/deps.ps1 start`（poster 17893 / trip 17894 / bid 17895 / web-infra 17896）。未启动时 trip 工具报 `All connection attempts failed`。
+- **发现并修复 bug**：`a2ui` 工具成功但从不落块。原因：`DshTurnRunner._tool_ui_directive` 在 `not explicit_present` 分支里对 `binding_ui is None` 直接 `return None`（A2UI agent 没有 uiBindings），走不到后面的 `persist_a2ui_block`。修复：`if not explicit_present and not is_a2ui_tool:`，A2UI 直接进 ctx → `handle_tool_ui`（返回 None）→ `persist_a2ui_block`。新增回归测试 `tests/test_a2ui_directive_flow_unit.py`（2 passed，本地 Python 3.12 可直接跑）。
+
+### 12.2 A2UI 按钮（真实会话 `6b3315f02c3e255d0b73b4c6`，agent `a2ui-demo`）
+
+- 模型第一次调用被 A2UI 校验拒（Row 不支持 gap；updateDataModel 要 value）；第二次缺 `version:"1.0"`；在用户消息里明确「每条 message 顶层带 version」后第三次成功，落 `a2ui` 块 `a2ui_call_00_khirr3q9chnq1trg3cnm0s0y`（pending，title「1 月首周销售速览」，surface `sales-weekly-jan`，Table×1、Stat×2、Button×1）。
+- 无头 Chrome（1500×1100，真实鼠标事件 `Input.dispatchMouseEvent`）点 `.a2ui-button`「确认发布这份周报」：
+  - block `pending → submitted`；`response = { actionKey: "publish_weekly_report", values: { surfaceId, sourceComponentId: "confirm_btn", timestamp, context: {decision:"publish"}, userMessage: "确认发布这份周报" }, submittedAt }`。
+  - 用户消息 = `确认发布这份周报\n\n[块提交] {"blockId":"a2ui_call_…","actionKey":"publish_weekly_report","values":{…}}`（无 `[A2UI action]`）。
+  - Agent 续跑：新增 assistant 消息（回应 publish，提出数据是示例值/没有真实发布渠道）。
+  - DOM 徽标「待处理 → 已提交」；刷新（重新进入会话）后 `data-card-state=submitted`、`[块提交]` 消息仍在。
+- 截图：`a2ui-1-before-click.png`、`a2ui-2-after-click.png`、`a2ui-3-after-continue.png`、`a2ui-4-after-refresh.png`。
+- 注：模型给这张卡传了 `presentation: "compact"`，所以走统一壳的 flat 变体（radius 8、padding 10/12、透明底、无边框）；`card` 变体仍是 12/14·16。
+
+### 12.3 自定义组件 emit（真实会话 `6b3318b47495a412fa215643`，agent `group-trip-desk`）
+
+- turn 1（`open_form`）→ interaction `itx_31e2f128c118448a`（pending，trip-form，data 已预填）；用 `POST /askai-api/api/interactions/{id}/submit` 提交（表单在 iframe 里，本轮只要求点组件 emit）；continuation.text = `[交互页提交] {…}`。
+- turn 2 → `trip_propose` + `trip_options` → `component` 块 `comp_trip-options_e0810b268a2b`（pending，「出行方案比选」，payload.componentId `trip-options`，dataRef `uip_214b…`）。
+- 无头 Chrome：组件 iframe 是 OOPIF（sandbox srcdoc 独立 target，`Page.getFrameTree` 看不到）→ `Target.getTargets` 找 `type:"iframe"` → `Target.attachToTarget({flatten:true})` 拿 sessionId → 在 iframe 内 `Runtime.evaluate` 取 `.choose-btn` 的 rect → 坐标 = iframe 在主页面 rect + iframe 内 rect；**注意 iframe 内 `scrollIntoView` 也会滚动外层页面，点击前要重新取 iframe rect**（第一次点偏 34px 落在按钮下方，未触发）。
+- 结果：`submitted`；`response = { actionKey: "choose", values: { componentId: "trip-options", action: "choose", data: { optionId: "A" } } }`；用户消息 = `[块提交] {"blockId":"comp_trip-options_…","actionKey":"choose","values":{"componentId":"trip-options","action":"choose","data":{"optionId":"A"}}}`（无自然语言 prompt 也可提交）。
+- Agent 续跑：`trip_confirm` → 出团确认书（artifact 指令卡）+ 回复；刷新后 `data-card-state=submitted`、「已提交」、`[块提交]` 结构化回执仍在。
+- 截图：`component-1-before-click.png` … `component-4-after-refresh.png`。
+
+### 12.4 暗色三类卡
+
+- `localStorage["askai.theme-mode"]="dark"` → `html.theme-dark`。截图 `dark-1-a2ui.png`、`dark-2-component.png`、`dark-3-block.png`。
+- computed（1500 宽，卡片宽 721）：
+  - 标准块 `config-drawer`：bg `rgb(30,41,59)`、border `rgb(51,65,85)`、radius 12、padding `14px 16px`、color `rgb(226,232,240)`。
+  - component 的 `.movo-card`：bg/border/radius/padding/color 与标准块完全一致（外层 `.movo-component-card` 无边框、透明）。
+  - A2UI：flat 变体（见 12.2），bg transparent、color `rgb(226,232,240)`、radius 8、padding `10px 12px`。
+- **本轮修复**：`BlockStateBadge.vue` 的 info/success/warning/danger 改为 `--m-primary-soft/-border`、`--m-success-soft/-border`、`--m-warning-*`、`--m-danger-*`；暗色下徽标从 `#047857`（几乎看不清）变为 `rgb(52,211,153)`。重建 user-web 后复截。
+- **已知边界**：① 自定义 HTML 组件 iframe 内部仍是组件自带浅色主题（opaque iframe 读不到宿主 token；需要 init 协议加 theme 或组件自己适配）；② 用户侧 `[块提交]` 回执卡（`BlockSubmissionMessage` 等）未换 token，暗色下仍是白卡；③ 截图在本地 `poc/`，未入库。
+
+### 12.5 本轮验证
+
+| 项 | 结果 |
+|---|---|
+| `tests/test_a2ui_directive_flow_unit.py`（新增） | 2 passed |
+| chat-api `test_card_actions_unit.py` + `test_card_events_unit.py` + `test_blocks_unit.py` | 41 passed, 64 subtests |
+| user-web `vite build`（含 badge 修改） | ✓ |
+| Docker 4 镜像重建 + compose up + gateway reload | 4 容器 healthy，`/` 与 `/admin/` 200 |
+| A2UI 真实点击 → 提交 → `[块提交]` → Agent 续跑 → 刷新 | 全部 PASS（`a2ui-click-results.json`） |
+| 组件真实点击（iframe）→ 提交 → `[块提交]` → Agent 续跑 → 刷新 | 全部 PASS（`component-click-results.json`） |
+| 暗色三类卡截图 | 3 张（`dark-1/2/3`） |
+
+### 12.6 仍未做（第四轮后）
+
+- A2UI 语义映射（Table→table 等）仍未执行；A2UI 表单 20 个组件仍缺。
+- `component:<key>` guard 拦截、旧直通指令统一 CardEnvelope、A2UI/组件 UI 的 gate 运行期实测未做。
+- `BlockSubmissionMessage` 等用户回执卡未换 token（暗色仍白）；自定义 HTML 组件 iframe 内部主题无法继承。
+- `requires[]` 依赖预检、模板市场、avatar/examplePrompts 启动页、`uiKit.copy` 前端消费未做。
+- 既有失败：`block-submission.test.ts` 1 failed（config-drawer 回执格式，属另一会话改动）。
+

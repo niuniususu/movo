@@ -54,8 +54,9 @@ const tone = computed<Tone>(() => TONE_BY_STATE[stateKey.value] || 'neutral')
   white-space: nowrap;
 }
 .movo-badge--neutral { background: var(--m-bg-soft, #f3f4f6); color: var(--m-muted, #6b7280); border-color: var(--m-border, #e5e7eb); }
-.movo-badge--info { background: rgba(37, 99, 235, .10); color: var(--m-primary, #2563eb); border-color: rgba(37, 99, 235, .25); }
-.movo-badge--success { background: rgba(16, 185, 129, .12); color: #047857; border-color: rgba(16, 185, 129, .28); }
-.movo-badge--warning { background: rgba(217, 119, 6, .12); color: #b45309; border-color: rgba(217, 119, 6, .28); }
-.movo-badge--danger { background: rgba(220, 38, 38, .10); color: #b91c1c; border-color: rgba(220, 38, 38, .25); }
+/* Status colours follow the shared --m-* tokens so html.theme-dark applies. */
+.movo-badge--info { background: var(--m-primary-soft, rgba(37, 99, 235, .10)); color: var(--m-primary, #2563eb); border-color: var(--m-primary-border, rgba(37, 99, 235, .25)); }
+.movo-badge--success { background: var(--m-success-soft, rgba(16, 185, 129, .12)); color: var(--m-success, #047857); border-color: var(--m-success-border, rgba(16, 185, 129, .28)); }
+.movo-badge--warning { background: var(--m-warning-soft, rgba(217, 119, 6, .12)); color: var(--m-warning, #b45309); border-color: var(--m-warning-border, rgba(217, 119, 6, .28)); }
+.movo-badge--danger { background: var(--m-danger-soft, rgba(220, 38, 38, .10)); color: var(--m-danger, #b91c1c); border-color: var(--m-danger-border, rgba(220, 38, 38, .25)); }
 </style>

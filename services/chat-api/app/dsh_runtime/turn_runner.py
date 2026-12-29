@@ -745,7 +745,12 @@ class DshTurnRunner:
                 or (isinstance(raw_value, dict) and "__movo_ui" in raw_value)
             )
             binding_ui: dict[str, Any] | None = None
-            if not explicit_present:
+            tool_name = str(tool_payload.get("name") or "")
+            is_a2ui_tool = tool_name == "a2ui" or tool_name.endswith((".a2ui", "/a2ui"))
+            # A2UI tool results never carry a movo.ui directive or a uiBinding;
+            # they are persisted as a standard `a2ui` block after the directive
+            # chain. Do not short-circuit them here (they have no binding).
+            if not explicit_present and not is_a2ui_tool:
                 # Declarative uiBindings only apply to a decoded business JSON
                 # object/array; plain-text tool results keep today's behaviour.
                 if not isinstance(raw_value, (dict, list)):

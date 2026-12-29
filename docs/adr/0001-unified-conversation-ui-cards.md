@@ -46,6 +46,14 @@
 - 视觉：`html.theme-dark` 的 `--m-*`；`ArtifactCard`/`JobCards` 用 `MovoCardShell`；删 `A2uiBlock.vue`。
 - 仍未做：A2UI 语义映射、component:<key> guard、A2UI 表单组件、旧直通指令 CardEnvelope、requires[] 预检、模板市场、Docker E2E/暗色截图。细节见 `docs/conversation-ui-unification.md` §11。
 
+## 第四轮落地（2026-12-29 10:45）
+
+- Docker：重建 `:local` 的 chat-api / admin-api / user-web / admin-web，compose up + gateway reload，15 容器 healthy。
+- 修复 A2UI 落块不可达：`turn_runner._tool_ui_directive` 对 `binding_ui is None` 提前 return，导致 `a2ui` 工具从不写块；改为 A2UI 不短路、直接进 `persist_a2ui_block`；新增 `tests/test_a2ui_directive_flow_unit.py`。
+- 真实会话 E2E（无头 Chrome + `Input.dispatchMouseEvent`）：A2UI 按钮 → block submitted → 用户消息 `[块提交]` → Agent 续跑 → 刷新后仍在；组件 iframe `.choose-btn` → 同样链路。证据见 §12.2 / §12.3。
+- 暗色：三类卡截图；`BlockStateBadge` 状态色改用 `--m-*` token（暗色可读）；已知 iframe 内部主题与 `BlockSubmissionMessage` 仍是浅色。
+- 未做：见 todo 清单（A2UI 语义映射、配置页 E2E、requires[]、模板市场等）。
+
 ## 第一轮已完成的切片（P0-1）
 
 - 新增 `apps/user-web/src/styles/theme/card-tokens.css`，并在 `main.ts` 引入：24 个 `--m-*` 变量此前全部未定义，各消费点退回各自硬编码兜底色（仅 `--m-bg-soft` 就有 4 种）；现在统一映射到 `--mv-*`。
@@ -61,4 +69,4 @@
 
 - 是否把 A2UI 的 `type: 'a2ui'` 纳入标准块 50 → 51，还是把每个 surface 强制映射到现有类型（映射不了则拒绝渲染）？建议前者（`renderer: 'a2ui-surface'` 的逃生口仍在标准壳内）。
 - `custom.*` 组件是否全部保留“逃生口”，还是只允许注册过 `uiKit.components` 的组件被业务包使用？建议先保留、后台标 `experimental`。
-- 暗色模式：`--mv-*` 目前只有浅色值（tokens.css 注释 L12-14），`--m-*` 桥接后暗色仍为浅色卡片，需要后续单独补 `html.theme-dark` 的整组 `--mv-*`（与 a2ui 的暗色覆盖对齐）。
+- 暗色模式：已解决 —— `card-tokens.css` 的 `html.theme-dark` 整组 `--m-*` 覆盖 + `BlockStateBadge` 用 token；第四轮已真实截图（§12.4）。残留：opaque iframe 内部主题、`BlockSubmissionMessage` 等旧回执卡。
