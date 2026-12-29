@@ -56,6 +56,19 @@ test('forwards plugin tool to stage-check using token and session and allows whe
   assert.deepEqual(body, { sessionId: 'kernel-session-1', toolName: 'plugin_alpha', actionId: 'call-1', arguments: { q: 'x' } })
 })
 
+test('normalizes non-object tool arguments to an object so stage-check stays reachable', async () => {
+  const { getMiddleware, calls } = setup()
+  let nextCalls = 0
+  const result = await getMiddleware()(
+    { name: 'plugin_alpha', agent: { id: 'kernel-session-1' }, callId: 'call-1', arguments: '{"messages":[]}' },
+    async () => { nextCalls += 1; return 'ok' },
+  )
+  assert.equal(result, 'ok')
+  assert.equal(nextCalls, 1)
+  const body = JSON.parse(calls[0].init.body)
+  assert.deepEqual(body.arguments, {})
+})
+
 test('reads the rotated tool credential from the live profile on every call', async () => {
   const calls = []
   let middleware

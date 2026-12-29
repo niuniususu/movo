@@ -8,6 +8,7 @@
       </div>
       <div class="hero-actions">
         <n-button size="small" ghost class="hero-button" data-clone-pack @click="openClone">克隆模板</n-button>
+        <n-button size="small" ghost class="hero-button" data-manifest-json @click="openManifest">JSON 清单</n-button>
         <n-button size="small" ghost class="hero-button" @click="openBaseAgents">{{ t('baseAgents.title') }}</n-button>
         <span class="sync-pill" :class="{ dirty }">
           <span class="sync-dot" />{{ dirty ? t('status.dirty') : t('status.clean') }}
@@ -191,6 +192,26 @@
         </div>
       </template>
     </n-modal>
+
+    <n-modal v-model:show="manifestOpen" preset="card" style="width: 880px" title="业务包 JSON 清单（高级编辑）">
+      <div class="manifest-body" data-manifest-form>
+        <p class="manifest-hint">直接编辑完整清单后应用：可写 <code>preset:&lt;name&gt;</code>、<code>component:&lt;key&gt;</code>、<code>gate.blockType</code> 为 a2ui / component、<code>uiKit</code> 等表单未完全暴露的字段。应用后仍需校验、应用草稿 / 发布；不会修改其它业务包。</p>
+        <textarea
+          v-model="manifestText"
+          class="manifest-textarea"
+          data-manifest-textarea
+          spellcheck="false"
+          aria-label="业务包 JSON 清单"
+        />
+        <p v-if="manifestError" class="manifest-error" data-manifest-error role="alert">{{ manifestError }}</p>
+      </div>
+      <template #footer>
+        <div class="clone-actions">
+          <n-button size="small" secondary @click="manifestOpen = false">取消</n-button>
+          <n-button size="small" type="primary" data-manifest-apply @click="applyManifest">应用并校验</n-button>
+        </div>
+      </template>
+    </n-modal>
   </div>
 </template>
 
@@ -233,6 +254,9 @@ const router = useRouter();
 
 const cloneOpen = ref(false);
 const cloneBusy = ref(false);
+const manifestOpen = ref(false);
+const manifestText = ref('');
+const manifestError = ref('');
 const cloneForm = ref({ id: '', name: '', agentKey: '', agentName: '', version: '0.1.0' });
 /** Clones created from templates in this session (not persisted until apply-draft). */
 const localClones = ref<BusinessPackSummary[]>([]);
@@ -484,6 +508,36 @@ function openClone(): void {
   cloneOpen.value = true;
 }
 
+function openManifest(): void {
+  if (!pack.value) return;
+  manifestError.value = '';
+  manifestText.value = JSON.stringify(pack.value, null, 2);
+  manifestOpen.value = true;
+}
+
+function applyManifest(): void {
+  if (!pack.value) return;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(manifestText.value);
+  } catch (error: any) {
+    manifestError.value = `JSON 解析失败：${error?.message || error}`;
+    return;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    manifestError.value = '清单必须是 JSON 对象';
+    return;
+  }
+  if (parsed.id !== pack.value.id) {
+    manifestError.value = `清单 id (${parsed.id}) 必须与当前业务包 id (${pack.value.id}) 一致；如需新业务包请使用克隆模板。`;
+    return;
+  }
+  manifestError.value = '';
+  pack.value = parsed as BusinessPackSpec;
+  manifestOpen.value = false;
+  message.success('JSON 清单已应用到表单，正在校验…');
+}
+
 async function confirmClone(): Promise<void> {
   if (!pack.value || cloneBusy.value) return;
   cloneBusy.value = true;
@@ -718,6 +772,12 @@ onBeforeUnmount(() => {
 .clone-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #475569; }
 .clone-hint { margin: 2px 0 0; font-size: 12px; line-height: 1.6; color: #64748b; }
 .clone-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.manifest-body { display: flex; flex-direction: column; gap: 8px; }
+.manifest-hint { margin: 0; font-size: 12px; line-height: 1.6; color: #64748b; }
+.manifest-hint code { padding: 1px 4px; border-radius: 4px; background: #eef2f9; color: #3157d5; font-size: 11px; }
+.manifest-textarea { width: 100%; height: 52vh; min-height: 280px; padding: 10px; border: 1px solid #dfe6f0; border-radius: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.5; color: #1c2c4a; resize: vertical; background: #fbfcfe; }
+.manifest-textarea:focus { outline: none; border-color: #345ad6; box-shadow: 0 0 0 2px rgba(49, 87, 213, .12); }
+.manifest-error { margin: 0; padding: 7px 9px; border-radius: 8px; background: #fdf0ee; color: #a2362b; font-size: 12px; line-height: 1.5; }
 .pack-workbench { --ink: #17243e; --muted: #6c7e9a; --line: #e0e7f0; --accent: #3157d5; display: flex; flex-direction: column; gap: 14px; max-width: 1700px; margin: 0 auto; padding: 2px 2px 36px; }
 .wb-hero { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: radial-gradient(900px 320px at 93% -20%, rgba(101, 132, 255, .45), transparent 60%), radial-gradient(560px 250px at 0% 130%, rgba(27, 145, 145, .28), transparent 65%), linear-gradient(120deg, #16213c 0%, #1d2c50 58%, #263b68 100%); border-radius: 20px; padding: 22px 24px; color: #fff; box-shadow: 0 16px 44px rgba(22, 35, 66, .18); }
 .wb-hero::after { content: ''; position: absolute; right: 128px; top: -40px; width: 180px; height: 180px; border: 1px solid rgba(255,255,255,.1); border-radius: 50%; box-shadow: 0 0 0 34px rgba(255,255,255,.035), 0 0 0 68px rgba(255,255,255,.025); pointer-events: none; }

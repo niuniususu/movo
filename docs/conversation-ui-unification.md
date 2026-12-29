@@ -570,3 +570,45 @@ collectMessageCards(state) -> MessageCard[]
 - 说明：`action-panel` 在 gallery 中走 `BlockPanelBody` → `InteractionBlocks`，其合成块 type 是 `form`/`confirm`/`choice`，因此根节点带的是合成后的 `data-block-type` 而非 `action-panel`，属既有复用设计，未改。
 - 已重建 user-web 并重新部署（build.ps1 自动 reload gateway）；user-web `vue-tsc --noEmit` 通过。
 
+
+## 14. 第九轮：配置页 E2E + gate 运行期实测（2026-12-29 12:45–12:50）
+
+### 14.1 配置页 E2E（真实浏览器：admin workbench）
+
+- 新增能力：业务包工作台「JSON 清单」按钮 + 弹窗（`BusinessPackWorkbenchPage.vue`）——可编辑完整 manifest（`preset:<name>`、`component:<key>`、`gate.blockType=a2ui|component`、`uiKit`、`uiComponents` 等表单未完全暴露的字段）；应用前校验 JSON 对象且 id 必须与当前业务包一致；应用后走原有校验 / 应用草稿 / 发布流程。
+- E2E 步骤（`poc/ui-block-audit-20261229/e2e-config-gate/run-config-e2e.mjs`，CDP 9371，admin token 注入 `askai-admin-auth`）：
+  1. 打开 `/admin/business-packs`，选中内置模板 `research-brief`；
+  2. 点「克隆模板」，填写新 id / agentKey / agentName（`gate-e2e-3tfa`）→ 克隆 → 新包激活、自动校验通过；
+  3. 点「JSON 清单」→ 弹窗回填当前 manifest（valid JSON、3 stages）→ 替换为门禁实测 manifest 并「应用并校验」→ 校验通过；
+  4. 编辑器显示 3 个阶段、闸门 pill（a2ui / component）、UI Kit 摘要（gate-e2e-kit · 3 块 · 1 组件）；
+  5. 点「应用草稿」+ popconfirm → 创建业务 Agent；点「应用并发布」+ popconfirm → publishedVersion=1，status=active；
+  6. 管理 API 核对 `toolAllowlist=[a2ui,ui_block,business_pack_status,business_pack_restart]`。
+- 全部步骤 PASS、0 console error；结果在 `e2e-config-gate/config-e2e-result.json`，截图 `01-workbench.png` … `06-after-publish.png`。
+
+### 14.2 gate 运行期实测（真实会话 + 真实点击）
+
+- 测试包：custom 模式 3 阶段：
+  1. `a2ui-confirm`：tools `[a2ui]`，uiBlocks `[a2ui]`，gate `{blockType:'a2ui', actionKeys:['confirm_review']}`；
+  2. `component-review`：tools `[ui_block]`，uiBlocks `[preset:component-handoff, component:bid-review]`（编译展开为 `component, markdown, component:bid-review`），gate `{blockType:'component', actionKeys:['confirm']}`；
+  3. `final-summary`：tools `[ui_block]`，uiBlocks `[preset:research-brief]`（`markdown, table, chart, checklist, task`），无 gate。
+  - `uiComponents=['bid-review']`，`uiKit={name:'gate-e2e-kit',theme:'default',blocks:['a2ui','component','markdown'],components:['bid-review']}`。
+- **A2UI 阶段**：会话 `6b333b185d9695aa437c4c76` → turn1 生成 `a2ui` 块 `a2ui_call_00_kgiwqhcn89jvqpy3trg7jya3`（pending，surface `gate-review`，按钮「确认评审，进入下一阶段」）；run.currentStageIndex=0。
+- **负向（守卫）**：在阶段一用真实 guard `enforce_capability` 调 `ui_block`（component / markdown）→ `business_pack_stage_blocked`「当前阶段是『阶段一 · A2UI 确认』，不允许调用 ui_block」；`a2ui` 允许。`status_snapshot` 返回 stageIndex=0、当前 gate `a2ui/confirm_review`。
+- **负向（动作键）**：另一新会话 `6b333b995d9695aa437c4c8b`：对 pending a2ui 块提交 `actionKey='wrong_action'` → 块 submitted，但 run 仍 idx=0 / completed=[]（gate 不推进）；随后用正确 `confirm_review` 可重提交并替换 response（a2ui 属可重提交事件块）。
+- **A2UI 点击 → 阶段二**：CDP 可信鼠标事件点击按钮 → 块 state=submitted、actionKey=confirm_review、values `{surfaceId:'gate-review',sourceComponentId:'confirmButton',timestamp,context:{decision:'confirm'}}` → 用户消息 `[块提交] {blockId, actionKey, values}` → run 推进 idx=1（completed 记录 `stageId=a2ui-confirm, blockId=a2ui_call_…, actionKey=confirm_review`）→ Agent 续跑创建 `component` 块 `gatecomp_e2e`（pending, componentId=bid-review, dataRef=uip_f881…）。
+- **组件点击 → 阶段三**：OOPIF attach（Target.attachToTarget flatten）找到 iframe 内 `#btn-confirm`「确认审校，生成标书」按钮（enabled）→ CDP 可信鼠标点击 → 块 submitted、response `{actionKey:'confirm', values:{componentId:'bid-review', action:'confirm', data:{ticketId:'bid-20261226-18BD7FFC', version:2}}}` → 用户消息 `[块提交]` → run 推进 idx=2（completed 记录 `stageId=component-review, blockId=gatecomp_e2e, actionKey=confirm`）→ Agent 续跑创建 `markdown` 块 `gatesum_e2e`（done，「门禁实测通过」）。
+- **刷新持久化**：重开 embed 会话，a2ui 块仍 submitted、component 块仍 submitted、最终 markdown 仍渲染；run idx=2、completedStages 2 条。
+- 全部步骤 PASS；结果 `e2e-config-gate/gate-browser-result.json`，截图 `gate-1-a2ui-pending.png` / `gate-2-component-pending.png` / `gate-3-final-summary.png` / `gate-4-after-refresh.png`；负向结果 `gate-negative-result.json`。测试会话链接：`http://localhost:3000/?embed=1&agentKey=gate-e2e-3tfa&conversationId=6b333b185d9695aa437c4c76`。
+
+### 14.3 实测中发现并修的问题
+
+1. **工具闸门在首个损坏参数的工具调用上 422**：`runtime-host/src/business-pack-tool-gate.mjs` 把 `exec.arguments` 原样当 JSON body 发送；若模型首轮给的 arguments 不是对象（截断 / 流式原始串），`ToolStageCheckRequest.arguments: dict` 校验失败 → chat-api 422 → 宿主报「business pack stage check unavailable」。修复：仅把 plain object 作为 arguments 发送，否则 `{}`，让插件自身校验给出可读错误；`tests/business-pack-tool-gate.test.mjs` 新增用例，8/8 passed。
+2. **A2UI 提示词模板需用插件 0.7.1 接受的 extension catalog 形状**：`catalogId:'movo.a2ui.v1'` 在 0.7.1 被拒（未知 catalog）；`createSurface.data` 不支持，应使用 `dataModel`；Text variant 只能是 caption/body；`movo.a2ui.v1` 只存在于历史失败尝试，不是可用协议。测试包改为：省略 catalogId（默认 extension catalog），`createSurface.components` + 可选 `dataModel`，Button `action.event.name='confirm_review'`。之前会话里成功样例实际是 omit catalogId 的版本。
+3. 配置页新增 JSON 清单编辑器是本轮唯一前端改动（`BusinessPackWorkbenchPage.vue`，typecheck 通过、已重建部署）。
+
+### 14.4 仍未做（不在本轮）
+
+- A2UI 语义映射（Table→table / BarChart→chart / Stat→metrics）；
+- `requires[]` 依赖预检、模板市场、avatar/examplePrompts 启动页渲染、`uiKit.copy` 前端消费；
+- `component:<key>` 的运行期按 key 拦截（当前只按 gate blockType/actionKeys + stage tools 拦截）；
+- BlockSubmissionMessage 暗色、iframe theme init、旧直通指令 / 执行态出口换壳、A2UI 20 个未实现组件。

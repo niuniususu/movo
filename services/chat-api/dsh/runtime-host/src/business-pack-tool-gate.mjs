@@ -29,6 +29,13 @@ export function installBusinessPackToolGate(ctx, { modelProfile, getModelProfile
     if (!gatewayUrl || !accessToken) {
       throw new Error('MOVO business pack stage check unavailable; plugin tool was not executed')
     }
+    // A malformed/partial tool call may arrive with non-object arguments; keep
+    // the stage check reachable so the plugin can reject it with its own
+    // validation error instead of the check failing with HTTP 422.
+    const toolArguments =
+      exec.arguments && typeof exec.arguments === 'object' && !Array.isArray(exec.arguments)
+        ? exec.arguments
+        : {}
     let response
     try {
       const timeout = AbortSignal.timeout(15_000)
@@ -39,7 +46,7 @@ export function installBusinessPackToolGate(ctx, { modelProfile, getModelProfile
           sessionId: String(exec.agent?.id ?? ''),
           toolName: exec.name,
           actionId: String(exec.callId ?? ''),
-          arguments: exec.arguments ?? {},
+          arguments: toolArguments,
         }),
         signal: exec.signal ? AbortSignal.any([exec.signal, timeout]) : timeout,
       })

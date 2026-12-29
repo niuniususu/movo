@@ -84,3 +84,14 @@
 - ✅ `itinerary-plan` 根节点补 `data-block-type="itinerary-plan"`；gallery 可查到。
 - 说明：`action-panel` 在 gallery 走 `BlockPanelBody` → `InteractionBlocks` 的合成块，根节点 data-block-type 是合成后的 form/confirm/choice，不是 action-panel，属既有设计未改。
 - 仍待做：A2UI 语义映射、配置页 E2E + gate 运行期实测、requires[] 预检 + 模板市场、BlockSubmissionMessage 暗色、iframe theme init、旧出口换壳。
+
+
+## 第九轮：配置页 E2E + gate 运行期实测（2026-12-29 12:45–12:50，已完成）
+
+- ✅ **配置页 JSON 清单编辑器**：`BusinessPackWorkbenchPage.vue` 新增「JSON 清单」按钮 + 弹窗（回填当前 manifest、校验 JSON 对象 + id 一致、应用后自动校验）；可写 `preset:<name>` / `component:<key>` / `gate.blockType=a2ui|component` / `uiKit`。
+- ✅ **配置页 E2E（真实浏览器）**：选 `research-brief` → 克隆模板为 `gate-e2e-3tfa` → JSON 清单写入 3 阶段门禁包（a2ui gate → component gate → markdown）→ 应用并校验 → 应用草稿 → 应用并发布 → publishedVersion=1、toolAllowlist=[a2ui,ui_block,business_pack_status,business_pack_restart]；全部 PASS、0 console error。脚本 `poc/ui-block-audit-20261229/e2e-config-gate/run-config-e2e.mjs`。
+- ✅ **gate 运行期实测（真实会话 + 真实点击）**：会话 `6b333b185d9695aa437c4c76`：a2ui 块 pending → 点按钮 → 块 submitted（confirm_review）→ `[块提交]` 用户消息 → run idx 0→1 → Agent 续跑创建 `component` 块 `gatecomp_e2e`（bid-review）→ 点 iframe 内「确认审校，生成标书」→ 块 submitted（confirm, data{ticketId,version}）→ `[块提交]` → run idx 1→2 → Agent 续跑创建 markdown `gatesum_e2e`（done）→ 刷新后三类结果仍在。脚本 `run-gate-browser.mjs`，结果 `gate-browser-result.json`，截图 `gate-1…4*.png`。
+- ✅ **负向验证**：阶段一直接调 guard：`ui_block`（component / markdown）→ `business_pack_stage_blocked`（「阶段一 … 不允许调用 ui_block」），`a2ui` 允许；另一会话对 a2ui 块提交 `actionKey='wrong_action'` → 块 submitted 但 run 仍 idx=0（gate 不推进）；随后 `confirm_review` 可重提交替换 response。结果 `gate-negative-result.json`、`guard_negative_check.py`。
+- ✅ **修复 runtime-host 工具闸门对非对象 arguments 的 422**：`business-pack-tool-gate.mjs` 只把 plain object 作为 arguments 发送，否则 `{}`；插件自身校验会给出可读错误，闸门不再报 unavailable。`tests/business-pack-tool-gate.test.mjs` 新增用例，8/8 passed。
+- 📌 备注：A2UI 插件 0.7.1 只接受 basic / extension catalog，不接受 `catalogId:'movo.a2ui.v1'`，且 `createSurface.data` 不支持（用 `dataModel`）、Text variant 只支持 caption/body。测试包 stage 1 用了正确形状（省略 catalogId）。
+- 剩余：A2UI 语义映射、requires[] 预检、模板市场、avatar/examplePrompts 启动页、component:<key> 运行期拦截、视觉收尾。
