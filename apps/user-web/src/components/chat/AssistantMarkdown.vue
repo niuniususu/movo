@@ -4,7 +4,7 @@ import AssistantMarkdownTree from './AssistantMarkdownTree'
 import { copyTextToClipboard } from '../../utils/copyTextToClipboard'
 import { t } from '../../composables/i18n'
 
-const props = withDefaults(defineProps<{ content: string; streaming?: boolean; compact?: boolean; fileReferences?: boolean; artifactPaths?: Record<string, string> }>(), {
+const props = withDefaults(defineProps<{ content: string; streaming?: boolean; compact?: boolean; fileReferences?: boolean; artifactPaths?: Record<string, string>; artifactImages?: Record<string, string> }>(), {
   compact: true,
   fileReferences: false,
 })
@@ -91,6 +91,7 @@ function openFileByKeyboard(event: KeyboardEvent) {
       :streaming="props.streaming"
       :file-references="props.fileReferences"
       :artifact-paths="props.artifactPaths || {}"
+      :artifact-images="props.artifactImages || {}"
     />
   </div>
 </template>

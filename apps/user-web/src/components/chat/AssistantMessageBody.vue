@@ -19,6 +19,7 @@ import { withoutCodeChangeArtifacts } from './codeChangeArtifacts'
 import { collectMessageCards } from '../../blocks/collect'
 import type { A2uiCardRef, ArtifactCardRef, ComponentCardRef, InteractionCardRef } from '../../blocks/collect'
 import { artifactReferences } from './artifactReferences'
+import { artifactImageSources } from '../../features/execution-v3/domain/inlineImageArtifacts'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import type { DshCodeSession, DshTaskChangeSet } from '../../platform/types'
 import type { Locale } from '../../locales/messages'
@@ -86,6 +87,12 @@ const artifactPaths = computed(() => {
   const artifacts = withoutCodeChangeArtifacts(visibleAnswerArtifacts(state.artifacts, state.runStatus), props.message._codeChanges)
   return artifactReferences(artifacts)
 })
+const visibleArtifacts = computed(() => {
+  const state = store.value.state
+  return withoutCodeChangeArtifacts(visibleAnswerArtifacts(state.artifacts, state.runStatus), props.message._codeChanges)
+})
+/** artifact://<id> / unique filename -> concrete image URL for inline Markdown images. */
+const artifactImages = computed(() => artifactImageSources(visibleArtifacts.value))
 
 </script>
 
@@ -110,6 +117,7 @@ const artifactPaths = computed(() => {
     :content="answer.text"
     :streaming="live"
     :artifact-paths="artifactPaths"
+    :artifact-images="artifactImages"
     :file-references="Boolean(codeSession)"
     @open-artifact="emit('open-artifact-path', $event)"
     @open-file="emit('open-file', $event)"
@@ -193,6 +201,7 @@ const artifactPaths = computed(() => {
       :store="store"
       :content="message.content"
       :code-changes="message._codeChanges"
+      :artifact-images="artifactImages"
       @open="emit('artifact-open', $event)"
       @edit="emit('artifact-edit', $event)"
       @export="emit('artifact-export', $event)"

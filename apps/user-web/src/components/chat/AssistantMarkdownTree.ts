@@ -13,6 +13,7 @@ import { normalizeAssistantContent, workspaceFileReference } from '../../utils/a
 import { t } from '../../composables/i18n'
 import { citationReference } from '../../features/execution-v3/domain/evidenceCitations'
 import { highlightAssistantCode } from '../../utils/assistantCodeHighlight'
+import { resolveArtifactImageSrc } from '../../features/execution-v3/domain/inlineImageArtifacts'
 
 const parser = new MarkdownIt({ html: false, linkify: true, breaks: true, typographer: false })
 installAssistantSvgBlocks(parser)
@@ -41,7 +42,7 @@ function safeUrl(raw: string): string | null {
   } catch { return null }
 }
 
-function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths: Record<string, string> }): VNodeChild[] {
+function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths: Record<string, string>; artifactImages?: Record<string, string> }): VNodeChild[] {
   const roots: VNodeChild[] = []
   const stack: Array<{ tag: string; attrs: Record<string, unknown>; children: VNodeChild[] }> = []
   const append = (child: VNodeChild) => (stack.at(-1)?.children || roots).push(child)
@@ -60,7 +61,8 @@ function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths
       continue
     }
     if (token.type === 'image') {
-      const src = safeUrl(token.attrGet('src') || '')
+      const raw = token.attrGet('src') || ''
+      const src = safeUrl(resolveArtifactImageSrc(raw, props.artifactImages || {}) || raw)
       if (src) append(h('img', { src, alt: token.content, role: 'button', tabindex: 0, loading: 'lazy' }))
       else append(token.content)
       continue
@@ -88,7 +90,7 @@ function inline(tokens: Token[], props: { fileReferences: boolean; artifactPaths
   return roots
 }
 
-function renderTokens(tokens: Token[], props: { fileReferences: boolean; artifactPaths: Record<string, string>; streaming: boolean; sourceLines: string[] }): VNodeChild[] {
+function renderTokens(tokens: Token[], props: { fileReferences: boolean; artifactPaths: Record<string, string>; artifactImages?: Record<string, string>; streaming: boolean; sourceLines: string[] }): VNodeChild[] {
   const roots: VNodeChild[] = []
   const stack: Array<{ tag: string; attrs: Record<string, unknown>; children: VNodeChild[] }> = []
   let currentHeading = ''
@@ -158,6 +160,8 @@ export default defineComponent({
     streaming: { type: Boolean, default: false },
     fileReferences: { type: Boolean, default: false },
     artifactPaths: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
+    /** artifact id / unique filename -> concrete image URL, for artifact://<id> Markdown images. */
+    artifactImages: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
   },
   setup(props) {
     return () => {

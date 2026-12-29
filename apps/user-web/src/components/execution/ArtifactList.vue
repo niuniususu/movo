@@ -12,8 +12,8 @@ import ImageArtifactCard from './ImageArtifactCard.vue'
 import { isImageArtifact } from '../../features/execution-v3/domain/artifactKind'
 import { inlineImageUrls, imageIsInline } from '../../features/execution-v3/domain/inlineImageArtifacts'
 
-const props = defineProps<{ store: { state: { artifacts: ArtifactItem[]; runStatus: string } }; codeChanges?: DshTaskChangeSet; content?: string }>()
-const inlineImages = computed(() => inlineImageUrls(props.content || ''))
+const props = defineProps<{ store: { state: { artifacts: ArtifactItem[]; runStatus: string } }; codeChanges?: DshTaskChangeSet; content?: string; artifactImages?: Record<string, string> }>()
+const inlineImages = computed(() => inlineImageUrls(props.content || '', props.artifactImages || {}))
 const visibleArtifacts = computed(() => withoutCodeChangeArtifacts(visibleAnswerArtifacts(
   props.store.state.artifacts, props.store.state.runStatus,
 ), props.codeChanges))
