@@ -141,6 +141,34 @@ async def run_design_generation(
     if not ok:
         return {"success": False, "ok": False, "code": "block_write_failed", "message": f"无法渲染生图卡片：{err}"[:500]}
 
+    async def _mark_failed(message: str, *, stage: str = "生成失败") -> None:
+        """Persist a terminal failed card so the UI never keeps a stuck progress bar."""
+        elapsed_now = int(monotonic() - started)
+        try:
+            await write_block(design_image_block(
+                block_id=image_block_id,
+                title=f"{noun}生成失败 · {template['name']}",
+                subtitle="生图服务未完成本次请求，可稍后重试",
+                alt=alt,
+                caption="",
+                state="failed",
+                category=category,
+                template=template,
+                percent=100,
+                stage=stage,
+                elapsed=elapsed_now,
+                extra={
+                    "error": str(message)[:400], "ratio": ratio, "resolution": resolution_label,
+                    "size": size, "count": count, "images": list(images),
+                },
+                actions=[{
+                    "key": "retry", "label": "重试生成", "kind": "send_prompt", "style": "primary",
+                    "prompt": f"请用相同配置和模板「{template['name']}」重新生成{noun}。",
+                }],
+            ))
+        except Exception:  # noqa: BLE001 - failure reporting must never mask the original error
+            logger.warning("image design: failed to persist terminal failed card block=%s", image_block_id)
+
     async def ticker() -> None:
         while not stop.is_set():
             try:
@@ -159,6 +187,18 @@ async def run_design_generation(
             await write_block(running_block({"images": images}))
 
     tick = asyncio.create_task(ticker())
+
+    async def _stop_ticker() -> None:
+        stop.set()
+        try:
+            await asyncio.wait_for(asyncio.shield(tick), timeout=3.0)
+        except BaseException:  # noqa: BLE001 - cancellation or a slow write: drop the ticker
+            tick.cancel()
+            try:
+                await tick
+            except BaseException:  # noqa: BLE001
+                pass
+
     try:
         for index in range(1, count + 1):
             state["index"] = index
@@ -243,33 +283,36 @@ async def run_design_generation(
                 await write_block(running_block({"images": images, "assets": registered_assets}))
             else:
                 failures.append(str(f"{type(last_error).__name__}: {last_error}")[:300] if last_error else "image generation failed")
-    finally:
-        stop.set()
+    except asyncio.CancelledError:
+        # The caller went away mid-generation (gateway timeout / client
+        # disconnect). Stop the ticker first, then leave a terminal card so the
+        # same image component shows "failed" instead of a progress bar stuck at
+        # its last percentage forever.
+        await _stop_ticker()
         try:
-            await tick
-        except Exception:  # pragma: no cover - defensive
+            await asyncio.shield(asyncio.wait_for(
+                _mark_failed("生成被中断（请求超时或连接断开），请重试", stage="生成被中断"),
+                timeout=5.0,
+            ))
+        except BaseException:  # noqa: BLE001 - cancellation must still propagate
             pass
+        raise
+    except Exception as exc:  # noqa: BLE001 - an unexpected crash must not leave a running card
+        await _stop_ticker()
+        logger.exception("image design generation failed unexpectedly: %s", str(exc)[:240])
+        await _mark_failed(f"生成异常：{type(exc).__name__}: {str(exc)[:200]}")
+        return {
+            "success": False, "ok": False, "code": "image_generation_failed",
+            "blockId": image_block_id, "message": str(exc)[:400],
+            "__movo_ui": {"v": 2, "type": "block", "blockId": image_block_id},
+            "next": "生图失败已在卡片上提示并可重试；用一两句话如实告知用户失败原因，不要编造图片。",
+        }
+    finally:
+        await _stop_ticker()
     elapsed = int(monotonic() - started)
     if not images:
         message = str(failures[-1] if failures else "image generation failed")[:400]
-        await write_block(design_image_block(
-            block_id=image_block_id,
-            title=f"{noun}生成失败 · {template['name']}",
-            subtitle="生图服务未完成本次请求，可稍后重试",
-            alt=alt,
-            caption="",
-            state="failed",
-            category=category,
-            template=template,
-            percent=100,
-            stage="生成失败",
-            elapsed=elapsed,
-            extra={"error": message, "ratio": ratio, "resolution": resolution_label, "size": size, "count": count, "images": []},
-            actions=[{
-                "key": "retry", "label": "重试生成", "kind": "send_prompt", "style": "primary",
-                "prompt": f"请用相同配置和模板「{template['name']}」重新生成{noun}。",
-            }],
-        ))
+        await _mark_failed(message)
         logger.warning("image design generation failed: %s", message)
         return {
             "success": False, "ok": False, "code": "image_generation_failed",

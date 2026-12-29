@@ -23,6 +23,11 @@ import { collectBlockRefs } from '../../blocks/collect'
 import { isRetiredBlockId } from '../../blocks/retiredBlocks'
 import { shouldHydrateMessageBlock } from '../../blocks/messageBlockHydration'
 import {
+  isProcessBlockState,
+  liveRenderedEntries,
+  nextStickyProcessIds,
+} from '../../blocks/liveProcessCards'
+import {
   conversationBlocksTick,
   notifyBlockChanged,
   requestConversationBlocksRefresh,
@@ -402,15 +407,36 @@ const visibleEntries = computed<BlockEntry[]>(() =>
  * Only process cards (a running/queued/exporting operation) may appear while
  * the text is still streaming — that is how a long image or roadbook task
  * shows its intermediate state live.
+ *
+ * A process card that is ALREADY on screen stays visible when it settles: the
+ * image block that showed the progress bar keeps the same id and renderer and
+ * becomes the finished picture in place (no hide → reappear as a "new" card).
  */
-const PROCESS_STATES = new Set(['running', 'queued', 'exporting'])
+const stickyProcessIds = ref<Set<string>>(new Set())
+function cardStateOf(entry: BlockEntry): { id: string; state: unknown } {
+  return { id: entry.id, state: entry.block && entry.block.state }
+}
+watch(
+  [
+    () => Boolean(props.live),
+    () => visibleEntries.value.map(entry => `${entry.id}\u0000${String((entry.block && entry.block.state) || '')}`).join('|'),
+  ],
+  ([live]) => {
+    const next = nextStickyProcessIds(stickyProcessIds.value, visibleEntries.value.map(cardStateOf), Boolean(live))
+    if (next.size !== stickyProcessIds.value.size || [...next].some(id => !stickyProcessIds.value.has(id))) {
+      stickyProcessIds.value = next
+    }
+  },
+  { immediate: true },
+)
 const renderedEntries = computed<BlockEntry[]>(() => {
   if (!props.live) return visibleEntries.value
-  return visibleEntries.value.filter(entry => {
-    const block = entry.block
-    if (!block) return false
-    return PROCESS_STATES.has(String(block.state || ''))
-  })
+  const sticky = stickyProcessIds.value
+  return liveRenderedEntries(
+    visibleEntries.value.filter(entry => Boolean(entry.block)),
+    sticky,
+    cardStateOf,
+  )
 })
 
 // ---------------- config-drawer registry -------------------------------------
