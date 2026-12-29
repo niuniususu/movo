@@ -99,7 +99,7 @@ async function load(): Promise<void> {
   lastBridgeHeight = 0
   handledRequests.clear()
   reportState()
-  if (previewOnly.value) { loading.value = false; loaded.value = false; return }
+  if (previewOnly.value) { loading.value = false; loaded.value = false; reportState(); return }
   try {
     if (!componentId) { error.value = '组件不可用：缺少组件标识。'; return }
     const [pg, data] = await Promise.all([
