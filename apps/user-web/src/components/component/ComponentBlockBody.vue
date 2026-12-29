@@ -13,7 +13,7 @@ import MovoCardShell from '../blocks/MovoCardShell.vue'
 import ComponentBody from './ComponentBody.vue'
 import type { MovoUiRun } from '../interaction/movoUi'
 
-const props = withDefaults(defineProps<{ block: BlockEnvelope; sessionId?: string; authToken?: string }>(), { sessionId: "", authToken: "" })
+const props = withDefaults(defineProps<{ block: BlockEnvelope; sessionId?: string; authToken?: string; context?: 'chat' | 'gallery' }>(), { sessionId: "", authToken: "", context: 'chat' })
 const emit = defineEmits<{ (e: 'action', action: BlockAction): void; (e: 'submit', payload: BlockSubmit): void }>()
 
 const payload = computed(() => {
@@ -62,6 +62,7 @@ function onEvent(event: { actionKey: string; values: { componentId: string; acti
         :data-ref="payload.dataRef"
         :session-id="sessionId"
         :auth-token="authToken"
+        :context="context"
         @event="onEvent"
         @state="s => (localState = s)"
       />

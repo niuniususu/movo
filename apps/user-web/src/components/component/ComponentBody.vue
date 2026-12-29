@@ -19,7 +19,8 @@ const props = withDefaults(defineProps<{
   sessionId?: string
   agentKey?: string
   authToken?: string
-}>(), { dataRef: "", data: undefined, sessionId: "", agentKey: "", authToken: "" })
+  context?: 'chat' | 'gallery'
+}>(), { dataRef: "", data: undefined, sessionId: "", agentKey: "", authToken: "", context: 'chat' })
 
 const emit = defineEmits<{
   /** Validated component event: actionKey + values ({componentId, action, data}) + legacy text. */
@@ -44,6 +45,8 @@ const handledRequests = new Set<string>()
 let windowBound = false
 
 const srcdoc = computed(() => (page.value ? injectComponentBridge(page.value.html, props.componentId) : ""))
+/** The anonymous gallery has no session/auth; do not fire requests that would 401. */
+const previewOnly = computed(() => props.context === 'gallery' && !props.authToken)
 
 function reportState(): void {
   if (loading.value) emit('state', 'loading')
@@ -96,6 +99,7 @@ async function load(): Promise<void> {
   lastBridgeHeight = 0
   handledRequests.clear()
   reportState()
+  if (previewOnly.value) { loading.value = false; loaded.value = false; return }
   try {
     if (!componentId) { error.value = '组件不可用：缺少组件标识。'; return }
     const [pg, data] = await Promise.all([
@@ -197,7 +201,8 @@ watch(() => [props.componentId, props.dataRef] as const, () => {
 
 <template>
   <div class="movo-component-body">
-    <div v-if="loading" class="movo-component-body__state" data-component-loading>正在加载组件…</div>
+    <div v-if="previewOnly" class="movo-component-body__state" data-component-gallery-preview>登录后可预览真实组件。</div>
+    <div v-else-if="loading" class="movo-component-body__state" data-component-loading>正在加载组件…</div>
     <div v-else-if="error" class="movo-component-body__state movo-component-body__state--error" data-component-error role="alert">
       <span>{{ error }}</span>
       <button type="button" class="movo-component-body__retry" data-component-retry @click="retry">重试</button>

@@ -561,3 +561,12 @@ collectMessageCards(state) -> MessageCard[]
 - `action-panel` / `wizard` 表单容器 scrollWidth 各多 8px（未见文本裁切）；`itinerary-plan` 根节点 `<div class=plan>` 没有 `data-block-type`（其余 51 类为 `section.movo-card[data-block-type]`）。
 - 验证缺口：`tests/block-submission.test.ts` 仍 1 failed（config-drawer 回执格式，属另一会话改动）；admin-api `test_business_packs.py` 本地 5 failed / 9 passed（环境/既有）。
 
+### 13.5 非阻塞建议处理（2026-12-29 12:25）
+
+- **图表加载失败与配置失败分开**：`useDiagramRenderer.ts` 拆成两步——先动态加载 adapter（模块级缓存只在成功后写入），加载失败 → `failureKind='load'` + 一次 600ms 自动重试；renderer 已加载但 option 解析/渲染抛错 → `failureKind='config'`。`AssistantDiagram.vue` 对 load 失败显示「图表组件加载失败，请检查网络后重试。」（新增 `diagram.loadFailed` i18n），隐藏源码区；配置错误仍显示原「请检查下方配置」。实测：CDP 拦截 `*echartsAdapter*` → 4 张图全部显示加载失败文案、0 canvas；解除拦截后点「重试」→ 4/4 恢复、6 个 canvas（heatmap 3 个）。
+- **陈列墙匿名预览不再打 401**：`BlockGallery.vue` 读取 `localStorage.auth_token` 传给 `BlockRenderer`；`ComponentBlockBody` / `ComponentBody` 新增 `context`，当 `context='gallery'` 且无 authToken 时不请求 `interaction-pages` / `ui/payloads`，显示「登录后可预览真实组件。」（`data-component-gallery-preview`）。实测无 token 打开 `?view=all`：52 张卡、0 console error/warning、0 HTTP≥400、1 个占位、0 unknown。
+- **表单字段 8px 横向溢出**：`InteractionBlocks.vue` 的 `.ib-field` 与 `BlockWizard.vue` 的 `.bw-field` 由 `margin: -6px -8px` 改为 `margin: -6px 0`；实测 action-panel / wizard 预览内无 `scrollWidth > clientWidth` 元素，根节点 958/958。
+- **itinerary-plan 根节点**：`ItineraryPlanBody.vue` 根 `<div class="plan">` 增加 `data-block-type="itinerary-plan"`；gallery 单类视图现在可查到 `[data-block-type="itinerary-plan"]`。
+- 说明：`action-panel` 在 gallery 中走 `BlockPanelBody` → `InteractionBlocks`，其合成块 type 是 `form`/`confirm`/`choice`，因此根节点带的是合成后的 `data-block-type` 而非 `action-panel`，属既有复用设计，未改。
+- 已重建 user-web 并重新部署（build.ps1 自动 reload gateway）；user-web `vue-tsc --noEmit` 通过。
+

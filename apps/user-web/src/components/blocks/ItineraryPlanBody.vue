@@ -618,7 +618,7 @@ watch(canModify, (can) => {
 </script>
 
 <template>
-  <div class="plan" data-itinerary-plan-body data-itinerary-plan>
+  <div class="plan" data-block-type="itinerary-plan" data-itinerary-plan-body data-itinerary-plan>
       <!-- 只读回执 / 状态提示 -->
       <div
         v-if="!isInteractive"

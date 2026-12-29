@@ -44,6 +44,7 @@ const initialState = initialSpec && initialSpec.states.includes(requestedInitial
     ? 'running'
     : (initialSpec?.states[0] || 'pending')
 
+const galleryAuthToken = (() => { try { return localStorage.getItem('auth_token') || '' } catch { return '' } })()
 const selectedType = ref<string>(initialType)
 const current = ref<BlockEnvelope>(buildBlockExample(initialType, initialState))
 const editorText = ref<string>(toEditorJson(current.value))
@@ -417,7 +418,7 @@ onBeforeUnmount(() => {
                 <code class="preview-id" :title="current.id">{{ current.id }}</code>
               </div>
               <div class="preview-stage" data-gallery-preview>
-                <BlockRenderer :block="current" context="gallery" @action="onAction" @submit="onSubmit" />
+                <BlockRenderer :block="current" context="gallery" :auth-token="galleryAuthToken" @action="onAction" @submit="onSubmit" />
               </div>
             </section>
 
@@ -519,7 +520,7 @@ onBeforeUnmount(() => {
                   </header>
                   <p class="all-card__summary">{{ spec.summary }}</p>
                   <div class="all-card__preview" aria-hidden="true" inert>
-                    <BlockRenderer :block="exampleOf(spec.type)" context="gallery" />
+                    <BlockRenderer :block="exampleOf(spec.type)" context="gallery" :auth-token="galleryAuthToken" />
                   </div>
                 </article>
               </div>

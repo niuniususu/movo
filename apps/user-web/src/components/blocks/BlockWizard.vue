@@ -372,7 +372,7 @@ function submitWizard() {
   flex-direction: column;
   gap: 5px;
   padding: 6px 8px;
-  margin: -6px -8px;
+  margin: -6px 0;
   border: 1px solid transparent;
   border-radius: 8px;
 }

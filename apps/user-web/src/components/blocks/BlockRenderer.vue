@@ -115,6 +115,7 @@ function onSubmit(payload: BlockSubmit): void {
     :block="safeBlock"
     :session-id="sessionId"
     :auth-token="authToken"
+    :context="component === ComponentBlockBody ? context : undefined"
     @action="onAction"
     @submit="onSubmit"
   />

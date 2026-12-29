@@ -8,6 +8,7 @@ export const diagramMessages = {
   'diagram.generating': { zh: '图表生成中…', en: 'Generating diagram…' },
   'diagram.loading': { zh: '图表加载中…', en: 'Loading diagram…' },
   'diagram.failed': { zh: '图表暂时无法显示，请检查下方配置或重试。', en: 'Unable to display this diagram. Check the configuration below or retry.' },
+  'diagram.loadFailed': { zh: '图表组件加载失败，请检查网络后重试。', en: 'The diagram component failed to load. Check your connection and retry.' },
   'diagram.retry': { zh: '重试', en: 'Retry' },
   'diagram.copy': { zh: '复制源码', en: 'Copy source' },
   'diagram.copied': { zh: '已复制', en: 'Copied' },

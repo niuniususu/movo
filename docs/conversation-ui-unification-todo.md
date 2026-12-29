@@ -75,3 +75,12 @@
 - **ECharts 报错根因**：不是 JSON/option 解析，而是 user-web/admin-web 重建后 gateway 未 reload，缓存的旧 IP 把 `/assets/echartsAdapter-*.js` 返回成 admin-web 的 484B index.html（HTTP 200 + HTML）；动态 import 被浏览器按 MIME 拒绝 → `diagram.failed`。gateway reload 后 6b3325bd 4/4、6b332235 1/1 个 echarts 围栏全部 canvas 正常。
 - 已修：`deploy/local-overlay/build.ps1` 在任何服务重建/healthy 后自动 `nginx -t` + `nginx -s reload`（本轮 chat-api 重建已实测打印 gateway reloaded）；`chat-api app/api/endpoints/interaction_pages.py` 的 `_resolve_agent_candidates` 先查当前 published agent，再按会话绑定的 `agent_id + agent_version` 取 `business_agent_versions` 快照 pages；旧 5 个 page（travel-form/bid-form/bid-review/poster-form/poster-result）已由 404 → 200，list 也返回 travel-form。
 - 仍未做/非阻塞观察：`AssistantDiagram` 的 `diagram.failed` 文案仍不区分「chunk 加载失败」与「配置无效」（建议后续加 loading/network 文案与自动重试）；gallery `?view=all` 未登录时 component 示例会请求 `interaction-pages/trip-options` + `ui/payloads/pay_demo_trip_options` 得 401（需 auth，属陈列墙示例限制）；`action-panel`/`wizard` 表单容器 scrollWidth 各多 8px（未裁切文本）；itinerary-plan 根节点 `<div class=plan>` 无 `data-block-type`；`data-block-type` 等埋点需注意。
+
+## 第八轮：按审计建议处理非阻塞项（2026-12-29 12:25）
+
+- ✅ `AssistantDiagram`：`useDiagramRenderer.ts` 拆开「adapter 动态加载」与「option 解析/渲染」两段，分别记 `failureKind='load' | 'config'`；load 失败显示新文案 `diagram.loadFailed`「图表组件加载失败，请检查网络后重试。」并隐藏源码区、600ms 自动重试一次；config 错误仍显示原 `diagram.failed`。实测拦截 `*echartsAdapter*` → 4 张图均显示加载失败、0 canvas；解除拦截后点重试 → 4/4 恢复（6 个 canvas）。
+- ✅ 陈列墙匿名预览 401：`BlockGallery.vue` 读取 localStorage `auth_token` 传入；`ComponentBody.vue` 新增 `context`，`context='gallery'` 且无 token 时不请求 API，显示「登录后可预览真实组件。」（`data-component-gallery-preview`）。实测 `?view=all` 匿名：52 卡、0 事件/0 非 2xx、1 占位、0 unknown。
+- ✅ `action-panel`/`wizard` 8px 溢出：`.ib-field` / `.bw-field` 横向 margin 由 `-8px` 改 `0`；实测预览内无 scrollWidth > clientWidth 的元素。
+- ✅ `itinerary-plan` 根节点补 `data-block-type="itinerary-plan"`；gallery 可查到。
+- 说明：`action-panel` 在 gallery 走 `BlockPanelBody` → `InteractionBlocks` 的合成块，根节点 data-block-type 是合成后的 form/confirm/choice，不是 action-panel，属既有设计未改。
+- 仍待做：A2UI 语义映射、配置页 E2E + gate 运行期实测、requires[] 预检 + 模板市场、BlockSubmissionMessage 暗色、iframe theme init、旧出口换壳。

@@ -15,7 +15,7 @@ const showSource = ref(false)
 const { overlay, fullscreen, toggleFullscreen } = useDiagramFullscreen(root)
 const actionError = ref(false)
 const copied = ref(false)
-const { loading, failed, handle, retry } = useDiagramRenderer(props, target)
+const { loading, failed, failureKind, handle, retry } = useDiagramRenderer(props, target)
 watch(() => props.source, () => { copied.value = false; actionError.value = false })
 async function download() {
   if (!handle.value) return
@@ -41,12 +41,12 @@ async function copy() {
       <div ref="target" class="diagram-target" :class="{ 'is-mermaid': kind === 'mermaid' }" />
       <p v-if="pending || loading" class="diagram-status" role="status">{{ t(pending ? 'diagram.generating' : 'diagram.loading') }}</p>
       <div v-else-if="failed" class="diagram-status" role="alert">
-        <p>{{ t('diagram.failed') }}</p>
+        <p>{{ t(failureKind === 'load' ? 'diagram.loadFailed' : 'diagram.failed') }}</p>
         <button type="button" @click="retry">{{ t('diagram.retry') }}</button>
       </div>
     </div>
     <p v-if="actionError" class="diagram-action-error" role="alert">{{ t('diagram.actionFailed') }}</p>
-    <div v-if="showSource || failed" class="diagram-source">
+    <div v-if="showSource || (failed && failureKind === 'config')" class="diagram-source">
       <button type="button" @click="copy">{{ t(copied ? 'diagram.copied' : 'diagram.copy') }}</button>
       <pre><code>{{ source }}</code></pre>
     </div>

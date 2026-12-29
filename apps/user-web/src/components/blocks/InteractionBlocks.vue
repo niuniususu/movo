@@ -743,7 +743,7 @@ function submitFeedback() {
   flex-direction: column;
   gap: 5px;
   padding: 6px 8px;
-  margin: -6px -8px;
+  margin: -6px 0;
   border: 1px solid transparent;
   border-radius: var(--m-radius-sm, 8px);
   transition: background 0.15s, border-color 0.15s;
