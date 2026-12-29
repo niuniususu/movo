@@ -7,6 +7,7 @@
         <p>{{ t('businessPacks.subtitle') }}</p>
       </div>
       <div class="hero-actions">
+        <n-button size="small" ghost class="hero-button" data-template-market @click="openTemplateMarket">{{ t('businessPacks.templates.button') }}</n-button>
         <n-button size="small" ghost class="hero-button" data-clone-pack @click="openClone">克隆模板</n-button>
         <n-button size="small" ghost class="hero-button" data-manifest-json @click="openManifest">JSON 清单</n-button>
         <n-button size="small" ghost class="hero-button" @click="openBaseAgents">{{ t('baseAgents.title') }}</n-button>
@@ -80,6 +81,7 @@
               />
           <div v-else class="main-loading">{{ t('status.loading') }}</div>
         </n-spin>
+        <BusinessPackRequiresCheck v-if="pack" :pack="pack" />
       </main>
 
       <aside class="inspector">
@@ -193,9 +195,16 @@
       </template>
     </n-modal>
 
+    <BusinessPackTemplateMarket
+      v-model:show="templateMarketOpen"
+      :pack="pack"
+      :existing-pack-ids="packs.map((item) => item.id)"
+      @installed="handleTemplateInstalled"
+    />
+
     <n-modal v-model:show="manifestOpen" preset="card" style="width: 880px" title="业务包 JSON 清单（高级编辑）">
       <div class="manifest-body" data-manifest-form>
-        <p class="manifest-hint">直接编辑完整清单后应用：可写 <code>preset:&lt;name&gt;</code>、<code>component:&lt;key&gt;</code>、<code>gate.blockType</code> 为 a2ui / component、<code>uiKit</code> 等表单未完全暴露的字段。应用后仍需校验、应用草稿 / 发布；不会修改其它业务包。</p>
+        <p class="manifest-hint">直接编辑完整清单后应用：可写 <code>preset:&lt;name&gt;</code>、<code>component:&lt;key&gt;</code>、<code>gate.blockType</code> 为 a2ui / component、<code>uiKit</code>、<code>requires[]</code> 等表单未完全暴露的字段。应用后仍需校验、依赖检查、应用草稿 / 发布；不会修改其它业务包。</p>
         <textarea
           v-model="manifestText"
           class="manifest-textarea"
@@ -233,6 +242,7 @@ import {
   type BusinessPackRuntimeState,
   type BusinessPackSpec,
   type BusinessPackSummary,
+  type BusinessPackTemplate,
   type CompiledBusinessPack,
 } from '@/api/business-packs';
 import {
@@ -247,6 +257,8 @@ import BusinessPackCompiledPreview from './BusinessPackCompiledPreview.vue';
 import BusinessPackDiffView from './BusinessPackDiffView.vue';
 import BusinessPackRuntimeView from './BusinessPackRuntimeView.vue';
 import ConfigPreviewPanel from './ConfigPreviewPanel.vue';
+import BusinessPackRequiresCheck from './BusinessPackRequiresCheck.vue';
+import BusinessPackTemplateMarket from './BusinessPackTemplateMarket.vue';
 import { capabilityRefForTool } from './configGuides';
 
 const message = useMessage();
@@ -254,6 +266,7 @@ const router = useRouter();
 
 const cloneOpen = ref(false);
 const cloneBusy = ref(false);
+const templateMarketOpen = ref(false);
 const manifestOpen = ref(false);
 const manifestText = ref('');
 const manifestError = ref('');
@@ -546,21 +559,7 @@ async function confirmClone(): Promise<void> {
     const result = await cloneBusinessPack(sourceId, { ...cloneForm.value });
     const cloned = result.pack;
     localCloneManifests.value = { ...localCloneManifests.value, [cloned.id]: cloned };
-    const summary: BusinessPackSummary = {
-      id: cloned.id,
-      name: cloned.name,
-      version: cloned.version,
-      description: cloned.description,
-      agentKey: cloned.agentKey,
-      agentName: cloned.agentName,
-      mode: cloned.mode,
-      stages: cloned.stages.length,
-      baseAgents: cloned.stages.map((stage) => stage.baseAgent || null),
-      displayName: cloned.presentation?.displayName || cloned.name,
-      profession: cloned.presentation?.profession || '',
-      displayDescription: cloned.presentation?.displayDescription || cloned.description,
-      uiKit: cloned.uiKit,
-    };
+    const summary = summaryFromPack(cloned);
     if (!packs.value.some((item) => item.id === cloned.id)) {
       localClones.value = [...localClones.value, summary];
       packs.value = [...packs.value, summary];
@@ -578,6 +577,49 @@ async function confirmClone(): Promise<void> {
   } finally {
     cloneBusy.value = false;
   }
+}
+
+/** Left-rail card for a pack that only exists in this workbench session. */
+function summaryFromPack(cloned: BusinessPackSpec): BusinessPackSummary {
+  return {
+    id: cloned.id,
+    name: cloned.name,
+    version: cloned.version,
+    description: cloned.description,
+    agentKey: cloned.agentKey,
+    agentName: cloned.agentName,
+    mode: cloned.mode,
+    stages: cloned.stages.length,
+    baseAgents: cloned.stages.map((stage) => stage.baseAgent || null),
+    displayName: cloned.presentation?.displayName || cloned.name,
+    profession: cloned.presentation?.profession || '',
+    displayDescription: cloned.presentation?.displayDescription || cloned.description,
+    avatar: cloned.presentation?.avatar || '',
+    examplePrompts: cloned.presentation?.examplePrompts || [],
+    uiKit: cloned.uiKit,
+  };
+}
+
+function openTemplateMarket(): void {
+  templateMarketOpen.value = true;
+}
+
+async function handleTemplateInstalled(payload: { pack: BusinessPackSpec; template: BusinessPackTemplate }): Promise<void> {
+  const cloned = payload.pack;
+  localCloneManifests.value = { ...localCloneManifests.value, [cloned.id]: cloned };
+  const summary = summaryFromPack(cloned);
+  if (!packs.value.some((item) => item.id === cloned.id)) {
+    localClones.value = [...localClones.value, summary];
+    packs.value = [...packs.value, summary];
+  }
+  resetInspection();
+  activePackId.value = cloned.id;
+  pack.value = JSON.parse(JSON.stringify(cloned)) as BusinessPackSpec;
+  baselineJson.value = '';
+  appliedAgentId.value = null;
+  templateMarketOpen.value = false;
+  message.success(t('businessPacks.templates.installed', { name: payload.template.displayName || payload.template.name, id: cloned.id }));
+  await runCompile();
 }
 
 async function runCompile(): Promise<void> {

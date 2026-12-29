@@ -54,10 +54,10 @@ function download() {
         </button>
       </div>
     </div>
-    <div v-else class="flex w-fit max-w-full items-center gap-4 rounded-xl border border-slate-200 px-4 py-2">
-      <span class="min-w-0 truncate text-sm text-slate-500">{{ compact ? t('artifact.image') : t('artifact.imageUnavailable') }}</span>
-      <button v-if="src && !failed" type="button" class="min-h-11 text-xs text-slate-600" @click="preview = true">{{ t('ui.preview') }}</button>
-      <button type="button" class="min-h-11 text-xs text-blue-600" @click="download">{{ t('ui.download') }}</button>
+    <div v-else class="image-artifact-placeholder">
+      <span class="image-artifact-placeholder__text">{{ compact ? t('artifact.image') : t('artifact.imageUnavailable') }}</span>
+      <button v-if="src && !failed" type="button" class="image-artifact-placeholder__btn" @click="preview = true">{{ t('ui.preview') }}</button>
+      <button type="button" class="image-artifact-placeholder__btn image-artifact-placeholder__btn--primary" @click="download">{{ t('ui.download') }}</button>
     </div>
     <Teleport to="body">
       <AssistantImagePreview v-if="preview && src" :src="src" :object-path="artifact.object_path" :alt="artifact.title || artifact.filename || t('artifact.image')" @close="preview = false" />
@@ -107,4 +107,31 @@ function download() {
 .image-artifact-download { width: 44px; padding: 0; }
 .image-artifact-open:focus-visible { outline: 2px solid #3b82f6; outline-offset: -4px; }
 .image-artifact-action:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+
+/* Compact fallback row ("image unavailable" / inline image already shown above). */
+.image-artifact-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 16px;
+  border: 1px solid var(--m-border, #e2e8f0);
+  border-radius: 12px;
+  background: var(--m-bg, #ffffff);
+  color: var(--m-muted, #64748b);
+}
+.image-artifact-placeholder__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.image-artifact-placeholder__btn {
+  flex: none;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--m-text, #475569);
+  font-size: 12px;
+  cursor: pointer;
+}
+.image-artifact-placeholder__btn:hover { color: var(--m-primary-hover, #1d4ed8); }
+.image-artifact-placeholder__btn--primary { color: var(--m-primary, #2563eb); }
+.image-artifact-placeholder__btn:focus-visible { outline: 2px solid var(--m-primary, #2563eb); outline-offset: 2px; }
 </style>

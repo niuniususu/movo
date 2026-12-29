@@ -16,11 +16,18 @@
  *         host and resolves `{ok, error?, message?}` when the host answers with
  *         `movo:component-action-result {requestId, ok, error?, message?}`.
  *       - `MovoComponent.onInit(fn)` / `MovoComponent.getData()` /
- *         `MovoComponent.componentId` / `MovoComponent.ready()`; the host sends
- *         `movo:component-init {componentId, data}` once the card has loaded
- *         the page HTML + the `dataRef` payload. A `CustomEvent`
- *         `movo:component-init` (detail `{componentId, data}`) is dispatched on
- *         `window` as well.
+ *         `MovoComponent.getTheme()` / `MovoComponent.componentId` /
+ *         `MovoComponent.ready()`; the host sends
+ *         `movo:component-init {componentId, data, theme}` once the card has
+ *         loaded the page HTML + the `dataRef` payload. A `CustomEvent`
+ *         `movo:component-init` (detail `{componentId, data, theme}`) is
+ *         dispatched on `window` as well.
+ *       - Theme: the bridge mirrors the host's `theme` (`'dark' | 'light'`) to
+ *         `document.documentElement.dataset.movoTheme`. On a host theme switch
+ *         the host posts `movo:component-theme {theme}`; the bridge updates the
+ *         dataset and dispatches a `CustomEvent` `movo:component-theme`
+ *         (detail `{theme}`) on `window`. Components that only read `data`
+ *         are unaffected.
  *       - Reports document height as `movo:component-height {height}` so the
  *         card can size the opaque iframe without DOM access.
  *  2. Host-side helpers: `validateComponentAction` builds the single-line user
@@ -113,12 +120,22 @@ export function componentBridgeScript(componentId: string): string {
   var initData = null;
   var initReceived = false;
   var initWatchers = [];
+  var currentTheme = '';
 
   function post(msg) {
     try { window.parent.postMessage(msg, '*'); return true; } catch (e) { return false; }
   }
   function clone(value) {
     try { return value === undefined ? null : JSON.parse(JSON.stringify(value)); } catch (e) { return null; }
+  }
+  function applyTheme(theme) {
+    var value = theme === 'dark' ? 'dark' : (theme === 'light' ? 'light' : '');
+    if (!value) return currentTheme;
+    currentTheme = value;
+    try {
+      if (document.documentElement) document.documentElement.dataset.movoTheme = value;
+    } catch (e) { /* documentElement unavailable */ }
+    return value;
   }
   function settle(requestId, result) {
     var fn = pending[requestId];
@@ -171,13 +188,19 @@ export function componentBridgeScript(componentId: string): string {
       if (msg.componentId && String(msg.componentId) !== COMPONENT_ID) return;
       initData = clone(msg.data === undefined ? null : msg.data);
       initReceived = true;
+      var initTheme = applyTheme(msg.theme);
       try {
-        window.dispatchEvent(new CustomEvent('movo:component-init', { detail: { componentId: COMPONENT_ID, data: clone(initData) } }));
+        window.dispatchEvent(new CustomEvent('movo:component-init', { detail: { componentId: COMPONENT_ID, data: clone(initData), theme: initTheme } }));
       } catch (e) { /* CustomEvent unavailable */ }
       var list = initWatchers.slice();
       for (var i = 0; i < list.length; i += 1) {
         try { list[i].fn(clone(initData)); } catch (e) { /* page callback error */ }
       }
+    } else if (msg.type === 'movo:component-theme') {
+      var nextTheme = applyTheme(msg.theme);
+      try {
+        window.dispatchEvent(new CustomEvent('movo:component-theme', { detail: { theme: nextTheme } }));
+      } catch (e) { /* CustomEvent unavailable */ }
     } else if (msg.type === 'movo:component-action-result') {
       settle(String(msg.requestId || ''), msg.ok
         ? { ok: true }
@@ -199,6 +222,7 @@ export function componentBridgeScript(componentId: string): string {
       return function () { var at = initWatchers.indexOf(entry); if (at >= 0) initWatchers.splice(at, 1); };
     },
     getData: function () { return initReceived ? clone(initData) : null; },
+    getTheme: function () { return currentTheme || null; },
     ready: function () { return initReceived; }
   };
   try { window.MovoComponent = api; } catch (e) { /* frozen window */ }

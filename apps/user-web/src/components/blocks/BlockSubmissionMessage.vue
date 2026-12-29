@@ -151,13 +151,12 @@ onBeforeUnmount(() => {
   max-width: 100%;
   margin-left: auto;
   padding: 14px 16px 13px;
-  border: 1px solid var(--mv-border, #e2e8f0);
+  border: 1px solid var(--m-border, #e2e8f0);
   border-radius: var(--mv-radius-lg, 16px);
-  background:
-    radial-gradient(120% 150% at 100% 0%, var(--mv-brand-soft, #eff6ff) 0%, rgba(255, 255, 255, 0) 58%),
-    linear-gradient(180deg, var(--mv-surface, #ffffff) 0%, var(--mv-surface-2, #f8fafc) 100%);
+  background-color: var(--m-bg, #ffffff);
+  background-image: radial-gradient(120% 150% at 100% 0%, var(--m-primary-soft, #eff6ff) 0%, transparent 58%);
   box-shadow: var(--mv-shadow, 0 1px 2px rgba(15, 23, 42, 0.05));
-  color: var(--mv-text, #1e293b);
+  color: var(--m-text, #1e293b);
   font-size: 13px;
   line-height: 1.5;
   text-align: left;
@@ -177,15 +176,15 @@ onBeforeUnmount(() => {
   height: 26px;
   margin-top: 1px;
   border-radius: 9px;
-  background: var(--mv-brand-soft-strong, #dbeafe);
-  color: var(--mv-brand, #2563eb);
+  background: var(--m-primary-soft, #dbeafe);
+  color: var(--m-primary, #2563eb);
 }
 .movo-receipt__titles {
   flex: 1 1 auto;
   min-width: 0;
 }
 .movo-receipt__heading {
-  color: var(--mv-text-strong, #0f172a);
+  color: var(--m-text-strong, #0f172a);
   font-size: 14px;
   font-weight: 650;
   line-height: 1.45;
@@ -193,7 +192,7 @@ onBeforeUnmount(() => {
 }
 .movo-receipt__subtitle {
   margin: 2px 0 0;
-  color: var(--mv-text-muted, #64748b);
+  color: var(--m-muted, #64748b);
   font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -203,8 +202,8 @@ onBeforeUnmount(() => {
   width: 13px;
   height: 13px;
   margin-top: 7px;
-  border: 2px solid var(--mv-brand-soft-strong, #dbeafe);
-  border-top-color: var(--mv-brand, #2563eb);
+  border: 2px solid var(--m-primary-light, #dbeafe);
+  border-top-color: var(--m-primary, #2563eb);
   border-radius: 50%;
   animation: movo-receipt-spin 0.8s linear infinite;
 }
@@ -219,17 +218,17 @@ onBeforeUnmount(() => {
   align-items: center;
   max-width: 100%;
   padding: 3px 10px;
-  border: 1px solid var(--mv-brand-soft-strong, #dbeafe);
+  border: 1px solid var(--m-primary-border, #dbeafe);
   border-radius: 999px;
-  background: var(--mv-brand-soft, #eff6ff);
-  color: var(--mv-brand-hover, #1d4ed8);
+  background: var(--m-primary-soft, #eff6ff);
+  color: var(--m-primary-hover, #1d4ed8);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .movo-receipt__chip:first-child {
-  background: var(--mv-brand-soft-strong, #dbeafe);
+  background: var(--m-primary-light, #dbeafe);
   font-weight: 600;
 }
 .movo-receipt__rows {
@@ -238,7 +237,7 @@ onBeforeUnmount(() => {
   gap: 9px 18px;
   margin: 11px 0 0;
   padding: 10px 0 0;
-  border-top: 1px dashed var(--mv-border, #e2e8f0);
+  border-top: 1px dashed var(--m-border, #e2e8f0);
 }
 .movo-receipt__row {
   min-width: 0;
@@ -248,7 +247,7 @@ onBeforeUnmount(() => {
 }
 .movo-receipt__label {
   margin: 0 0 1px;
-  color: var(--mv-text-muted, #64748b);
+  color: var(--m-muted, #64748b);
   font-size: 11.5px;
   font-weight: 500;
   line-height: 1.45;
@@ -256,7 +255,7 @@ onBeforeUnmount(() => {
 }
 .movo-receipt__value {
   margin: 0;
-  color: var(--mv-text, #1e293b);
+  color: var(--m-text, #1e293b);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.55;
@@ -273,7 +272,7 @@ onBeforeUnmount(() => {
   display: block;
   height: 10px;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--mv-surface-3, #f1f5f9) 0%, var(--mv-brand-soft, #eff6ff) 50%, var(--mv-surface-3, #f1f5f9) 100%);
+  background: linear-gradient(90deg, var(--m-bg-subtle, #f1f5f9) 0%, var(--m-primary-soft, #eff6ff) 50%, var(--m-bg-subtle, #f1f5f9) 100%);
   background-size: 200% 100%;
   animation: movo-receipt-shimmer 1.3s ease-in-out infinite;
 }
@@ -282,12 +281,12 @@ onBeforeUnmount(() => {
 }
 .movo-receipt__hint {
   margin: 10px 0 0;
-  color: var(--mv-text-muted, #64748b);
+  color: var(--m-muted, #64748b);
   font-size: 12px;
   line-height: 1.55;
 }
 .movo-receipt__hint--muted {
-  color: var(--mv-text-subtle, #94a3b8);
+  color: var(--m-muted, #94a3b8);
 }
 @keyframes movo-receipt-spin {
   to { transform: rotate(360deg); }

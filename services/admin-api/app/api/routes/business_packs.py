@@ -23,9 +23,11 @@ from app.business_packs import (
     pack_summary,
 )
 from app.business_packs.models import STANDARD_BLOCKS, BusinessPackSpec, CompileRequest, PackCloneRequest
+from app.business_packs.requires import check_pack_requirements, check_requirements
 from app.business_packs.ui_capabilities import ui_capabilities
 from app.business_packs.models import BaseAgentSpec
 from app.business_packs import registry as base_agent_registry
+from app.business_packs import templates as pack_templates
 from app.core.db import get_db
 
 router = APIRouter()
@@ -422,6 +424,32 @@ async def business_pack_detail(
     return pack.model_dump()
 
 
+@router.get("/packs/{pack_id}/requires-check")
+async def business_pack_requires_check(
+    pack_id: str,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Resolve the requires[] declared by a saved pack against this tenant."""
+    try:
+        pack = get_pack(pack_id)
+    except PackDefinitionError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if pack is None:
+        raise HTTPException(status_code=404, detail="business pack not found")
+    result = await check_pack_requirements(get_db(), _main_id(current_user), pack)
+    return {"packId": pack.id, **result}
+
+
+@router.post("/requires-check")
+async def business_pack_requires_check_draft(
+    payload: BusinessPackSpec,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Resolve the requires[] of an unsaved draft manifest against this tenant."""
+    result = await check_requirements(get_db(), _main_id(current_user), payload.requires)
+    return {"packId": payload.id, **result}
+
+
 @router.post("/packs/{pack_id}/compile")
 async def compile_business_pack(
     pack_id: str,
@@ -644,3 +672,102 @@ async def business_pack_runtime_state(
         ],
         "runs": runs,
     }
+
+
+# --------------------------------------------------------------------------- #
+# Template market: built-in packs + tenant-saved custom templates
+# --------------------------------------------------------------------------- #
+
+
+def _template_http_error(exc: pack_templates.TemplateError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)})
+
+
+@router.get("/templates")
+async def list_business_pack_templates(
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Built-in templates plus the current tenant's saved custom templates."""
+    try:
+        templates = await pack_templates.list_templates(get_db(), _main_id(current_user))
+    except PackDefinitionError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"templates": templates}
+
+
+@router.post("/templates", status_code=201)
+async def save_business_pack_template(
+    payload: pack_templates.SaveTemplateRequest,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Snapshot a draft manifest (``pack``) or a saved pack (``packId``) as a template."""
+    pack = payload.pack
+    if pack is None:
+        if not (payload.packId or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "template_pack_required", "message": "either pack or packId is required"},
+            )
+        try:
+            pack = get_pack(payload.packId or "")
+        except PackDefinitionError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if pack is None:
+            raise HTTPException(status_code=404, detail="business pack not found")
+    # Saving only accepts manifests that compile for this tenant.
+    await _compiled(pack, current_user)
+    try:
+        return await pack_templates.save_template(
+            get_db(),
+            _main_id(current_user),
+            pack,
+            name=payload.name,
+            description=payload.description,
+            tags=payload.tags,
+            created_by=str(current_user.get("username") or ""),
+        )
+    except pack_templates.TemplateError as exc:
+        raise _template_http_error(exc) from exc
+
+
+@router.post("/templates/{template_id}/install")
+async def install_business_pack_template(
+    template_id: str,
+    payload: pack_templates.InstallTemplateRequest,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Clone a built-in or custom template into a new business pack draft manifest."""
+    db = get_db()
+    try:
+        record = await pack_templates.get_template_record(db, _main_id(current_user), template_id)
+    except pack_templates.TemplateError as exc:
+        raise _template_http_error(exc) from exc
+    try:
+        reserved = [item.id for item in list_packs()]
+    except PackDefinitionError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    rows = await business_agents.list_agents(current_user)
+    existing = _existing_agent(rows, payload.agentKey)
+    try:
+        installed = pack_templates.instantiate_template(
+            record["pack"],
+            template_id,
+            payload,
+            reserved_pack_ids=reserved,
+            existing_agent_key=payload.agentKey if existing else "",
+        )
+    except pack_templates.TemplateError as exc:
+        raise _template_http_error(exc) from exc
+    return {"templateId": template_id, "source": record["source"], "pack": installed.model_dump()}
+
+
+@router.delete("/templates/{template_id}")
+async def delete_business_pack_template(
+    template_id: str,
+    current_user: dict = Depends(get_current_admin_user),
+) -> dict[str, Any]:
+    """Delete a custom template. Built-in templates stay read-only."""
+    try:
+        return await pack_templates.delete_template(get_db(), _main_id(current_user), template_id)
+    except pack_templates.TemplateError as exc:
+        raise _template_http_error(exc) from exc

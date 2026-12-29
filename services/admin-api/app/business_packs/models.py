@@ -18,6 +18,7 @@ VERSION_PATTERN = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)
 TOOL_PATTERN = r"^[A-Za-z][A-Za-z0-9_]{0,127}$"
 BLOCK_PATTERN = r"^[a-z][a-z0-9-]{1,47}$"
 CAPABILITY_PATTERN = r"^component:[a-z][a-z0-9_-]{1,47}$"
+REQUIREMENT_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,127}$"
 PRESET_PATTERN = r"^preset:[a-z][a-z0-9_-]{1,47}$"
 UI_TOKEN_PATTERN = r"^(?:[a-z][a-z0-9-]{1,47}|component:[a-z][a-z0-9_-]{1,47}|preset:[a-z][a-z0-9_-]{1,47})$"
 MAX_INSTRUCTIONS = 20000
@@ -218,6 +219,25 @@ class PackUiKit(BaseModel):
         return value
 
 
+RequirementKind = Literal["plugin", "model", "knowledge", "skill", "tool", "ui-component", "subagent"]
+
+
+class Requirement(BaseModel):
+    """One runtime dependency declared by a business pack manifest.
+
+    The manifest only names what the pack needs; the admin precheck resolves
+    each entry against the tenant's installed resources before apply/publish.
+    ``required=False`` entries are advisory and only produce warnings.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: RequirementKind
+    key: str = Field(pattern=REQUIREMENT_KEY_PATTERN)
+    label: str = Field(default="", max_length=120)
+    required: bool = True
+
+
 class BusinessPackSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -242,6 +262,9 @@ class BusinessPackSpec(BaseModel):
     routing: PackRouting = Field(default_factory=PackRouting)
     presentation: PackPresentation = Field(default_factory=PackPresentation)
     uiKit: PackUiKit = Field(default_factory=PackUiKit)
+    # Declarative runtime dependencies (plugins, models, knowledge, skills, tools,
+    # UI components, published sub-agents). Optional so older manifests stay valid.
+    requires: list[Requirement] = Field(default_factory=list, max_length=50)
 
     @field_validator("stages")
     @classmethod
@@ -256,6 +279,14 @@ class BusinessPackSpec(BaseModel):
     def _unique_bindings(cls, value: list[str]) -> list[str]:
         if len(value) != len(set(value)):
             raise ValueError("items must be unique")
+        return value
+
+    @field_validator("requires")
+    @classmethod
+    def _unique_requirements(cls, value: list[Requirement]) -> list[Requirement]:
+        seen = [(item.kind, item.key) for item in value]
+        if len(seen) != len(set(seen)):
+            raise ValueError("requirement kind+key pairs must be unique")
         return value
 
 

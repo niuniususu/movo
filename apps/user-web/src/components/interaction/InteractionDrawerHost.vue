@@ -1014,27 +1014,27 @@ onUnmounted(() => {
   margin: 0 auto;
   padding: 10px 16px 0;
 }
-.movo-interaction-bar__label { font-size: 11px; letter-spacing: .08em; color: #94a3b8; text-transform: uppercase; }
-.movo-interaction-bar__sep { width: 1px; height: 16px; background: #e2e8f0; margin: 0 2px; }
+.movo-interaction-bar__label { font-size: 11px; letter-spacing: .08em; color: var(--m-muted, #94a3b8); text-transform: uppercase; }
+.movo-interaction-bar__sep { width: 1px; height: 16px; background: var(--m-border, #e2e8f0); margin: 0 2px; }
 .movo-interaction-bar__btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid rgba(148, 163, 184, .4);
+  border: 1px solid var(--m-border-strong, rgba(148, 163, 184, .4));
   border-radius: 999px;
-  background: #fff;
-  color: #334155;
+  background: var(--m-bg, #fff);
+  color: var(--m-text, #334155);
   padding: 5px 12px;
   font-size: 12.5px;
   line-height: 1.4;
   cursor: pointer;
   transition: border-color .15s, background .15s, color .15s, box-shadow .15s;
 }
-.movo-interaction-bar__btn--tool { color: #475569; }
+.movo-interaction-bar__btn--tool { color: var(--m-text, #475569); }
 .movo-interaction-bar__btn:hover {
-  border-color: #93c5fd;
-  background: #f8fbff;
-  color: #1d4ed8;
+  border-color: var(--m-primary-border, #93c5fd);
+  background: var(--m-primary-soft, #f8fbff);
+  color: var(--m-primary-hover, #1d4ed8);
   box-shadow: 0 1px 4px rgba(37, 99, 235, .12);
 }
 .movo-interaction-bar__count {
@@ -1044,8 +1044,8 @@ onUnmounted(() => {
   height: 17px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--m-primary-soft, #eff6ff);
+  color: var(--m-primary, #2563eb);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;
@@ -1056,8 +1056,8 @@ onUnmounted(() => {
   padding: 0 6px;
   height: 17px;
   border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--m-warning-soft, #fef3c7);
+  color: var(--m-warning, #92400e);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1;

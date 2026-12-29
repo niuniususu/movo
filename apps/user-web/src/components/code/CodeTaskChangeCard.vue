@@ -8,6 +8,7 @@ import RefreshOutline from '@vicons/ionicons5/es/RefreshOutline'
 import { undoDshTaskChanges } from '../../platform'
 import type { DshTaskChangeSet } from '../../platform/types'
 import { taskChangeCardMessages } from '../../locales/codeWorkspaceMessages'
+import MovoCardShell from '../blocks/MovoCardShell.vue'
 
 const props = defineProps<{ sessionId: string; changes: DshTaskChangeSet; locale?: 'zh' | 'en' }>()
 const emit = defineEmits<{
@@ -47,7 +48,7 @@ onBeforeUnmount(() => clearTimeout(confirmTimer))
 </script>
 
 <template>
-  <section class="change-card" :class="{ undone: current.undone }">
+  <MovoCardShell class="change-card" :class="{ undone: current.undone }">
     <header>
       <div class="summary-icon"><CheckmarkCircleOutline v-if="current.undone" /><GitCompareOutline v-else /></div>
       <div class="summary-copy">
@@ -69,10 +70,38 @@ onBeforeUnmount(() => clearTimeout(confirmTimer))
       </button>
     </div>
     <p v-if="error" class="undo-error">{{ error }}</p>
-  </section>
+  </MovoCardShell>
 </template>
 
 <style scoped>
-.change-card{width:100%;overflow:hidden;border:1px solid #dfe5ed;border-radius:12px;background:#fff;color:#334155;box-shadow:0 1px 2px #0f172a08}.change-card header{display:flex;min-height:54px;align-items:center;gap:9px;border-bottom:1px solid #edf0f4;padding:8px 10px}.summary-icon{display:grid;width:30px;height:30px;flex:none;place-items:center;border-radius:8px;background:#f1f5f9;color:#64748b}.summary-icon svg{width:17px}.summary-copy{display:flex;min-width:0;flex:1;flex-direction:column;gap:2px}.summary-copy strong{font-size:12px;font-weight:650}.summary-copy span{display:flex;gap:7px;font:10px ui-monospace,SFMono-Regular,Menlo,monospace}.summary-copy b,.file-row b{color:#16a34a}.summary-copy i,.file-row i{color:#dc2626;font-style:normal}.undo-button,.review-button{display:flex;height:32px;flex:none;align-items:center;justify-content:center;border-radius:8px;padding:0 10px;font-size:11px;font-weight:600;cursor:pointer}.undo-button{gap:4px;border:0;background:transparent;color:#64748b}.undo-button:hover{background:#f1f5f9;color:#334155}.undo-button.confirm{background:#fff7ed;color:#c2410c}.undo-button svg{width:13px}.review-button{border:1px solid #d5dde8;background:#fff;color:#334155}.review-button:hover{border-color:#93b4f8;background:#eff6ff;color:#1d4ed8}.file-list{padding:4px 0}.file-row{display:flex;width:100%;height:34px;align-items:center;gap:12px;border:0;background:transparent;padding:0 12px;color:#475569;text-align:left;cursor:pointer}.file-row:hover{background:#f8fafc}.file-row>span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px ui-monospace,SFMono-Regular,Menlo,monospace}.file-row code{display:flex;flex:none;gap:6px;color:#64748b;font:10px ui-monospace,SFMono-Regular,Menlo,monospace}.expand-button{display:flex;height:31px;align-items:center;gap:4px;border:0;background:transparent;padding:0 12px;color:#64748b;font-size:10px;cursor:pointer}.expand-button:hover{color:#1d4ed8}.expand-button svg{width:12px}.undo-error{margin:0;border-top:1px solid #fecaca;background:#fef2f2;padding:8px 12px;color:#b91c1c;font-size:10px;white-space:pre-wrap}.change-card.undone{border-color:#bbf7d0;background:#f0fdf4}.change-card.undone header{border:0}.change-card.undone .summary-icon{background:#dcfce7;color:#15803d}
-:global(html.theme-dark .change-card){border-color:#334155;background:#111827;color:#e2e8f0}:global(html.theme-dark .change-card header){border-color:#293548}:global(html.theme-dark .summary-icon){background:#1e293b;color:#94a3b8}:global(html.theme-dark .file-row){color:#cbd5e1}:global(html.theme-dark .file-row:hover){background:#172033}:global(html.theme-dark .undo-button){color:#94a3b8}:global(html.theme-dark .undo-button:hover){background:#263248;color:#e2e8f0}:global(html.theme-dark .review-button){border-color:#475569;background:#172033;color:#cbd5e1}:global(html.theme-dark .change-card.undone){border-color:#166534;background:#052e16}:global(html.theme-dark .change-card.undone .summary-icon){background:#14532d;color:#bbf7d0}
+/* Shell (frame, radius, background, text colour) comes from MovoCardShell;
+ * these rules only style the header, file list and states with --m-* tokens. */
+section.change-card { padding: 0; overflow: hidden; font-size: 13px; line-height: 1.5; }
+.change-card header { display: flex; min-height: 54px; align-items: center; gap: 9px; border-bottom: 1px solid var(--m-border, #edf0f4); padding: 8px 12px; }
+.summary-icon { display: grid; width: 30px; height: 30px; flex: none; place-items: center; border-radius: 8px; background: var(--m-bg-subtle, #f1f5f9); color: var(--m-muted, #64748b); }
+.summary-icon svg { width: 17px; }
+.summary-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.summary-copy strong { font-size: 12px; font-weight: 650; color: var(--m-text); }
+.summary-copy span { display: flex; gap: 7px; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.summary-copy b, .file-row b { color: var(--m-success, #16a34a); }
+.summary-copy i, .file-row i { color: var(--m-danger, #dc2626); font-style: normal; }
+.undo-button, .review-button { display: flex; height: 32px; flex: none; align-items: center; justify-content: center; border-radius: 8px; padding: 0 10px; font-size: 11px; font-weight: 600; cursor: pointer; }
+.undo-button { gap: 4px; border: 0; background: transparent; color: var(--m-muted, #64748b); }
+.undo-button:hover { background: var(--m-bg-soft, #f1f5f9); color: var(--m-text, #334155); }
+.undo-button.confirm { background: var(--m-warning-soft, #fff7ed); color: var(--m-warning, #c2410c); }
+.undo-button svg { width: 13px; }
+.review-button { border: 1px solid var(--m-border-strong, #d5dde8); background: var(--m-bg, #fff); color: var(--m-text, #334155); }
+.review-button:hover { border-color: var(--m-primary-border, #93b4f8); background: var(--m-primary-soft, #eff6ff); color: var(--m-primary-hover, #1d4ed8); }
+.file-list { padding: 4px 0; }
+.file-row { display: flex; width: 100%; height: 34px; align-items: center; gap: 12px; border: 0; background: transparent; padding: 0 12px; color: var(--m-text, #475569); text-align: left; cursor: pointer; }
+.file-row:hover { background: var(--m-bg-soft, #f8fafc); }
+.file-row>span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.file-row code { display: flex; flex: none; gap: 6px; color: var(--m-muted, #64748b); font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.expand-button { display: flex; height: 31px; align-items: center; gap: 4px; border: 0; background: transparent; padding: 0 12px; color: var(--m-muted, #64748b); font-size: 10px; cursor: pointer; }
+.expand-button:hover { color: var(--m-primary, #1d4ed8); }
+.expand-button svg { width: 12px; }
+.undo-error { margin: 0; border-top: 1px solid var(--m-danger-border, #fecaca); background: var(--m-danger-soft, #fef2f2); padding: 8px 12px; color: var(--m-danger, #b91c1c); font-size: 10px; white-space: pre-wrap; }
+.change-card.undone { border-color: var(--m-success-border, #bbf7d0); background: color-mix(in srgb, var(--m-success, #16a34a) 9%, var(--m-bg, #fff)); }
+.change-card.undone header { border: 0; }
+.change-card.undone .summary-icon { background: var(--m-success-soft, #dcfce7); color: var(--m-success, #15803d); }
 </style>

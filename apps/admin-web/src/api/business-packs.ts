@@ -2,6 +2,45 @@ import { apiClient } from './client';
 
 export type BusinessPackMode = 'composed' | 'custom';
 
+export type BusinessPackRequirementKind = 'plugin' | 'model' | 'knowledge' | 'skill' | 'tool' | 'ui-component' | 'subagent';
+
+/** Declarative runtime dependency of a business pack manifest (requires[]). */
+export interface BusinessPackRequirement {
+  kind: BusinessPackRequirementKind;
+  key: string;
+  label?: string;
+  required?: boolean;
+}
+
+export type RequirementCheckStatus = 'ok' | 'missing' | 'unverifiable';
+
+export interface RequirementCheckItem {
+  kind: BusinessPackRequirementKind;
+  key: string;
+  label: string;
+  required: boolean;
+  status: RequirementCheckStatus;
+  detail: string;
+}
+
+export interface RequirementCheckBrief {
+  kind: BusinessPackRequirementKind;
+  key: string;
+  label: string;
+}
+
+export interface RequirementCheckResult {
+  packId: string;
+  items: RequirementCheckItem[];
+  summary: {
+    ok: boolean;
+    missing: RequirementCheckBrief[];
+    warnings: RequirementCheckBrief[];
+    unverifiable: RequirementCheckBrief[];
+    checkedAt: string;
+  };
+}
+
 export interface BusinessPackGate {
   type?: 'block-submitted';
   blockType: string;
@@ -63,6 +102,8 @@ export interface BusinessPackSpec {
     components?: string[];
     copy?: Record<string, string>;
   };
+  /** Declarative runtime dependencies checked by the requires-check endpoints. */
+  requires?: BusinessPackRequirement[];
 }
 
 export interface BaseAgentContract {
@@ -379,6 +420,116 @@ export async function fetchBusinessPackRuntime(agentKey: string, limit = 20): Pr
   const { data } = await apiClient.get<BusinessPackRuntimeState>(
     `/api/business-packs/runtime/${encodeURIComponent(agentKey)}`,
     { params: { limit }, timeout: 30000 },
+  );
+  return data;
+}
+
+/** Precheck the requires[] of an unsaved draft manifest against this tenant. */
+export async function checkBusinessPackDraftRequires(pack: BusinessPackSpec): Promise<RequirementCheckResult> {
+  const { data } = await apiClient.post<RequirementCheckResult>('/api/business-packs/requires-check', pack, { timeout: 30000 });
+  return data;
+}
+
+/** Precheck the requires[] declared by a saved pack manifest against this tenant. */
+export async function checkBusinessPackRequires(packId: string): Promise<RequirementCheckResult> {
+  const { data } = await apiClient.get<RequirementCheckResult>(
+    `/api/business-packs/packs/${encodeURIComponent(packId)}/requires-check`,
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+export type BusinessPackTemplateSource = 'builtin' | 'custom';
+
+/** Marketplace preview embedded in each template card. */
+export interface BusinessPackTemplatePreview {
+  id: string;
+  name: string;
+  version: string;
+  agentKey: string;
+  agentName: string;
+  mode: BusinessPackMode;
+  profession: string;
+  displayName: string;
+  avatar: string;
+  examplePrompts: string[];
+  stages: Array<{ id: string; title: string; role: string }>;
+  requires: BusinessPackRequirement[];
+}
+
+/** One entry of the business template market (built-in pack or tenant-saved snapshot). */
+export interface BusinessPackTemplate {
+  id: string;
+  name: string;
+  displayName: string;
+  description: string;
+  version: string;
+  source: BusinessPackTemplateSource;
+  stages: number;
+  tags: string[];
+  profession: string;
+  avatar: string;
+  uiKit: { name: string; theme: string; blocks: string[]; components: string[] };
+  packPreview: BusinessPackTemplatePreview;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
+export interface SaveBusinessPackTemplatePayload {
+  /** Unsaved draft manifest snapshot (takes precedence over packId). */
+  pack?: BusinessPackSpec;
+  /** Saved built-in pack id to snapshot instead of a draft manifest. */
+  packId?: string;
+  name?: string;
+  description?: string;
+  tags?: string[];
+}
+
+export interface InstallBusinessPackTemplatePayload {
+  id: string;
+  name: string;
+  agentKey: string;
+  agentName: string;
+  version: string;
+}
+
+export interface InstallBusinessPackTemplateResult {
+  templateId: string;
+  source: BusinessPackTemplateSource;
+  pack: BusinessPackSpec;
+}
+
+/** Built-in templates plus the current tenant's saved custom templates. */
+export async function fetchBusinessPackTemplates(): Promise<BusinessPackTemplate[]> {
+  const { data } = await apiClient.get<{ templates: BusinessPackTemplate[] }>('/api/business-packs/templates', { timeout: 30000 });
+  return data.templates || [];
+}
+
+/** Snapshot the current draft manifest (or a saved pack id) as a reusable custom template. */
+export async function saveBusinessPackTemplate(payload: SaveBusinessPackTemplatePayload): Promise<BusinessPackTemplate> {
+  const { data } = await apiClient.post<BusinessPackTemplate>('/api/business-packs/templates', payload, { timeout: 30000 });
+  return data;
+}
+
+/** Clone a template into a new business pack draft manifest (nothing persisted until apply-draft). */
+export async function installBusinessPackTemplate(
+  templateId: string,
+  payload: InstallBusinessPackTemplatePayload,
+): Promise<InstallBusinessPackTemplateResult> {
+  const { data } = await apiClient.post<InstallBusinessPackTemplateResult>(
+    `/api/business-packs/templates/${encodeURIComponent(templateId)}/install`,
+    payload,
+    { timeout: 30000 },
+  );
+  return data;
+}
+
+/** Delete a custom template. Built-in templates are read-only on the server. */
+export async function deleteBusinessPackTemplate(templateId: string): Promise<{ deleted: boolean; id: string }> {
+  const { data } = await apiClient.delete<{ deleted: boolean; id: string }>(
+    `/api/business-packs/templates/${encodeURIComponent(templateId)}`,
+    { timeout: 30000 },
   );
   return data;
 }

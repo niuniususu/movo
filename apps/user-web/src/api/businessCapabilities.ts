@@ -14,6 +14,13 @@ export interface BusinessCapabilityAgent {
   description: string
   icon: string
   welcome: string
+  /** Public presentation fields; optional so older catalog payloads still type-check. */
+  avatar?: string
+  profession?: string
+  displayName?: string
+  displayDescription?: string
+  /** Public example prompts (the catalog caps them at 6, deduped, non-empty strings). */
+  examplePrompts?: string[]
   capabilities: BusinessCapabilityEntry[]
 }
 

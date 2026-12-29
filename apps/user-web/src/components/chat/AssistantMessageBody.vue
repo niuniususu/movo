@@ -195,7 +195,7 @@ const artifactPaths = computed(() => {
     <button
       v-if="evidenceVisible"
       type="button"
-      class="mt-2 inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+      class="movo-evidence-btn"
       @click="emit('open-evidence')"
     >
       <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -221,4 +221,28 @@ const artifactPaths = computed(() => {
   align-items: stretch;
   min-width: 0;
 }
+/* Legacy "查看依据" entry: tokenised so it follows the light / dark card tokens. */
+.movo-evidence-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--m-border, #e2e8f0);
+  border-radius: 8px;
+  background: var(--m-bg, #fff);
+  color: var(--m-text, #334155);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .05);
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s, color .15s;
+}
+.movo-evidence-btn:hover {
+  border-color: var(--m-primary-border, #bfdbfe);
+  background: var(--m-primary-soft, #eff6ff);
+  color: var(--m-primary-hover, #1d4ed8);
+}
+.movo-evidence-btn:focus-visible { outline: 2px solid var(--m-primary, #2563eb); outline-offset: 2px; }
 </style>

@@ -95,3 +95,17 @@
 - ✅ **修复 runtime-host 工具闸门对非对象 arguments 的 422**：`business-pack-tool-gate.mjs` 只把 plain object 作为 arguments 发送，否则 `{}`；插件自身校验会给出可读错误，闸门不再报 unavailable。`tests/business-pack-tool-gate.test.mjs` 新增用例，8/8 passed。
 - 📌 备注：A2UI 插件 0.7.1 只接受 basic / extension catalog，不接受 `catalogId:'movo.a2ui.v1'`，且 `createSurface.data` 不支持（用 `dataModel`）、Text variant 只支持 caption/body。测试包 stage 1 用了正确形状（省略 catalogId）。
 - 剩余：A2UI 语义映射、requires[] 预检、模板市场、avatar/examplePrompts 启动页、component:<key> 运行期拦截、视觉收尾。
+
+
+## 第十轮：剩余项并行完成（2026-12-29 13:00–13:35，见主文档 §15）
+
+已完成并真实部署/验证（A2UI 语义映射按用户要求不做）：
+
+- ✅ **requires[] 依赖预检**：`BusinessPackSpec.requires`（plugin/model/knowledge/skill/tool/ui-component/subagent）+ `requires.py` + `GET /packs/{id}/requires-check` / `POST /requires-check` + 工作台 `BusinessPackRequiresCheck.vue`。只读诊断，不阻断 compile/apply。单测 6 passed；API/浏览器实测通过。
+- ✅ **模板市场**：`business_pack_templates` 集合 + `templates.py` + `GET/POST /templates`、`POST /templates/{id}/install`、`DELETE /templates/{id}`（内置只读 403）+ 工作台 `BusinessPackTemplateMarket.vue`（存为模板/内置+自定义分组/安装表单/删除）。API 实测 save→list→install(含内置)→delete；单测共 10 passed。
+- ✅ **component:<key> 运行期拦截**：guard 在 `ui_block` upsert 且阶段只声明 `component:<key>` 时校验 `payload.componentId`，拒绝返回 `business_pack_ui_blocked`，畸形参数 fail-closed；裸 `component` 保持旧行为。单测 12 passed。注意：只拦 ui_block upsert，不拦其它内部直写路径。
+- ✅ **公开目录 avatar/examplePrompts**：`GET /askai-api/api/business-agents` 增加 avatar/examplePrompts(≤6)/profession/displayName/displayDescription；单测 6 passed。注意：已发布内置 Agent 快照早于 presentation 字段，当前 avatar='' → 启动页回退名称首字；重发布带 presentation.avatar 的 pack 后显示 🧭/🎨。
+- ✅ **启动页 avatar/examplePrompts**：`CapabilityLauncher.vue` 渲染 avatar（img/emoji/文本/首字回退）与按 agent 分组的示例 chips；`capabilityLauncher.ts` + 单测 7 passed；浏览器实测 6 张卡、6 条 chips、暗色可读；用改写目录响应验证 emoji 渲染。
+- ✅ **视觉收尾**：BlockSubmissionMessage `--mv-*`→`--m-*`（暗色实测 bg rgb(30,41,59)）；iframe theme init + 实时中继（`movo:component-theme`、html.dataset.movoTheme、MovoComponent.getTheme()），真实 iframe 实测 dark→light→dark；CodeTaskChangeCard、ArtifactRow 换 MovoCardShell；ChatBlocks 错误提示、ImageArtifactCard fallback、ConversationArtifactsDrawer、InteractionDrawerHost 工具条改 token。
+
+仍剩余：A2UI 语义映射（不做）、A2UI 20 个未实现组件、A2UI/组件历史消息兼容路径、component:<key> 对直接指令 upsert 的拦截、内置 Agent 未重发布故 avatar 仍显示首字。

@@ -25,6 +25,7 @@ RUNTIME_TOOL_NAMES = ("business_pack_status", "business_pack_restart")
 STAGE_BLOCKED = "business_pack_stage_blocked"
 UI_BLOCKED = "business_pack_ui_blocked"
 RUNTIME_ERROR = "business_pack_runtime_error"
+COMPONENT_TOKEN_PREFIX = "component:"
 
 
 class PackRuntimeError(RuntimeError):
@@ -264,10 +265,10 @@ def _snapshot(meta: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _stage_blocked(code: str, message: str, stage: dict[str, Any], tool_name: str) -> dict[str, Any]:
+def _stage_blocked(code: str, message: str, stage: dict[str, Any], tool_name: str, **extra: Any) -> dict[str, Any]:
     allowed_tools = [str(item) for item in stage.get("tools") or []]
     allowed_blocks = [str(item) for item in stage.get("uiBlocks") or []]
-    return {
+    result = {
         "success": False,
         "ok": False,
         "code": code,
@@ -278,6 +279,34 @@ def _stage_blocked(code: str, message: str, stage: dict[str, Any], tool_name: st
         "allowedUiBlocks": allowed_blocks,
         "next": "当前流程有阶段闸门：请严格按当前阶段继续。未收到匹配的 [块提交] 前不要调用下一阶段工具；用户要继续上一个结果时留在当前阶段，用户要开始全新任务时先调用 business_pack_restart。",
     }
+    result.update(extra)
+    return result
+
+
+def _component_keys(ui_blocks: list[str]) -> list[str]:
+    """Keys declared by ``component:<key>`` UI capability tokens, in order."""
+    keys: list[str] = []
+    for token in ui_blocks:
+        if not token.startswith(COMPONENT_TOKEN_PREFIX):
+            continue
+        key = token[len(COMPONENT_TOKEN_PREFIX):].strip()
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def _component_block_blocked(
+    allowed_components: list[str], component_id: str, stage: dict[str, Any], tool_name: str,
+) -> dict[str, Any]:
+    actual = component_id or "(缺少 componentId)"
+    return _stage_blocked(
+        UI_BLOCKED,
+        f"当前阶段只允许渲染组件 {', '.join(allowed_components)}；实际 componentId 为 {actual}。",
+        stage,
+        tool_name,
+        allowedComponents=allowed_components,
+        actualComponentId=component_id,
+    )
 
 
 def _runtime_failure(code: str, message: str) -> dict[str, Any]:
@@ -317,12 +346,27 @@ async def enforce_capability(capability_ref: str, arguments: dict[str, Any], con
                 stage, tool_name,
             )
         if tool_name == "ui_block":
-            op = str((arguments or {}).get("op") or "upsert").strip().lower()
+            args = arguments if isinstance(arguments, dict) else {}
+            op = str(args.get("op") or "upsert").strip().lower()
             if op == "upsert":
-                block = (arguments or {}).get("block")
+                block = args.get("block")
                 block_type = str(block.get("type") or "") if isinstance(block, dict) else ""
                 allowed_blocks = [str(item) for item in stage.get("uiBlocks") or []]
-                if block_type not in allowed_blocks:
+                allowed_components = _component_keys(allowed_blocks)
+                bare_component_allowed = "component" in allowed_blocks
+                if block_type == "component" and not bare_component_allowed and allowed_components:
+                    # Key-scoped capability tokens: a component block may only
+                    # render one of the componentIds declared for this stage.
+                    payload = block.get("payload") if isinstance(block, dict) else None
+                    raw_component_id = payload.get("componentId") if isinstance(payload, dict) else None
+                    component_id = raw_component_id.strip() if isinstance(raw_component_id, str) else ""
+                    if component_id not in allowed_components:
+                        return _component_block_blocked(allowed_components, component_id, stage, tool_name)
+                elif not block_type and allowed_components and not bare_component_allowed:
+                    # Truncated / malformed arguments leave no recognizable block
+                    # type or componentId: treat the key as missing (fail closed).
+                    return _component_block_blocked(allowed_components, "", stage, tool_name)
+                elif block_type not in allowed_blocks:
                     return _stage_blocked(
                         UI_BLOCKED,
                         f"当前阶段不允许渲染标准块 {block_type or '(缺少 type)'}。",

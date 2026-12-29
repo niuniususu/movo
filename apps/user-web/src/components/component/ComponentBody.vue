@@ -43,6 +43,9 @@ let loadSeq = 0
 let initData: any = null
 const handledRequests = new Set<string>()
 let windowBound = false
+let themeObserver: MutationObserver | null = null
+/** Last theme value the iframe knows about (init or movo:component-theme). */
+let lastPostedTheme: 'dark' | 'light' | null = null
 
 const srcdoc = computed(() => (page.value ? injectComponentBridge(page.value.html, props.componentId) : ""))
 /** The anonymous gallery has no session/auth; do not fire requests that would 401. */
@@ -59,6 +62,11 @@ function toFrame(message: Record<string, any>): void {
   try { frame.value?.contentWindow?.postMessage(message, '*') } catch { /* iframe gone */ }
 }
 
+/** The host app switches themes by toggling `theme-dark` on <html>. */
+function currentTheme(): 'dark' | 'light' {
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('theme-dark') ? 'dark' : 'light'
+}
+
 function applyFrameHeight(rawHeight: unknown): void {
   const height = Number(rawHeight)
   if (!Number.isFinite(height) || height <= 40 || height > 100000) return
@@ -73,12 +81,23 @@ function postInit(): void {
   if (!win || !frameLoaded.value || !page.value || loading.value || error.value) return
   let data: any = null
   try { data = initData === undefined ? null : JSON.parse(JSON.stringify(initData)) } catch { data = null }
-  win.postMessage({ type: 'movo:component-init', componentId: props.componentId, data }, '*')
+  const theme = currentTheme()
+  lastPostedTheme = theme
+  win.postMessage({ type: 'movo:component-init', componentId: props.componentId, data, theme }, '*')
+}
+
+/** Tell a mounted iframe about a theme change without re-sending init. */
+function postTheme(theme: 'dark' | 'light'): void {
+  if (theme === lastPostedTheme) return
+  if (!frameLoaded.value || !page.value || loading.value || error.value) return
+  lastPostedTheme = theme
+  toFrame({ type: 'movo:component-theme', theme })
 }
 
 function onFrameLoad(): void {
   frameLoaded.value = true
   lastBridgeHeight = 0
+  lastPostedTheme = null
   handledRequests.clear()
   postInit()
   reportState()
@@ -97,6 +116,7 @@ async function load(): Promise<void> {
   page.value = null
   frameLoaded.value = false
   lastBridgeHeight = 0
+  lastPostedTheme = null
   handledRequests.clear()
   reportState()
   if (previewOnly.value) { loading.value = false; loaded.value = false; reportState(); return }
@@ -184,6 +204,8 @@ function onWindowResize(): void {
 onMounted(() => {
   bindMessage()
   window.addEventListener('resize', onWindowResize)
+  themeObserver = new MutationObserver(() => { postTheme(currentTheme()) })
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
   void load()
 })
 
@@ -191,6 +213,8 @@ onUnmounted(() => {
   disposed = true
   unbindMessage()
   window.removeEventListener('resize', onWindowResize)
+  themeObserver?.disconnect()
+  themeObserver = null
 })
 
 watch(() => [props.componentId, props.dataRef] as const, () => {
@@ -235,7 +259,7 @@ watch(() => [props.componentId, props.dataRef] as const, () => {
   color: var(--m-muted, #64748b);
   font-size: 12.5px;
 }
-.movo-component-body__state--error { color: #b91c1c; }
+.movo-component-body__state--error { color: var(--m-danger, #b91c1c); }
 .movo-component-body__retry {
   flex: none;
   border: 1px solid var(--m-border, #cbd5e1);
@@ -255,9 +279,9 @@ watch(() => [props.componentId, props.dataRef] as const, () => {
 }
 .movo-component-body__notice {
   padding: 8px 14px;
-  border-top: 1px solid #fecaca;
-  background: #fef2f2;
-  color: #b91c1c;
+  border-top: 1px solid var(--m-danger-border, #fecaca);
+  background: var(--m-danger-soft, #fef2f2);
+  color: var(--m-danger, #b91c1c);
   font-size: 12.5px;
   font-weight: 600;
   word-break: break-word;

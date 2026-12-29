@@ -31,6 +31,7 @@ payload.ui = { v:2, type:"custom.posterResult", title:"海报生成结果", comp
 | `MovoComponent.componentId` | 当前组件的 `componentId`（如 `"poster-result"`） |
 | `MovoComponent.onInit(fn)` | 注册初始化回调 `fn(data)`；若 `movo:component-init` 已到达会异步立即回调。返回取消订阅函数 |
 | `MovoComponent.getData()` | 最近一次 init 数据的副本；未 init 返回 `null` |
+| `MovoComponent.getTheme()` | 当前主题 `'dark' \| 'light'`；未收到 init 返回 `null` |
 | `MovoComponent.ready()` | 是否已收到 init（boolean） |
 | `MovoComponent.emit(action, payload)` | 发送组件动作。返回 **Promise，永不 reject**：`{ok:true}` 或 `{ok:false, error, message}` |
 | `MovoComponent.version` | `1` |
@@ -50,10 +51,18 @@ window.addEventListener('movo:component-init', function (e) { render(e.detail.da
 ```
 
 `movo:component-init` 由宿主在「iframe 加载完成 + 组件 HTML 已注入 + dataRef 数据已取到」后发送，形状：
-`{ type:'movo:component-init', componentId:'poster-result', data: <payload data> }`。
+`{ type:'movo:component-init', componentId:'poster-result', data: <payload data>, theme: 'dark' | 'light' }`。
 组件无需自己发 `movo:component-ready`（注入脚本自动发；发了也无害）。
 高度：**组件不用管**（注入脚本自动测 `document.documentElement/body` 的高度并上报 `movo:component-height`，也会在
 ResizeObserver / 字体加载后重测）。
+
+**主题（light / dark）**：`theme` 取自宿主的 `html.theme-dark` 类。注入脚本收到 init 后会把主题写到
+`document.documentElement.dataset.movoTheme = theme`（即 `<html data-movo-theme="dark">`），组件 CSS 可直接用
+`:root[data-movo-theme="dark"] { … }` 适配；`movo:component-init` 的 `CustomEvent.detail` 也带 `theme`，也可以用
+`MovoComponent.getTheme()` 读取。用户切换主题时宿主监听 `html` 的 `class` 变化，发
+`{ type:'movo:component-theme', theme }`；注入脚本更新 `data-movo-theme` 并在 `window` 派发同名
+`CustomEvent`（`detail: { theme }`）。只读 `data`、不关心主题的旧组件行为完全不变（多出的 `theme` 字段与
+`data-movo-theme` 属性可忽略）；初始渲染拿不到主题时在 `onInit` 或 `movo:component-theme` 回调里读即可。
 
 ## 3. 动作回传 `MovoComponent.emit(action, payload)`
 
@@ -147,6 +156,8 @@ document.getElementById('btn-again').addEventListener('click', async function ()
 - `componentBridge.ts`：`componentBridgeScript(componentId)` / `injectComponentBridge(html, componentId)` /
   `validateComponentAction(raw, expectedComponentId)`；常量 `COMPONENT_ACTION_PREFIX='[组件操作]'`、`COMPONENT_ACTION_MAX_CHARS=8000`、
   `COMPONENT_ACTION_PATTERN`、`COMPONENT_ACTION_TIMEOUT_MS=5000`、`COMPONENT_BRIDGE_ID='movo-component-bridge'`。
+  主题：`ComponentBody.vue` 的 `postInit()` 在 `movo:component-init` 里带 `theme`，并用 `MutationObserver`
+  监听 `html[class]`，主题变化时发 `movo:component-theme`；注入脚本写入 `document.documentElement.dataset.movoTheme` 并转发同名 `CustomEvent`。
 - `CustomComponentCard.vue`：取数（`api/uiComponents.ts` → `fetchComponentPage` / `fetchComponentPayload`）、iframe srcdoc、桥消息处理、高度、折叠、错误/重试/提示。
 - `StepBadge.vue`：`run` → 徽标文本（`movoUi.ts` 的 `normalizeUiRun` / `stepBadgeText`）。
 - `api/uiComponents.ts`：复用 `api/interactionPages.ts` 的 `getInteractionPage` / `getPayload`。

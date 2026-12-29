@@ -4,6 +4,7 @@ import { resolveArtifactPresentation } from '../../registries'
 import { t } from '../../composables/i18n'
 import type { ArtifactItem } from '../../features/execution-v3/domain/delivery'
 import { resolveArtifactKind } from '../../features/execution-v3/domain/artifactKind'
+import MovoCardShell from '../blocks/MovoCardShell.vue'
 
 const props = defineProps<{ artifact: ArtifactItem }>()
 const emit = defineEmits<{
@@ -28,21 +29,57 @@ const has = (action: string) => desc.value.actions.includes(action as any)
 </script>
 
 <template>
-  <div
-    class="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm hover:shadow-md transition cursor-pointer"
-    @click="emit('open', artifact)"
-  >
-    <div class="h-10 w-10 rounded-xl bg-slate-50 flex items-center justify-center">
-      <img :src="desc.icon" :alt="t(desc.labelKey)" class="h-8 w-8 object-contain" loading="lazy" />
+  <MovoCardShell class="movo-artifact-row" @click="emit('open', artifact)">
+    <div class="movo-artifact-row__main">
+      <div class="movo-artifact-row__icon">
+        <img :src="desc.icon" :alt="t(desc.labelKey)" class="movo-artifact-row__img" loading="lazy" />
+      </div>
+      <div class="movo-artifact-row__copy">
+        <div class="movo-artifact-row__title">{{ title }}</div>
+        <div class="movo-artifact-row__subtitle">{{ subtitle }}</div>
+      </div>
+      <button v-if="has('edit')"     type="button" class="movo-artifact-row__btn movo-artifact-row__btn--primary" @click.stop="emit('edit', artifact)">{{ t('ui.edit') }}</button>
+      <button v-if="has('preview')"  type="button" class="movo-artifact-row__btn" @click.stop="emit('preview', artifact)">{{ t('ui.preview') }}</button>
+      <button v-if="has('export')"   type="button" class="movo-artifact-row__btn movo-artifact-row__btn--success" @click.stop="emit('export', artifact)">{{ t('ui.export') }}</button>
+      <button v-if="has('download')" type="button" class="movo-artifact-row__btn movo-artifact-row__btn--primary" @click.stop="emit('download', artifact)">{{ downloadLabel }}</button>
+      <button v-if="has('copy')"     type="button" class="movo-artifact-row__btn" @click.stop="emit('copy', artifact)">{{ t('ui.copy') }}</button>
     </div>
-    <div class="flex-1 min-w-0">
-      <div class="text-sm font-semibold text-slate-800 truncate">{{ title }}</div>
-      <div class="text-xs text-slate-400 truncate">{{ subtitle }}</div>
-    </div>
-    <button v-if="has('edit')"     type="button" class="min-h-11 px-2 text-xs text-blue-600 hover:text-blue-700 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click.stop="emit('edit', artifact)">{{ t('ui.edit') }}</button>
-    <button v-if="has('preview')"  type="button" class="min-h-11 px-2 text-xs text-slate-600 hover:text-slate-800 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click.stop="emit('preview', artifact)">{{ t('ui.preview') }}</button>
-    <button v-if="has('export')"   type="button" class="min-h-11 px-2 text-xs text-emerald-700 hover:text-emerald-800 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click.stop="emit('export', artifact)">{{ t('ui.export') }}</button>
-    <button v-if="has('download')" type="button" class="min-h-11 px-2 text-xs text-blue-600 hover:text-blue-700 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click.stop="emit('download', artifact)">{{ downloadLabel }}</button>
-    <button v-if="has('copy')"     type="button" class="min-h-11 px-2 text-xs text-slate-600 hover:text-slate-800 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" @click.stop="emit('copy', artifact)">{{ t('ui.copy') }}</button>
-  </div>
+  </MovoCardShell>
 </template>
+
+<style scoped>
+/* Shell (frame, radius, padding, colours) comes from MovoCardShell; these
+ * rules only lay out the artifact row and its action buttons. */
+.movo-artifact-row { cursor: pointer; }
+.movo-artifact-row__main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.movo-artifact-row__icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--m-bg-soft, #f8fafc);
+}
+.movo-artifact-row__img { width: 32px; height: 32px; object-fit: contain; }
+.movo-artifact-row__copy { flex: 1 1 0%; min-width: 0; }
+.movo-artifact-row__title { font-size: 14px; font-weight: 600; color: var(--m-text, #1e293b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.movo-artifact-row__subtitle { font-size: 12px; color: var(--m-muted, #94a3b8); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.movo-artifact-row__btn {
+  flex: none;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--m-text, #475569);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.movo-artifact-row__btn:hover { color: var(--m-primary-hover, #1d4ed8); }
+.movo-artifact-row__btn:focus-visible { outline: 2px solid var(--m-primary, #2563eb); outline-offset: 2px; }
+.movo-artifact-row__btn--primary { color: var(--m-primary, #2563eb); }
+.movo-artifact-row__btn--success { color: var(--m-success, #047857); }
+</style>

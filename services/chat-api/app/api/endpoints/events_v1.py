@@ -442,6 +442,46 @@ async def chat_stream_v1(
     return _ndjson_response(_normalized_stream(upstream), upstream=upstream)
 
 
+MAX_CATALOG_EXAMPLE_PROMPTS = 6
+
+
+def _presentation_sources(agent: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Public presentation dicts on the snapshot: entry.presentation, then top-level."""
+    entry = agent.get("entry") if isinstance(agent.get("entry"), dict) else {}
+    entry_presentation = entry.get("presentation") if isinstance(entry.get("presentation"), dict) else {}
+    top_presentation = agent.get("presentation") if isinstance(agent.get("presentation"), dict) else {}
+    return entry_presentation, top_presentation
+
+
+def _presentation_text(agent: dict[str, Any], key: str) -> str:
+    for source in _presentation_sources(agent):
+        value = source.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _clean_prompt_list(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    return [item.strip() for item in values if isinstance(item, str) and item.strip()]
+
+
+def _catalog_example_prompts(agent: dict[str, Any], meta: dict[str, Any]) -> list[str]:
+    prompts: list[str] = []
+    for source in _presentation_sources(agent):
+        prompts = _clean_prompt_list(source.get("examplePrompts"))
+        if prompts:
+            break
+    if not prompts:
+        prompts = _clean_prompt_list(meta.get("examples"))
+    unique: list[str] = []
+    for prompt in prompts:
+        if prompt not in unique:
+            unique.append(prompt)
+    return unique[:MAX_CATALOG_EXAMPLE_PROMPTS]
+
+
 def _public_agent(agent: dict[str, Any]) -> dict[str, Any]:
     entry = agent.get("entry")
     cards = agent.get("cards")
@@ -496,6 +536,11 @@ async def public_business_agent_catalog(
             "description": str(agent.get("description") or ""),
             "icon": str(agent.get("icon") or ""),
             "welcome": str(entry.get("welcome") or ""),
+            "avatar": _presentation_text(agent, "avatar"),
+            "profession": _presentation_text(agent, "profession"),
+            "displayName": _presentation_text(agent, "displayName") or str(agent.get("name") or ""),
+            "displayDescription": _presentation_text(agent, "displayDescription") or str(agent.get("description") or ""),
+            "examplePrompts": _catalog_example_prompts(agent, meta),
             "capabilities": capabilities[:6],
         })
     return {"agents": agents}

@@ -807,9 +807,9 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 .movo-blocks__notice--error {
-  border: 1px solid rgba(220, 38, 38, .25);
-  background: rgba(220, 38, 38, .06);
-  color: #b91c1c;
+  border: 1px solid var(--m-danger-border, rgba(220, 38, 38, .25));
+  background: var(--m-danger-soft, rgba(220, 38, 38, .06));
+  color: var(--m-danger, #b91c1c);
 }
 .movo-blocks__notice--loading {
   border: 1px solid var(--m-border, #e5e7eb);

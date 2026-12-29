@@ -612,3 +612,44 @@ collectMessageCards(state) -> MessageCard[]
 - `requires[]` 依赖预检、模板市场、avatar/examplePrompts 启动页渲染、`uiKit.copy` 前端消费；
 - `component:<key>` 的运行期按 key 拦截（当前只按 gate blockType/actionKeys + stage tools 拦截）；
 - BlockSubmissionMessage 暗色、iframe theme init、旧直通指令 / 执行态出口换壳、A2UI 20 个未实现组件。
+
+
+## 15. 第十轮：剩余项并行实现（2026-12-29 13:00–13:35，3 个 agent 分工）
+
+> 用户要求：A2UI 语义映射不做；其余拆成子任务做完。本轮 3 个 agent（admin-ops / chat-guard / web-ux）、5 个任务；队长统一测试、重建部署（admin-api + chat-api + user-web + admin-web，gateway 已自动 reload）、浏览器验收。
+
+### 15.1 requires[] 声明式依赖预检（admin-api + admin-web）
+
+- `BusinessPackSpec.requires: list[Requirement]`（默认空，兼容旧 manifest）：`{kind:`plugin|model|knowledge|skill|tool|ui-component|subagent`, key, label?, required?: true}`，上限 50 条、kind+key 唯一、key 正则校验。
+- 新模块 `services/admin-api/app/business_packs/requires.py`：按租户索引插件（需 enabled 且 availability 为 runtime-ready）/模型实例/知识库目录/技能/UI 组件/已发布 subagent/内置与 external 工具，逐项返回 `ok|missing|unverifiable`；`required=false` 缺失只进 warnings；集合不可读降级为 `unverifiable` 不抛错。
+- 路由：`GET /api/business-packs/packs/{packId}/requires-check`（已保存 pack）与 `POST /api/business-packs/requires-check`（草稿 manifest body）。实测：image-design → ok=true 0 items；draft requires=[{model: definitely-not-exist-xyz},{ui-component: bid-review},{subagent: travel-roadbook}] → missing 命中 model、其余 ok。
+- 后台 UI：`BusinessPackRequiresCheck.vue` 挂在业务包工作台主区底部，按钮「依赖检查」，显示「通过/缺失/无法验证/可选提醒」计数 + 逐项 detail + stale 提示；浏览器实测 research-brief 点击后 0 缺失通过，无 console error。
+- 单测 `tests/test_business_pack_requires.py` 6 passed。注意：预检是只读诊断，不阻断 compile/apply；knowledge 以 knowledge_directories 为准。
+
+### 15.2 模板市场（admin-api + admin-web）
+
+- 新模块 `services/admin-api/app/business_packs/templates.py` + 集合 `business_pack_templates`；内置模板来自 loader（只读），自定义模板按租户存 pack 快照。
+- 路由：`GET /api/business-packs/templates`、`POST /api/business-packs/templates`（`packId` 或整份 pack，保存前先编译校验）、`POST /api/business-packs/templates/{id}/install`（返回新身份草稿 manifest，不落库；内置 id/agentKey 冲突 409）、`DELETE /api/business-packs/templates/{id}`（仅 custom，内置 403 `template_builtin_readonly`）。
+- 后台 UI：`BusinessPackTemplateMarket.vue` 弹窗（工作台「模板市场」入口）：当前包「存为模板」（名称/标签/描述）、内置/自定义分组卡片（阶段数、标签、uiKit、安装按钮）、安装表单（id/name/agentKey/agentName/version）、删除自定义模板。
+- 实测：API save(201)→list(含 custom)→install(200，返回 pack.id/3 阶段)→内置模板 install(200)→delete custom(200)→delete builtin(403)；浏览器弹窗列出 3 个内置模板 + custom 分组。单测 `tests/test_business_pack_templates.py` 4 passed（共 10 passed）。
+
+### 15.3 component:<key> 运行期拦截 + 公开目录 avatar/examplePrompts（chat-api）
+
+- `guard.py` `enforce_capability` 的 `ui_block/upsert` 分支新增：当阶段 `uiBlocks` 含 `component:<key>` 且没有裸 `component` 时，`type='component'` 块的 `payload.componentId` 必须在声明的 key 集合中；否则返回 `business_pack_ui_blocked`（消息列出允许组件与实际 componentId），缺 componentId/非对象 arguments 按 fail-closed 拒绝。裸 `component` 或未声明 component token 时保持旧行为；`op='remove'` 不检查；非 component 的块（markdown 等）不受影响。两处调用（in-process + runtime-host stage-check）共用同一 guard。
+- 单测 `tests/test_component_key_guard.py` 12 passed（允许/拒绝/裸 token 兼容/畸形参数/remove/a2ui 闸门不变）。
+- 公开目录 `GET /askai-api/api/business-agents` 每项新增 `avatar`、`examplePrompts`（≤6，回退 meta.examples 去重）、`profession/displayName/displayDescription`，缺失回退 ''/[]。单测 `tests/test_public_catalog_presentation.py` 6 passed。
+- 现状说明：当前两个已发布内置 Agent 的快照（travel-roadbook v18 / image-designer v3）早于 presentation 字段，目录返回 avatar=''，启动页回退显示名称首字；重新从带 presentation.avatar 的 pack manifest 发布后即显示 🧭 / 🎨（模板市场安装并发布的新 Agent 即带 presentation）。
+
+### 15.4 启动页 avatar / examplePrompts + 视觉收尾（user-web）
+
+- `CapabilityLauncher.vue`：能力卡 icon 槽渲染 avatar（http(s)/data:image → img，否则文本/emoji，回退 icon→名称首字）；新增按 agent 分组的 examplePrompts chips（≤3 条，点击 emit 'use' 与能力卡同行为，data-capability-example* 属性）；纯函数模块 `components/chat/capabilityLauncher.ts` + `tests/capability-launcher.test.ts` 7 passed。实测：localhost 启动页 6 张能力卡、2 个 agent 分组共 6 条示例 chips；暗色卡片 bg rgb(30,41,59)/文字 rgb(241,245,249)；用 CDP 改写目录响应带上 🧭/🎨 后卡片 icon 确实渲染为 emoji。
+- iframe theme init：`ComponentBody.vue` init 消息带 `theme: 'dark'|'light'` 并以 MutationObserver 监听 html class 变化发 `movo:component-theme`；`componentBridge.ts` 写 `document.documentElement.dataset.movoTheme`、转发同名 CustomEvent、新增 `MovoComponent.getTheme()`；README 已更新。真实浏览器（trip-options iframe，CDP attach）实测：暗色下 init 后 `dataset.movoTheme='dark'`、getTheme()='dark'；切换 html 到 light 后变 'light'；再切回 dark 变 'dark'。
+- `BlockSubmissionMessage.vue` 颜色 `--mv-*` → 暗色感知 `--m-*`（仅样式）；暗色实测 `[data-block-submission]` bg rgb(30,41,59)、文字 rgb(226,232,240)、边框 rgb(51,65,85)、标题 rgb(248,250,252)。
+- 旧出口：`CodeTaskChangeCard`、`ArtifactRow` 换 `MovoCardShell`（模板不变）；`ChatBlocks` 错误提示、`ImageArtifactCard` fallback 行、`ConversationArtifactsDrawer`、`InteractionDrawerHost` 工具条只换 `--m-*` token；`CustomComponentCard`/`InteractionInlineCard` 原本已在壳内；markdown 文件引用已有暗色覆盖未改。
+- 验证：admin-web/user-web typecheck 0、build 0；user-web 既有测试（message-cards 5/5、blocks-core 15/15、block-examples、config-drawer、task-change-history 等）通过；既有无关失败（block-submission、artifact-action-routing、scoped-dark-selectors）不在本轮范围。
+
+### 15.5 部署与提交
+
+- 重建：`build.ps1 -Services @('chat-api','admin-api')`（同时重建 user-web/admin-web 前端），4 容器 healthy，日志确认 gateway reloaded。
+- 测试合计：admin-api 新增 10 passed；chat-api 新增 18 passed + 相关 42 passed（本地缺 openai 模块的 a2ui_directive/test_bid 等容器内已验过）；前端 typecheck/build 通过。
+- 仍剩余：A2UI 语义映射（用户明确不做）、component:<key> 仅拦截 ui_block upsert（非直接指令 upsert 路径）、已发布内置 Agent 未重新发布故 avatar 仍回退首字、A2UI 20 个未实现组件、旧 A2UI/组件历史消息兼容路径。
